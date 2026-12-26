@@ -1,0 +1,4 @@
+{"unix_ms":1798304878263,"t":804.184,"agent":1,"turn":5,"event":"progress","kind":"test_outcome","turns_since_progress":4}
+{"unix_ms":1798304927060,"t":852.980,"agent":1,"turn":6,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798305068869,"t":994.790,"agent":1,"turn":8,"event":"progress","kind":"test_outcome","turns_since_progress":2}
+{"unix_ms":1798305273623,"t":1199.544,"agent":1,"turn":11,"event":"end","context_len_max":16944,"turns_since_progress":3}

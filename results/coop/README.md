@@ -177,7 +177,13 @@ Without a common beginning the switch costs nothing measurable (the "on" walls l
 of the same slot). The same slot ran the whole `prefix_wait_test` list with 1,024-row passes: every sharing case
 passes; four checks of the virtual-clock ownership case fail there because the creator finishes the 2,415-token
 prefix in three passes before the test's intended stall - the set-up flaw already recorded for slot `3zzbf2a`
-(the case passes with 128-row passes, slot `3zzbf2a1`). It is listed here as a failed check of this slot, not hidden.
+(the case passes with 128-row passes on the binary before the switch, slot `3zzbf2a1`). The result stays recorded
+as FAILED (4). Consequence: `HOUSHO_PREFIX_AUTO_FULL` is NOT ownership-verified on the GPU. The list is queued
+again with 128-row passes, once at defaults and once with the switch in the environment (slot `3zzh4`, behind the
+existing queue; expectations fixed in the script's header and in protocol addendum 8); pass / fail per check will
+be reported from that run. On the scripted engine (CPU) the same two commands give: defaults ALL PASS (121 checks);
+with the switch in the environment the ownership checks pass and three checks that assert switch-off row counts
+fail, as they must when common beginnings are shared.
 
 ### Fit estimate default (`HOUSHO_MUSE_KV_FIT_CAP`, default ON since 2026-12-26) and fairness (addendum 5)
 

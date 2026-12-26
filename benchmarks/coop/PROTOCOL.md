@@ -260,6 +260,12 @@ of addendum 5 (independent prompts, no common beginning above the minimum) switc
 of looking: wall, pass-planning time, completion p95. Reading rule: "not worth it" for a workload if the wall or
 the short class's p95 with the switch is above the off / off spread. Not covered: contexts that are not fresh; a
 context that ran alone leaves no snapshot, so one arriving after it shares nothing with it.
+Added 2026-12-27 (before the run, after slot `3zzbf2f` reported four failed virtual-clock ownership checks with
+1,024-row passes): the case list is run again with 128-row passes (slot `3zzh4`, binary v30), (a) at defaults and
+(b) with `HOUSHO_PREFIX_AUTO_FULL=1` in the environment. Expected, from the CPU run of the same commands: (a) every
+check passes; (b) the ownership checks pass and exactly three checks asserting switch-off row counts fail. Until
+(a) and (b) come out so, the switch is described as not ownership-verified on the GPU. The failed result of
+`3zzbf2f` stays recorded.
 
 ## Addendum 9 (registered 2026-12-26 08:30, before the runs): Global / Local K/V pool split
 

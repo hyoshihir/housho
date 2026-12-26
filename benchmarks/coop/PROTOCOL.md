@@ -261,11 +261,19 @@ of looking: wall, pass-planning time, completion p95. Reading rule: "not worth i
 the short class's p95 with the switch is above the off / off spread. Not covered: contexts that are not fresh; a
 context that ran alone leaves no snapshot, so one arriving after it shares nothing with it.
 Added 2026-12-27 (before the run, after slot `3zzbf2f` reported four failed virtual-clock ownership checks with
-1,024-row passes): the case list is run again with 128-row passes (slot `3zzh4`, binary v30), (a) at defaults and
+1,024-row passes): the case list is run again with 128-row passes (slot `3zzbf3za`, binary v30), (a) at defaults and
 (b) with `HOUSHO_PREFIX_AUTO_FULL=1` in the environment. Expected, from the CPU run of the same commands: (a) every
 check passes; (b) the ownership checks pass and exactly three checks asserting switch-off row counts fail. Until
 (a) and (b) come out so, the switch is described as not ownership-verified on the GPU. The failed result of
 `3zzbf2f` stays recorded.
+Which block answers which rule (noted 2026-12-27, before the run; the slot was renamed from `3zzh4` to run right
+after main repetition 3, contents unchanged): block (a), the case list at DEFAULTS, is the "GPU case list" of the
+reading rule of addendum 7 (`HOUSHO_PREFIX_AUTO_LCP`): it contains the "auto lcp" case, which sets the switch
+itself, and the ownership cases as they run with the switch off. Block (b) is about `HOUSHO_PREFIX_AUTO_FULL` only
+and does not enter the rule of addendum 7. Limit of (a), stated so that it is not read as more: the ownership cases
+are not run WITH `HOUSHO_PREFIX_AUTO_LCP` on in (a); on the GPU they run under it only in (b) (the full switch
+implies it), on the CPU also with `HOUSHO_PREFIX_AUTO_LCP=1` in the environment (ownership checks pass; two checks
+asserting switch-off row counts fail, as expected). The two blocks are reported separately.
 
 ## Addendum 9 (registered 2026-12-26 08:30, before the runs): Global / Local K/V pool split
 

@@ -180,7 +180,7 @@ Reading rule of addendum 7, MAIN conditions (mean of 3):
 | (d) first-token p95 (from the start of the run) not worse than `auto` | 18.2-18.3 s against 26.7-26.8 | 21.3-21.4 s against 30.0-30.1 |
 | (e) errors / time-outs / give-ups | 0 / 0 / 0 | 0 / 0 / 0 |
 | CPU case list | ALL PASS | |
-| GPU case list | NOT YET: the list of slot `3zzbf2f` reported FAILED (4) (ownership set-up, see below); re-run queued as `3zzh4` | |
+| GPU case list | NOT YET: the list of slot `3zzbf2f` reported FAILED (4) (ownership set-up, see below); re-run queued as `3zzbf3za` | |
 
 (a)-(e) hold in both main conditions. The rule also requires the GPU case list to pass, and it has not: the
 switch is NOT proposed as default here; the default is unchanged. (d): both arms submit every worker at the start of the run, so the per-worker
@@ -202,8 +202,8 @@ passes; four checks of the virtual-clock ownership case fail there because the c
 prefix in three passes before the test's intended stall - the set-up flaw already recorded for slot `3zzbf2a`
 (the case passes with 128-row passes on the binary before the switch, slot `3zzbf2a1`). The result stays recorded
 as FAILED (4). Consequence: `HOUSHO_PREFIX_AUTO_FULL` is NOT ownership-verified on the GPU. The list is queued
-again with 128-row passes, once at defaults and once with the switch in the environment (slot `3zzh4`, behind the
-existing queue; expectations fixed in the script's header and in protocol addendum 8); pass / fail per check will
+again with 128-row passes, once at defaults and once with the switch in the environment (slot `3zzbf3za`, right after main
+repetition 3; expectations fixed in the script's header and in protocol addendum 8); pass / fail per check will
 be reported from that run. On the scripted engine (CPU) the same two commands give: defaults ALL PASS (121 checks);
 with the switch in the environment the ownership checks pass and three checks that assert switch-off row counts
 fail, as they must when common beginnings are shared.

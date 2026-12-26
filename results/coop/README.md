@@ -101,6 +101,113 @@ The automatic arm evaluates levels 1+2 once per group (10,240 rows more than `hi
 express two levels. Several boundaries per job would close that gap; it is not built, because no real-agent prompt
 measured so far has more than one common level (census section 8).
 
+## Hierarchy scaling and automatic sharing (protocol addenda 4-9; GPU, each run its own process from <= 68 C)
+
+INTERIM: repetitions 1 and 2 of 3 (repetition 3 and the star design are queued). Everything here is MEASURED on
+the A100 with the Muse engine unless a row says "scripted engine (CPU)". Tables: `hier_runs.csv` (one row per run),
+`hier_main.csv` (mean / min / max per cell); figures `docs/figures/engine-opt/hier_*.png`
+(`scripts/hier_scaling_report.py`). Centre cell: levels 2,048 + 8,192 + 2 x 4,096, 32 workers, 256 generated tokens
+per worker, official sampling. Runs are sustained-load runs: 73-85 C, the clock falls under load (column
+`clock_mean_mhz`); the two long arms run at a mean of 946-1,010 MHz, the short ones at 1,320-1,370 MHz.
+
+**Two definitions of "flat".** In the three-level cell above (addendum 3) `flat3` shared levels 1+2 and kept only the
+group level private: 215.9 s (single run). In addendum 4 `flat` shares level 1 ONLY (2,048 tokens): 536.2 / 502.9 s.
+The two are different arms and must not be compared with each other.
+
+| centre cell, 32 workers | prompt rows | all started s (r1 / r2) | wall s (r1 / r2) | Global K/V GB | Local K/V GB | Global + Local GB | peak `memory.used` MiB | reply hash |
+|---|---|---|---|---|---|---|---|---|
+| `uncached` | 464,704 | 573.8 / 538.8 | 596.4 / 560.7 | 6.298 | 2.699 | 8.997 | 27,583 | reference |
+| `flat` (level 1 shared) | 396,287 | 515.6 / 482.3 | 536.2 / 502.9 | 5.401 | 2.783 | 8.184 | 27,583 | equal |
+| `auto` (one declared boundary, single flight) | 29,854 | 26.8 / 26.7 | 46.4 / 46.0 | 0.523 | 0.578 | 1.101 | 27,583 | equal |
+| `hier` (fork of a fork of a fork) | 19,455 | 18.3 / 18.3 | 37.1 / 37.1 | 0.387 | 0.746 | 1.133 | 27,583 | equal |
+
+Measured ratios, hier against uncached: 23.9 x fewer rows; wall 16.1 x (r1) and 15.1 x (r2); against `flat`
+14.4 x / 13.5 x; against `auto` 1.25 x / 1.24 x. Global K/V in use falls 16.3 x, Global + Local 7.9 x, and the
+peak `memory.used` of the process does NOT change (27,583 MiB in every arm: the pools are reserved at start).
+The K/V reduction is a reduction of pool pages in use, i.e. of capacity consumed; it is not a reduction of VRAM.
+Local K/V is larger with `hier` than with `auto` (0.746 against 0.578 GB): every level boundary that is not a
+multiple of the 64-position page leaves one partly filled window page per fork.
+
+| 128 workers (same levels) | prompt rows | all started s | wall s (runs) | Global GB | Local GB | peak `memory.used` MiB |
+|---|---|---|---|---|---|---|
+| `auto` | 32,446 | 30.0-30.1 | 79.7, 78.8, 81.7, 79.0 | 0.932 | 1.805 | 54,731 |
+| `hier` | 22,047 | 21.3-21.4 | 68.7, 68.4, 70.3, 67.8 | 0.796 | 1.973 | 54,731 |
+
+| depth, 32 workers, one chain of 14,336 common tokens | rows | preload s | wall s (r1 / r2) | Global GB | Local GB | peak MiB |
+|---|---|---|---|---|---|---|
+| 1 level | 15,359 | 12.8 | 32.8 / 32.8 | 0.330 | 0.493 | 26,737 |
+| 8 levels (fork of ... a fork) | 15,359 | 12.9 | 33.0 / 32.9 | 0.336 | 1.007 | 28,717 |
+
+Depth costs 0.1 s of 32.8 s and 0.51 GB of Local K/V (one window page set per level); replies equal (same hash).
+Fork cost: 0.010 s for 32 workers, 0.045 s for 128 (all levels together); release 0.0001-0.0005 s.
+
+### Automatic sharing of common beginnings (`HOUSHO_PREFIX_AUTO_LCP=1`, default off; addendum 7)
+
+The workers declare ONE boundary each (as `auto`); nothing tells the engine about the levels.
+
+| workers | arm | prompt rows | all started s | wall s (runs) | Global GB | Local GB | plan time s (whole run) | snapshot copies s | reply hash |
+|---|---|---|---|---|---|---|---|---|---|
+| 32 | `hier` (explicit) | 19,455 | 18.3 | 37.2, 37.0 | 0.387 | 0.746 | 0.0015 | 0 | 700a90b3ecca5a02 |
+| 32 | `auto` | 29,854 | 26.8 | 46.8, 46.1 | 0.523 | 0.578 | 0.011 | 0.0005 | equal |
+| 32 | `auto` + switch | 19,455 | 18.3 | 37.3, 37.0 | 0.386 | 0.662 | 0.013 | 0.0007 | equal |
+| 64 | `hier` | 20,319 | 19.3 | 44.3 | 0.523 | 1.155 | 0.0024 | 0 | cf21716b4da6921d |
+| 64 | `auto` | 30,718 | 27.8 | 53.9 | 0.659 | 0.987 | 0.025 | 0.0005 | equal |
+| 64 | `auto` + switch | 20,319 | 19.2 | 44.3 | 0.522 | 1.070 | 0.027 | 0.0007 | equal |
+| 128 | `hier` | 22,047 | 21.3-21.4 | 70.3, 67.8 | 0.796 | 1.973 | 0.0077 | 0 | 40d13cabc1361b30 |
+| 128 | `auto` | 32,446 | 30.1 | 81.7, 79.0 | 0.932 | 1.805 | 0.055 | 0.0006 | equal |
+| 128 | `auto` + switch | 22,047 | 21.3-21.4 | 70.7, 67.9 | 0.795 | 1.889 | 0.058 | 0.0008 | equal |
+
+With the switch the rows are those of the explicit hierarchy at every worker count, the wall is within 0.3 s of
+it, the replies are equal, and the management cost (planning + snapshot copies) is below 0.06 s per run.
+Cause counters (`HOUSHO_PREFIX_AUTO_DIAG=1`, 32 workers): plain `auto` misses 10,399 rows (1,024 "late" + 9,375
+"concurrent": the second group evaluates levels 1+2 next to the first); with the switch 0 rows are missed.
+Repetition 3 (with 256 workers and the 16-group tree) is queued as `3zzbf3c`; the default is not changed.
+
+### No declared boundary (`HOUSHO_PREFIX_AUTO_FULL=1`, default off; addendum 8; slot `3zzbf2f`)
+
+| case | prompt rows | wall s | reply hash / check |
+|---|---|---|---|
+| centre cell, NO worker declares anything, 32 workers (2 runs) | 19,335 | 37.0, 36.9 | 700a90b3ecca5a02 = `hier` (19,455 rows, 37.0 s in the same slot) |
+| the same, 128 workers | 21,543 | 67.1 | 40d13cabc1361b30 = `hier` |
+| 8 prompts of two groups in two scopes, together | 8,963 = the token trie (29,488 in full) | - | replies equal; no sharing across scopes |
+| the same, arriving in three waves | 12,585 = the trie of what was present | - | replies equal |
+| NO common beginning: 32 independent prompts (8 x 16,384 + 24 x 512), on / off / off / on | 149,312 in all four | 165.2 / 166.7 / 167.0 / 166.3 | hash equal; plan time 6.0-6.1 ms on, 5.6 ms off (whole run) |
+
+Without a common beginning the switch costs nothing measurable (the "on" walls lie inside the "off" pair's spread
+of the same slot). The same slot ran the whole `prefix_wait_test` list with 1,024-row passes: every sharing case
+passes; four checks of the virtual-clock ownership case fail there because the creator finishes the 2,415-token
+prefix in three passes before the test's intended stall - the set-up flaw already recorded for slot `3zzbf2a`
+(the case passes with 128-row passes, slot `3zzbf2a1`). It is listed here as a failed check of this slot, not hidden.
+
+### Fit estimate default (`HOUSHO_MUSE_KV_FIT_CAP`, default ON since 2026-12-26) and fairness (addendum 5)
+
+Mixed workload, 32 independent workers, short 512 tokens, every 4th (8th) long; order on, off, off, on.
+
+| workload | switch | memory deferrals | mean admission rank long / short | wall s |
+|---|---|---|---|---|
+| 8 x 16,384 + 24 x 512 | on | 0 / 0 | 16.6 / 15.1, 16.5 / 15.2 | 172.0, 174.1 |
+| | off | 4 / 4 | 18.6 / 14.5, 20.1 / 14.0 | 170.3, 171.3 |
+| 4 x 32,768 + 28 x 512 | on | 0 / 0 | 17.8 / 15.2, 17.3 / 15.3 | 226.7, 225.7 |
+| | off | 4 / 4 | 18.8 / 15.0, 19.0 / 15.0 | 226.4, 226.4 |
+
+Ranks count from 0; the long prompts ARRIVE at mean rank 17.0 (16K workload) and 19.0 (32K workload). With the
+estimate no step is refused for memory and the long prompts are admitted at 16.5-16.6 (16K) and 17.3-17.8 (32K),
+i.e. not later than they arrived; without it four admissions are deferred and the 16K long prompts move back to
+18.6-20.1 (32K: 18.8-19.0). Wall and replies are unchanged (hash equal in all four runs of a workload).
+
+### Dynamic groups (addendum 5; slots `3zzbe3`, `3zzbf2z1`)
+
+Root -> group A (4 workers) -> group B created while A generates -> one worker cancelled -> root released while
+descendants live -> group C forked from a worker of A after its turn -> A ends -> declared-prefix snapshot reuse
+-> everything ends. Third run (`3zzbf2z1`), with the strict page-table check (`HOUSHO_MUSE_KV_CHECK=1`) and
+without: ALL checks pass, 11 of 11 replies equal to uncached evaluation (greedy), cells in use 8,439 -> 8,097 when
+group A ends (C keeps the 4,410 positions of its parent), no cell and no K/V page referenced at the end, 19.1 s.
+The two earlier runs each reported one FAILED check, both in the benchmark's checks and with 11 of 11 replies
+equal: run 1 (`3zzbe3`) demanded an unchanged cell count across the release of the root while group B's
+workers were generating (check corrected in 8746f33 to "not fewer, the groups keep their histories"); run 2 (`3zzbf1z1`, plain mode)
+read `Stats::kv_free`, which is as of the last step, after the reference runs (f8fbb9d: the final check asks the
+pools). The scripted engine (CPU) runs the same sequence in `hier_bench_mock`.
+
 ## Arms
 
 | arm | prompt | sharing |

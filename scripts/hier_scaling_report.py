@@ -176,7 +176,7 @@ line_fig(byN, "prompt_rows_evaluated", "workers", "prompt rows the GPU evaluated
 line_fig(byN, "global_gb_in_use", "workers", "K/V of the global layers in use (GB, log)", "Workers 8-256 on the three-level prefix: K/V memory in use", "hier_workers_kv.png")
 
 # depth: one chain of equal levels, 14,336 tokens per path, 32 workers, hier arm
-depth = sorted((r["depth"], r) for r in runs if r["arm"] == "hier" and r["branch"] == "1" and r["workers"] == 32 and r["path_tokens"] in (14336,))
+depth = sorted(((r["depth"], r) for r in runs if r["arm"] == "hier" and r["branch"] == "1" and r["workers"] == 32 and r["path_tokens"] in (14336,)), key=lambda x: x[0])
 if depth:
     ds = sorted({d for d, _ in depth})
     fig, ax = plt.subplots(figsize=(6.4, 3.4))

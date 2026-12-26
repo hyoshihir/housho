@@ -103,7 +103,7 @@ measured so far has more than one common level (census section 8).
 
 ## Hierarchy scaling and automatic sharing (protocol addenda 4-9; GPU, each run its own process from <= 68 C)
 
-INTERIM: repetitions 1 and 2 of 3 (repetition 3 and the star design are queued). Everything here is MEASURED on
+INTERIM for the four-arm table: repetitions 1 and 2 of 3 (repetition 3 and the star design are queued). Everything here is MEASURED on
 the A100 with the Muse engine unless a row says "scripted engine (CPU)". Tables: `hier_runs.csv` (one row per run),
 `hier_main.csv` (mean / min / max per cell); figures `docs/figures/engine-opt/hier_*.png`
 (`scripts/hier_scaling_report.py`). Centre cell: levels 2,048 + 8,192 + 2 x 4,096, 32 workers, 256 generated tokens
@@ -147,21 +147,44 @@ The workers declare ONE boundary each (as `auto`); nothing tells the engine abou
 
 | workers | arm | prompt rows | all started s | wall s (runs) | Global GB | Local GB | plan time s (whole run) | snapshot copies s | reply hash |
 |---|---|---|---|---|---|---|---|---|---|
-| 32 | `hier` (explicit) | 19,455 | 18.3 | 37.2, 37.0 | 0.387 | 0.746 | 0.0015 | 0 | 700a90b3ecca5a02 |
-| 32 | `auto` | 29,854 | 26.8 | 46.8, 46.1 | 0.523 | 0.578 | 0.011 | 0.0005 | equal |
-| 32 | `auto` + switch | 19,455 | 18.3 | 37.3, 37.0 | 0.386 | 0.662 | 0.013 | 0.0007 | equal |
+| 32 | `hier` (explicit) | 19,455 | 18.3 | 37.2, 37.0, 37.0 | 0.387 | 0.746 | 0.0012-0.0015 | 0 | 700a90b3ecca5a02 |
+| 32 | `auto` | 29,854 | 26.7-26.8 | 46.8, 46.1, 45.8 | 0.523 | 0.578 | 0.011 | 0.0005 | equal |
+| 32 | `auto` + switch | 19,455 | 18.2-18.3 | 37.3, 37.0, 37.1 | 0.386 | 0.662 | 0.013 | 0.0007 | equal |
 | 64 | `hier` | 20,319 | 19.3 | 44.3 | 0.523 | 1.155 | 0.0024 | 0 | cf21716b4da6921d |
 | 64 | `auto` | 30,718 | 27.8 | 53.9 | 0.659 | 0.987 | 0.025 | 0.0005 | equal |
 | 64 | `auto` + switch | 20,319 | 19.2 | 44.3 | 0.522 | 1.070 | 0.027 | 0.0007 | equal |
-| 128 | `hier` | 22,047 | 21.3-21.4 | 70.3, 67.8 | 0.796 | 1.973 | 0.0077 | 0 | 40d13cabc1361b30 |
-| 128 | `auto` | 32,446 | 30.1 | 81.7, 79.0 | 0.932 | 1.805 | 0.055 | 0.0006 | equal |
-| 128 | `auto` + switch | 22,047 | 21.3-21.4 | 70.7, 67.9 | 0.795 | 1.889 | 0.058 | 0.0008 | equal |
+| 128 | `hier` | 22,047 | 21.3-21.4 | 70.3, 67.8, 68.3 | 0.796 | 1.973 | 0.0074-0.0077 | 0 | 40d13cabc1361b30 |
+| 128 | `auto` | 32,446 | 30.0-30.1 | 81.7, 79.0, 78.6 | 0.932 | 1.805 | 0.054-0.055 | 0.0006 | equal |
+| 128 | `auto` + switch | 22,047 | 21.3-21.4 | 70.7, 67.9, 68.3 | 0.795 | 1.889 | 0.056-0.058 | 0.0008 | equal |
+| 256 | `hier` | 25,503 | 25.4 | 125.8 | 1.341 | 3.609 | 0.038 | 0 | e28ada7d01abcbf3 |
+| 256 | `auto` | 35,902 | 34.6 | 137.1 | 1.477 | 3.440 | 0.125 | 0.0005 | equal |
+| 256 | `auto` + switch | 25,503 | 25.3 | 126.1 | 1.340 | 3.525 | 0.131 | 0.0007 | equal |
+| 64, tree of 16 groups under 4 (levels 2,048 / 4,096 / 4,096) | `hier` | 85,855 | 87.5 | 114.6 | 1.410 | 2.589 | 0.0048 | 0 | 2288c5c206004435 |
+| the same | `auto` + switch | 85,855 | 86.3 | 114.2 | 1.406 | 2.167 | 0.030 | 0.0044 | equal |
 
-With the switch the rows are those of the explicit hierarchy at every worker count, the wall is within 0.3 s of
-it, the replies are equal, and the management cost (planning + snapshot copies) is below 0.06 s per run.
-Cause counters (`HOUSHO_PREFIX_AUTO_DIAG=1`, 32 workers): plain `auto` misses 10,399 rows (1,024 "late" + 9,375
-"concurrent": the second group evaluates levels 1+2 next to the first); with the switch 0 rows are missed.
-Repetition 3 (with 256 workers and the 16-group tree) is queued as `3zzbf3c`; the default is not changed.
+Three repetitions at 32 and 128 workers (slots `3zzbf2b`, `3zzbf2e`, `3zzbf3c`), single runs elsewhere. Peak
+`memory.used` is the same in all arms of a worker count (27,583 / 36,635 / 54,731 / 64,479 MiB at 32 / 64 / 128 /
+256). With the switch the rows are those of the explicit hierarchy at every worker count and in the 16-group
+tree, the replies are equal, and the management cost (planning + snapshot copies) is at most 0.13 s of a run (256
+workers: 0.131 s against 0.125 s for plain `auto`). Cause counters (`HOUSHO_PREFIX_AUTO_DIAG=1`): at 32 workers
+plain `auto` misses 10,399 rows (1,024 "late" + 9,375 "concurrent"); with the switch 0 rows at 32 workers and 0 in
+the 16-group tree.
+
+Reading rule of addendum 7, MAIN conditions (mean of 3):
+
+| condition | 32 workers | 128 workers |
+|---|---|---|
+| (a) reply hash equal to `hier` and `auto` in all repetitions | yes | yes |
+| (b) rows within 1 % of `hier` | 19,455 = 19,455 | 22,047 = 22,047 |
+| (c) mean wall not above `auto`, and within the range of `hier` + 5 % | 37.13 s; `auto` 46.25; `hier` 37.0-37.2 | 68.97 s; `auto` 79.75; `hier` 67.8-70.3 |
+| (d) first-token p95 (from the start of the run) not worse than `auto` | 18.2-18.3 s against 26.7-26.8 | 21.3-21.4 s against 30.0-30.1 |
+| (e) errors / time-outs / give-ups | 0 / 0 / 0 | 0 / 0 / 0 |
+| CPU case list | ALL PASS | |
+| GPU case list | NOT YET: the list of slot `3zzbf2f` reported FAILED (4) (ownership set-up, see below); re-run queued as `3zzh4` | |
+
+(a)-(e) hold in both main conditions. The rule also requires the GPU case list to pass, and it has not: the
+switch is NOT proposed as default here; the default is unchanged. (d): both arms submit every worker at the start of the run, so the per-worker
+first-token time counts from the start in both.
 
 ### No declared boundary (`HOUSHO_PREFIX_AUTO_FULL=1`, default off; addendum 8; slot `3zzbf2f`)
 

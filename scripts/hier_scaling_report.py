@@ -14,7 +14,7 @@ import sys
 
 raw, out_dir, fig_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 ARMS = ["hier", "auto", "flat", "uncached"]
-ORDER = ARMS + ["autolcp"]
+ORDER = ARMS + ["autolcp", "autofull"]
 COLOR = {"hier": "#257de0", "auto": "#f47230", "flat": "#00b894", "uncached": "#f2a600"}   # default categorical slots 1-4
 NAME = {"hier": "hierarchical (fork of fork)", "auto": "automatic (one boundary)", "flat": "flat (level 1 shared)", "uncached": "uncached"}
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
@@ -26,7 +26,8 @@ for f in sorted(glob.glob(raw + "/*.json")):
         continue
     tag = os.path.basename(f)[:-5]
     m = re.match(r"[ra](\d)_(.*)", tag)
-    r = {"tag": tag, "rep": int(m.group(1)) if m else 0, "cell": re.sub(r"_(hier|auto|flat|uncached|autolcp)\d?(_diag)?$", r"\2", m.group(2) if m else tag), "arm": "autolcp" if "autolcp" in tag else j["arm"],
+    full = j.get("prefix_auto_undeclared", 0) > 0              # nothing declared, HOUSHO_PREFIX_AUTO_FULL=1 (the benchmark's arm is "uncached")
+    r = {"tag": tag, "rep": int(m.group(1)) if m else 0, "cell": re.sub(r"_(hier|auto|flat|uncached|autolcp|full)\d?(_diag)?$", r"\2", m.group(2) if m else tag), "arm": "autofull" if full else "autolcp" if "autolcp" in tag else j["arm"],
          "levels": "+".join(str(x) for x in j["levels"]), "branch": "x".join(str(x) for x in j["branch"]), "depth": j["depth"], "workers": j["workers"],
          "private_tokens": j["private_tokens"], "path_tokens": sum(j["levels"])}
     for k in ("logical_prompt_tokens", "prompt_rows_evaluated", "dedup_ratio", "preload_s", "fork_s", "release_s", "all_started_s", "wall_s", "generated", "completed", "errors",
@@ -163,7 +164,7 @@ def line_fig(d, metric, xlabel, ylabel, title, name, log=True, note_extra=""):
     ax.set_ylabel(ylabel)
     ax.yaxis.grid(True, color=GRID)
     ax.set_axisbelow(True)
-    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left", bbox_to_anchor=(1.01, 1.0))
     ax.set_title(title, fontsize=10, loc="left")
     ax.margins(x=0.12)
     save(fig, name, NOTE + note_extra)
@@ -173,7 +174,7 @@ byN = single(lambda r: r["workers"] if centre(r) else None)
 line_fig(byN, "wall_s", "workers", "wall time until all workers have finished (s, log)", "Workers 8-256 on the three-level prefix: wall time", "hier_workers_wall.png",
          note_extra=" N = 32 and 128: mean of 3 runs; others one run. Not run: flat above 64, uncached above 32.")
 line_fig(byN, "prompt_rows_evaluated", "workers", "prompt rows the GPU evaluated (log)", "Workers 8-256 on the three-level prefix: prompt rows evaluated", "hier_workers_rows.png")
-line_fig(byN, "global_gb_in_use", "workers", "K/V of the global layers in use (GB, log)", "Workers 8-256 on the three-level prefix: K/V memory in use", "hier_workers_kv.png")
+line_fig(byN, "global_gb_in_use", "workers", "K/V of the global layers in use (GB, log)", "Workers 8-256 on the three-level prefix: Global K/V in use (pool pages, not VRAM)", "hier_workers_kv.png")
 
 # depth: one chain of equal levels, 14,336 tokens per path, 32 workers, hier arm
 depth = sorted(((r["depth"], r) for r in runs if r["arm"] == "hier" and r["branch"] == "1" and r["workers"] == 32 and r["path_tokens"] in (14336,)), key=lambda x: x[0])
@@ -198,4 +199,35 @@ if depth:
     ax.set_ylim(0, ax.get_ylim()[1] * 1.12)
     ax.set_title("Cost of depth (fork of a fork ... of a fork), hierarchical arm, 32 workers", fontsize=10, loc="left", pad=28)
     save(fig, "hier_depth.png", NOTE + " Depth 1 and 8: mean of 3 runs; 2, 3, 4: one run.")
+
+# automatic sharing of common beginnings: explicit hierarchy / one declared boundary / the same + HOUSHO_PREFIX_AUTO_LCP
+A3 = [("hier", "explicit hierarchy (fork of fork)", "#257de0"), ("auto", "one declared boundary", "#f47230"), ("autolcp", "one declared boundary + AUTO_LCP", "#00b894")]
+lcp = {}
+for r in runs:
+    if centre(r) and r["tag"].startswith("a") and "_diag" not in r["tag"] and r["arm"] in [a for a, _, _ in A3]:
+        lcp.setdefault((r["workers"], r["arm"]), []).append(r)
+if lcp:
+    ws = sorted({w for w, _ in lcp})
+    fig, axs = plt.subplots(1, 2, figsize=(10.4, 3.6))
+    for ax, metric, ylabel, f in ((axs[0], "prompt_rows_evaluated", "prompt rows the GPU evaluated", "{:,.0f}"), (axs[1], "wall_s", "wall time, all workers finished (s)", "{:.1f}")):
+        for k, (a, name, col) in enumerate(A3):
+            for i, w in enumerate(ws):
+                rs = lcp.get((w, a))
+                if not rs:
+                    continue
+                v = [float(r[metric]) for r in rs]
+                x = i + (k - 1) * 0.27
+                ax.bar(x, sum(v) / len(v), width=0.25, color=col, edgecolor="white", linewidth=1.5, label=name if i == 0 else None)
+                if max(v) > min(v):
+                    ax.plot([x, x], [min(v), max(v)], color=INK, linewidth=1.1)
+                ax.text(x, max(v) * 1.015, f.format(sum(v) / len(v)), ha="center", va="bottom", fontsize=7, rotation=90 if metric == "prompt_rows_evaluated" else 0)
+        ax.set_xticks(range(len(ws)))
+        ax.set_xticklabels([f"{w} workers\n(n={max(len(lcp.get((w, a), [])) for a, _, _ in A3)})" for w in ws])
+        ax.set_ylabel(ylabel)
+        ax.yaxis.grid(True, color=GRID)
+        ax.set_axisbelow(True)
+        ax.set_ylim(0, ax.get_ylim()[1] * 1.18)
+    axs[0].legend(frameon=False, fontsize=8.5, loc="upper left", ncol=3, bbox_to_anchor=(0, 1.2))
+    fig.suptitle("Automatic sharing of common beginnings: nobody tells the engine about the levels", fontsize=10, x=0.01, ha="left", y=1.08)
+    save(fig, "hier_autolcp.png", NOTE + " Bars: mean; line: min-max over the runs (n under each group). Replies equal across the three arms at every worker count.")
 print("runs", len(runs), "main cells", len(main))

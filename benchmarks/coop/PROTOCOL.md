@@ -337,3 +337,28 @@ their frozen binaries predate the change): precision `3zzbf5`-`3zzbf8` (`bin_pre
 (`bin_serve13`), star design `3zzbf5y` (`hier_bench.v24`), tiers `3zzg` (`trace_replay.v11`), bare default `3zzh3`.
 The surplus slot `3zzbf4z` (`hier_bench.v32`, built before the change: switch off) was executing when this was
 written and was not edited. The old-model identity slots `3zzh1`, `3zzh2` are not affected (other family).
+
+## Addendum 11 (registered 2026-12-28, before the runs): two more real-agent pairs, `HOUSHO_PREFIX_AUTO_LCP=0` against default
+
+Owner instruction of 2026-12-28: the default stays on; two more real-agent pairs are run. Terminal-Bench development
+measurements, not official scores, and not cooperative-workload data. Design of addendum 10 (b) unchanged: 16 agents
+(8 pilot tasks x 2), `context_budget` 48,000, `compact_target` 0.25, `stable_prefix`, `--snapshots 4`,
+`HOUSHO_PREFIX_WAIT=1`, official sampling, wall limit 3,240 s, one binary in both arms of a pair, only the variable
+differs. Changes against pair 1, fixed here:
+
+* binary `bin_serve17` (commit b8ad938: `bin_serve16` plus the part sizes in the compaction event, logging only)
+* turn seeds: pair 1 gave no `seed` option (seeds derived from the agent number and the turn). Pair 2 uses session
+  option `"seed": 20261228`, pair 3 `"seed": 20261229`, the same value in both arms of a pair
+* arm order alternates: pair 1 was off, default; pair 2 is default (`3zzi3`), off (`3zzi4`); pair 3 is off
+  (`3zzi5`), default (`3zzi6`). Jobs `muse_lcpdef2_p16_{on,off}`, `muse_lcpdef3_p16_{off,on}` under
+  `results/muse-int/lcp_default_agents/` (ignored; aggregates only are committed)
+
+Reported per pair and as ranges over the three pairs, never pooled into one figure: solved, agent time-outs, wall,
+generated tokens, prompt rows and rows evaluated again, compactions by cause (stall / budget), p50 and p95 of the
+individual sessions' completion times, ms per step, peak `memory.used`, temperature and clock.
+
+PASS RULE per pair, as addendum 10 (4) and (5): no error class in the default run that the off run of the pair does
+not show; wall(default) - wall(off) <= 624 s. Reading rule: three pairs support a statement about the default only
+where all three differences have the same sign AND the smallest difference exceeds the largest difference between
+two runs of the same arm; otherwise the arms are reported as not separated. Solved counts are not read as ability.
+A failed or cut-off run stays on record as failed (blanks, not zeros) and is not replaced silently.

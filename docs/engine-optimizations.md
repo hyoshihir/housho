@@ -591,6 +591,106 @@ longer contexts cost time in the 13 full-attention layers, and prompt rows per s
 678 to 581 / 524 (MEASURED). Solved per GPU-hour is higher in the four 48,000 runs (the same four tasks solved in
 each), which two pairs of 8 tasks cannot establish as a difference in ability.
 
+### 3.17 Hierarchical prefix sharing and automatic sharing of common beginnings
+
+Everything in this section is the **cooperative workload** (workers of one job that share material; synthetic agent
+load, **not Terminal-Bench**, no tools). Numbers are MEASURED on the A100 under sustained load (73-85 C) unless a
+row says "scripted engine (CPU)", which means a CPU run of the scheduler against a scripted engine: exact for row
+counts, no timing. Full tables: `results/coop/README.md`, `results/coop/hier_runs.csv`, `results/coop/hier_main.csv`;
+protocol and pre-registered reading rules: `benchmarks/coop/PROTOCOL.md` addenda 3-9.
+
+**Problem.** Cooperating agents share more than one level of prompt: a system prompt, project material, group
+material. One shared level (a single fork, or one declared prefix) evaluates the upper levels once per group.
+
+**Idea 1: the hierarchy is a fork of a fork of a fork.** No new manager was written: the existing copy-on-write
+fork (section 3.9) is applied once per level, and the ring pools (section 3.10) count the pages by reference.
+Centre cell: 2,048 system + 8,192 project + 2 groups x 4,096 group tokens, 32 workers, 256 generated tokens each,
+official sampling, three repetitions, each run its own process started at <= 68 C.
+
+![Hierarchy: wall time by arm](figures/engine-opt/hier_centre_wall.png)
+
+| arm | prompt rows | wall s (3 runs) | mean | Global K/V in use GB | Local K/V in use GB | Global + Local GB | peak `memory.used` MiB |
+|---|---|---|---|---|---|---|---|
+| uncached | 464,704 | 596.4 / 560.7 / 570.6 | 575.9 | 6.298 | 2.699 | 8.997 | 27,583 |
+| flat (level 1 shared) | 396,287 | 536.2 / 502.9 / 499.4 | 512.8 | 5.401 | 2.783 | 8.184 | 27,583 |
+| auto (one declared boundary, single flight) | 29,854 | 46.4 / 46.0 / 46.1 | 46.2 | 0.523 | 0.578 | 1.101 | 27,583 |
+| hierarchical (three levels) | 19,455 | 37.1 / 37.1 / 37.1 | 37.1 | 0.387 | 0.746 | 1.133 | 27,583 |
+
+Hierarchical against uncached: 23.9 x fewer prompt rows and 15.5 x less wall time on the means (15.1-16.1 per
+repetition); replies equal in all arms (same hash; token-identical to uncached under greedy in the earlier
+three-level cell). The earlier single run of that cell gave 15.8 x (598.4 s against 37.9 s, 20,600 rows).
+
+**Two definitions of "flat" - do not compare them.** In the earlier three-level cell (addendum 3) the arm `flat3`
+shared levels 1+2 and kept only the group level private: 215.9 s, one run. In the repeated measurement (addendum 4)
+`flat` shares level 1 only: 536.2 / 502.9 / 499.4 s.
+
+**Four memory quantities - do not substitute one for another.** (1) Global K/V in use and (2) Local K/V in use
+are pages of the two ring pools that are referenced; (3) their sum is the K/V in use; (4) the VRAM of the process
+(`memory.used`) is weights + both pools as reserved at start + work space, and is the same in every arm. Global K/V
+in use falls 16.3 x and the sum 7.9 x; VRAM does not fall at all. The reduction is capacity that other contexts
+can use, not memory returned. Local K/V is larger with the hierarchy than with one boundary (every level boundary
+that is not a multiple of the 64-position page leaves a partly filled window page per fork).
+
+Scaling (same levels; 128 workers three runs, the others one): 128 workers 22,047 rows, 68.5 s (auto: 32,446
+rows, 79.0 s); 256 workers 25,503 rows, 125.8 s (auto: 35,902 rows, 137.1 s). Depth: the same 14,336 common tokens
+as 1 level or as 8 levels cost 32.8 against 32.9 s and 0.49 against 1.01 GB of Local K/V, with equal replies.
+Forking all levels takes 0.010 s for 32 workers, 0.045 s for 128, 0.090 s for 256; release below 0.001 s.
+
+![Depth](figures/engine-opt/hier_depth.png)
+
+**Dynamic groups.** Groups created while others generate, a worker cancelled, the root released while its
+descendants live, a group forked from a worker after its turn: all checks pass with and without the strict
+page-table check, 11 of 11 replies equal to uncached evaluation, no cell and no K/V page referenced at the end
+(third run; the first two each failed one check of the benchmark itself, corrected - history in the README).
+
+**Idea 2: the application need not declare the hierarchy** (`HOUSHO_PREFIX_AUTO_LCP=1`, default off). Each worker
+declares one boundary, as in the `auto` arm. A context whose prefix nobody is creating is held for a creator in the
+same sharing scope whose prefix begins with the same tokens (at least 512) and has not yet passed that point; the
+creator parks one more snapshot there. This uses the in-flight table of the single flight (section 3.13) and the
+existing snapshots - no new table.
+
+![Automatic sharing](figures/engine-opt/hier_autolcp.png)
+
+| workers | explicit hierarchy: rows, wall s | one boundary: rows, wall s | one boundary + switch: rows, wall s |
+|---|---|---|---|
+| 32 (3 runs) | 19,455; 37.2 / 37.0 / 37.0 | 29,854; 46.8 / 46.1 / 45.8 | 19,455; 37.3 / 37.0 / 37.1 |
+| 64 | 20,319; 44.3 | 30,718; 53.9 | 20,319; 44.3 |
+| 128 (3 runs) | 22,047; 70.3 / 67.8 / 68.3 | 32,446; 81.7 / 79.0 / 78.6 | 22,047; 70.7 / 67.9 / 68.3 |
+| 256 | 25,503; 125.8 | 35,902; 137.1 | 25,503; 126.1 |
+| 64 in 16 groups under 4 | 85,855; 114.6 | (scripted engine, CPU: 168,112 rows) | 85,855; 114.2 |
+
+Rows equal the explicit hierarchy at every size, replies are equal, and planning plus snapshot copies cost at most
+0.13 s of a run. The pre-registered rule for proposing it as a default (equal replies, rows within 1 %, wall not
+above `auto` and within the range of the explicit hierarchy + 5 %, first-token p95 not worse, no error / time-out /
+give-up, CPU and GPU case lists passing) is met; the switch is **proposed** as default and remains off until that
+is decided. `HOUSHO_PREFIX_AUTO_FULL=1` (default off) extends it to prompts that declare nothing: 19,335 rows and
+37.0 s at 32 workers, 21,543 rows and 67.1 s at 128, same reply hashes; on 32 prompts with NO common beginning the
+wall is 165.2 / 166.3 s with it against 166.7 / 167.0 s without. Never shared: across sharing scopes, across
+different preceding tokens or positions (a snapshot is a token sequence from position 0 of one model). Not
+covered: contexts that are not fresh; a context that ran alone leaves no snapshot for a later one.
+
+**Ownership of a prefix in flight.** The single flight guarantees with its existing table: a creator that advances
+keeps the right; a cancelled creator's right moves to exactly one waiter; a creator that stands still is replaced
+exactly once; cancelling everybody stops the evaluation. A deterministic CPU test (virtual clock, injected stall)
+and the GPU case list (121 checks) pass; with the pre-fix behaviour the same test fails. A first GPU run of the
+list with 1,024-row passes failed four of these checks because the creator finished before the injected stall;
+it is recorded as failed and was repeated with 128-row passes.
+
+**Fit estimate and fairness** (`HOUSHO_MUSE_KV_FIT_CAP`, default on). 32 independent prompts, every 4th 16K: 0
+memory deferrals against 4 without, long prompts admitted at mean rank 16.5-16.6 (they arrive at 17.0) against
+18.6-20.1, wall and replies unchanged.
+
+**Pool split.** The two pools are sized at start. With the split for 64K-position sequences on a 48 GiB budget
+the Local pool holds the windows of 57 two-thousand-token contexts while 94 % of the Global pool is free (128
+requested: 57 completed, 71 explicit errors); with a reference length <= 16K all 128 complete. No step was refused
+for the Global pool in any run. The lever is the existing `HOUSHO_MUSE_KV_REF_CTX`; capacity is not moved between
+the pools at run time.
+
+**What this does not say.** These are synthetic cooperative jobs built to have shared levels. In the real-agent
+development runs (section 3.16) the common prefix is one system prompt and 0-1.9 % of prompt rows; single flight
+on / off there (`results/muse-int/singleflight/README.md`, 16 agents) gave 6.0 against 5.0 tasks solved of 16 on average over three pairs with overlapping ranges. The
+15.5 x belongs to this workload only.
+
 ## 4. Verification methodology
 
 ![Figure 9](figures/engine-opt/fig9_validation.png)
@@ -691,6 +791,9 @@ unless marked MEASURED.
 ## 7. Reproducing the figures
 
     python3 scripts/plot_engine_opt.py      # CPU only; writes docs/figures/engine-opt/*.png
+    python3 scripts/hier_scaling_report.py results/coop/raw/hierscale results/coop docs/figures/engine-opt
+                                            # section 3.17: hier_*.png and the two csv files, from the per-run JSON
+                                            # files of hier_bench (results/coop/raw is not tracked)
 
 The script holds the plotted numbers in small tables with the source file of each beside it. Figures 1, 2 and the
 right half of Figure 6 are schematics and say so; no plotted point is simulated or interpolated.

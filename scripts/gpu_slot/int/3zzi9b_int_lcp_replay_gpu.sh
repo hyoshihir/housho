@@ -1,0 +1,21 @@
+#!/bin/bash
+# muse-int, GPU confirmation of the AUTO_LCP replay (docs/muse-reprefill-study.md section 2, registered before the run): trace of the recorded
+# default run, setting lcpd. Synthetic tokens, greedy; no agent, no Docker, no task. Stated: longer than 20 minutes (limit 3000 s).
+S=/tmp/claude-1000/s/361883821474/scratchpad; W=/home/shi3z/git/housho-muse-int
+M=/home/shi3z/models/muse/gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+Q="nvidia-smi -i 0 --query-gpu=temperature.gpu,clocks.sm,memory.used --format=csv,noheader"
+TR=$S/int/bin/trace_replay.v12; T=$W/tests/data/traces/muse_lcpdef_p16_on.trace.json; O=$W/results/muse-int/replay/lcp_gpu; mkdir -p $O
+[ -e $O/lcpd.json ] && { echo "lcpd exists: not run again"; exit 0; }
+if pgrep -x housho-serve > /dev/null; then echo "a housho-serve is running: not started"; exit 4; fi
+echo "start $(date -Is) gpu $($Q)"; sha256sum $TR
+for i in $(seq 1 60); do [ "$(nvidia-smi -i 0 --query-gpu=temperature.gpu --format=csv,noheader)" -le 68 ] && break; sleep 10; done
+echo "cooled: $($Q)"
+export HOUSHO_PREFIX_WAIT=1 HOUSHO_NATIVE_BATCH=1024 HOUSHO_NATIVE_KV_GIB=48
+unset HOUSHO_PREFIX_AUTO_LCP
+echo "HOUSHO_PREFIX_AUTO_LCP=${HOUSHO_PREFIX_AUTO_LCP-unset}"
+timeout 3000 $TR $M $T --recorded-clock 1.0 --snapshots 4 --seqs 48 --prefill-chunk 1024 --out $O/lcpd.json --label lcpd > $O/lcpd.txt 2> $O/lcpd.err
+echo "exit $? $(date -Is) gpu $($Q)"
+grep -E "^EVENTS|^RESULT" $O/lcpd.txt | cut -c1-900; tail -n 3 $O/lcpd.err | cut -c1-300
+python3 -I $W/scripts/replay_events_report.py $O/*.json
+[ -e $O/lcp0.json ] && [ -e $O/lcpd.json ] && python3 -I $W/scripts/replay_events_report.py --diff $O/lcp0.json $O/lcpd.json
+echo "end $(date -Is) gpu $($Q)"

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HOUSHO 推論サーバー | 計測ダッシュボード</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#111a2e; --panel2:#16223c; --line:#26365a;
+    --text:#eef2ff; --muted:#9fb0d0; --muted2:#7e90b3;
+    --accent:#4f8cff; --accent2:#22c55e; --accent3:#f59e0b; --accent4:#a78bfa;
+    --bar:#4f8cff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:system-ui,-apple-system,"Segoe UI","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",sans-serif;
+    background:radial-gradient(900px 420px at 15% -10%,#1b2f5a 0%,transparent 60%),radial-gradient(800px 400px at 90% 0%,#17324a 0%,transparent 55%),var(--bg);
+    color:var(--text); line-height:1.6; padding:18px 14px 32px;
+  }
+  .wrap{max-width:1060px;margin:0 auto}
+  header{
+    display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;justify-content:space-between;
+    padding:20px 20px 18px;background:linear-gradient(135deg,var(--panel2),var(--panel));
+    border:1px solid var(--line);border-radius:18px;
+  }
+  .eyebrow{font-size:12px;letter-spacing:.14em;color:#8db4ff;font-weight:700;text-transform:uppercase}
+  h1{font-size:clamp(22px,4.5vw,34px);line-height:1.2;margin-top:6px}
+  .sub{color:var(--muted);font-size:14px;margin-top:6px}
+  .badge{
+    flex:0 0 auto;background:#0e2a18;border:1px solid #256b3d;color:#7ee2a0;
+    padding:8px 12px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap;
+  }
+  .badge span{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;margin-right:7px;vertical-align:1px}
+  .specs{
+    display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;
+  }
+  .spec{
+    font-size:13px;color:var(--muted);background:rgba(255,255,255,.04);
+    border:1px solid var(--line);padding:7px 11px;border-radius:999px;
+  }
+  .spec b{color:var(--text);font-weight:700}
+  .grid{
+    display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px;
+  }
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;
+    min-width:0;
+  }
+  .card .label{font-size:12px;letter-spacing:.08em;color:var(--muted);font-weight:700}
+  .card .value{font-size:clamp(26px,5vw,34px);font-weight:800;line-height:1.15;margin-top:8px;white-space:nowrap}
+  .card .value small{font-size:15px;color:var(--muted);font-weight:600}
+  .card .note{font-size:13px;color:var(--muted2);margin-top:6px}
+  .c-blue .value{color:#8db4ff}.c-green .value{color:#6ee7a0}.c-amber .value{color:#fbbf24}.c-violet .value{color:#c4b5fd}
+  .panels{display:grid;grid-template-columns:1.35fr .85fr;gap:14px;margin-top:14px}
+  .panel{
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;
+    min-width:0;
+  }
+  .panel h2{font-size:17px;line-height:1.3}
+  .panel .desc{font-size:13px;color:var(--muted);margin-top:4px}
+  .chart-wrap{overflow-x:auto;margin-top:10px}
+  svg{display:block;width:100%;height:auto;min-width:320px}
+  .legend{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:12px;font-size:13px;color:var(--muted)}
+  .dot{width:11px;height:11px;border-radius:3px;display:inline-block;vertical-align:-1px;margin-right:6px}
+  .compare{display:grid;gap:12px;margin-top:14px}
+  .row{
+    display:grid;grid-template-columns:1fr auto;gap:6px 12px;
+    background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px;
+  }
+  .row .t{font-weight:700}
+  .row .s{font-size:13px;color:var(--muted)}
+  .row .time{font-size:24px;font-weight:800;text-align:right}
+  .row .time small{font-size:13px;color:var(--muted);font-weight:600}
+  .bar-track{height:8px;background:#0a1222;border-radius:99px;overflow:hidden;grid-column:1/-1}
+  .bar-fill{height:100%;border-radius:99px}
+  .speedup{
+    margin-top:12px;background:#102a1c;border:1px solid #256b3d;border-radius:12px;
+    padding:13px 14px;font-size:14px;
+  }
+  .speedup b{color:#6ee7a0;font-size:19px}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}
+  th,td{padding:11px 10px;text-align:right;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--muted);font-size:12px;letter-spacing:.06em;white-space:nowrap}
+  tbody tr:hover{background:rgba(255,255,255,.03)}
+  .best{background:rgba(34,197,94,.10);font-weight:700}
+  .rank{font-weight:800;color:#8db4ff}
+  .foot{margin-top:14px;color:var(--muted2);font-size:12px;text-align:center}
+  @media (max-width:860px){
+    .grid{grid-template-columns:repeat(2,1fr)}
+    .panels{grid-template-columns:1fr}
+  }
+  @media (max-width:480px){
+    body{padding:12px 10px 24px}
+    header{padding:16px}
+    .grid{grid-template-columns:1fr 1fr;gap:10px}
+    .card{padding:13px}
+    .card .value{font-size:25px}
+    .panel{padding:14px}
+    th,td{padding:9px 7px;font-size:13px}
+    .badge{width:100%;text-align:center}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">Inference Benchmark Dashboard</div>
+      <h1>HOUSHO 推論サーバー<br>生成速度計測結果</h1>
+      <p class="sub">並列数ごとの合計生成速度と、4件処理時間の比較</p>
+    </div>
+    <div class="badge"><span></span>計測完了</div>
+    <div class="specs" style="flex:1 1 100%">
+      <span class="spec">対象：<b>HOUSHO 推論サーバー</b></span>
+      <span class="spec">GPU：<b>RTX 4090 24GB</b></span>
+      <span class="spec">モデル：<b>Muse Glimmer 1.5 30B Q4_K</b></span>
+      <span class="spec">VRAM：<b>17.5 GB</b></span>
+      <span class="spec">消費電力：<b>270 W</b></span>
+    </div>
+  </header>
+
+  <section class="grid" aria-label="主要数値">
+    <article class="card c-blue">
+      <div class="label">最大 合計生成速度</div>
+      <div class="value">160.8 <small>tok/s</small></div>
+      <div class="note">並列 4 ・ 1本あたり 40.2 tok/s</div>
+    </article>
+    <article class="card c-green">
+      <div class="label">並列 1 の生成速度</div>
+      <div class="value">41.4 <small>tok/s</small></div>
+      <div class="note">単独リクエスト時の速度</div>
+    </article>
+    <article class="card c-amber">
+      <div class="label">順番に処理（4件）</div>
+      <div class="value">85.9 <small>秒</small></div>
+      <div class="note">1件ずつ順次処理</div>
+    </article>
+    <article class="card c-violet">
+      <div class="label">4件同時処理</div>
+      <div class="value">36.3 <small>秒</small></div>
+      <div class="note">並列実行による短縮</div>
+    </article>
+  </section>
+
+  <section class="panels">
+    <div class="panel">
+      <h2>並列数ごとの合計生成速度</h2>
+      <p class="desc">単位：tok/s（トークン／秒）／ 棒の上の数値は合計速度、下の注記は 1本あたり速度</p>
+      <div class="chart-wrap" id="chartWrap"></div>
+      <div class="legend">
+        <span><i class="dot" style="background:#4f8cff"></i>並列 1</span>
+        <span><i class="dot" style="background:#22c55e"></i>並列 2</span>
+        <span><i class="dot" style="background:#f59e0b"></i>並列 3</span>
+        <span><i class="dot" style="background:#a78bfa"></i>並列 4</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>4件の処理時間の比較</h2>
+      <p class="desc">順次処理と同時処理（並列 4）の所要時間</p>
+      <div class="compare">
+        <div class="row">
+          <div><div class="t">順番に処理</div><div class="s">4件を 1件ずつ処理</div></div>
+          <div class="time">85.9 <small>秒</small></div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:#64748b"></div></div>
+        </div>
+        <div class="row">
+          <div><div class="t">4件同時</div><div class="s">4件を並列で処理</div></div>
+          <div class="time">36.3 <small>秒</small></div>
+          <div class="bar-track"><div class="bar-fill" style="width:42.3%;background:#22c55e"></div></div>
+        </div>
+      </div>
+      <div class="speedup">同時処理は <b>2.37倍</b> 速い ／ <b>49.6秒</b> 短縮（57.8%削減）</div>
+    </div>
+  </section>
+
+  <section class="panel" style="margin-top:14px">
+    <h2>詳細データ</h2>
+    <p class="desc">並列数ごとの合計生成速度と 1本あたりの生成速度</p>
+    <div style="overflow-x:auto">
+      <table>
+        <thead>
+          <tr>
+            <th>並列数</th>
+            <th>合計生成速度</th>
+            <th>1本あたり</th>
+            <th>効率</th>
+            <th>備考</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="rank">並列 1</td><td>41.4 tok/s</td><td>41.4 tok/s</td><td>100.0%</td><td>基準</td></tr>
+          <tr><td class="rank">並列 2</td><td>83.0 tok/s</td><td>41.5 tok/s</td><td>100.2%</td><td>単発並列と同等</td></tr>
+          <tr><td class="rank">並列 3</td><td>120.0 tok/s</td><td>40.0 tok/s</td><td>96.6%</td><td>—</td></tr>
+          <tr class="best"><td class="rank">並列 4</td><td>160.8 tok/s</td><td>40.2 tok/s</td><td>97.1%</td><td>最高の合計速度</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <p class="foot">HOUSHO 推論サーバー ／ RTX 4090 24GB ／ Muse Glimmer 1.5 30B Q4_K ／ VRAM 17.5GB ／ 消費電力 270W</p>
+</div>
+
+<script>
+(function(){
+  var data=[
+    {n:1,total:41.4,per:41.4,color:"#4f8cff"},
+    {n:2,total:83.0,per:41.5,color:"#22c55e"},
+    {n:3,total:120.0,per:40.0,color:"#f59e0b"},
+    {n:4,total:160.8,per:40.2,color:"#a78bfa"}
+  ];
+  var W=560,H=330,padL=58,padR=18,padT=34,padB=46;
+  var chartW=W-padL-padR, chartH=H-padT-padB, max=180;
+  var ticks=[0,45,90,135,180];
+  function y(v){return padT+chartH-(v/max)*chartH;}
+  function x(i){return padL+chartW*(i+0.5)/data.length;}
+  var barW=Math.min(78, chartW/data.length*0.58);
+  var s="";
+  s+='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="並列数ごとの合計生成速度の棒グラフ" xmlns="http://www.w3.org/2000/svg">';
+  s+='<rect x="0" y="0" width="'+W+'" height="'+H+'" fill="transparent"/>';
+  // grid + y axis labels
+  ticks.forEach(function(t){
+    var yy=y(t).toFixed(1);
+    s+='<line x1="'+padL+'" y1="'+yy+'" x2="'+(W-padR)+'" y2="'+yy+'" stroke="'+(t===0?'#3b5178':'#223356')+'" stroke-width="1"/>';
+    s+='<text x="'+(padL-10)+'" y="'+(+yy+4)+'" text-anchor="end" fill="#9fb0d0" font-size="13">'+t+'</text>';
+  });
+  // y axis title
+  s+='<text x="16" y="'+(padT+chartH/2)+'" transform="rotate(-90 16 '+(padT+chartH/2)+')" text-anchor="middle" fill="#9fb0d0" font-size="12">tok/s</text>';
+  // bars
+  data.forEach(function(d,i){
+    var bx=(x(i)-barW/2).toFixed(1), by=y(d.total).toFixed(1), bh=(chartH-(y(d.total)-padT)).toFixed(1);
+    s+='<rect x="'+bx+'" y="'+by+'" width="'+barW+'" height="'+bh+'" rx="7" fill="'+d.color+'"><title>並列 '+d.n+'：合計 '+d.total+' tok/s（1本あたり '+d.per+' tok/s）</title></rect>';
+    s+='<text x="'+x(i)+'" y="'+(+by-9)+'" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800">'+d.total.toFixed(1)+'</text>';
+    s+='<text x="'+x(i)+'" y="'+(+by-23)+'" text-anchor="middle" fill="#cbd8f5" font-size="12">合計</text>';
+    s+='<text x="'+x(i)+'" y="'+(padT+chartH+22)+'" text-anchor="middle" fill="#eef2ff" font-size="14" font-weight="700">並列 '+d.n+'</text>';
+    s+='<text x="'+x(i)+'" y="'+(padT+chartH+39)+'" text-anchor="middle" fill="#9fb0d0" font-size="12">'+d.per.toFixed(1)+' tok/s / 本</text>';
+  });
+  s+='<line x1="'+padL+'" y1="'+(padT+chartH)+'" x2="'+(W-padR)+'" y2="'+(padT+chartH)+'" stroke="#3b5178" stroke-width="1.5"/>';
+  s+='</svg>';
+  document.getElementById('chartWrap').innerHTML=s;
+})();
+</script>
+</body>
+</html>

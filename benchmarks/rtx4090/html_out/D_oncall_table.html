@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>年末年始当番表</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
+    background: #f5f5f5;
+    color: #222;
+    line-height: 1.6;
+  }
+  .container {
+    max-width: 640px;
+    margin: 0 auto;
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    padding: 20px 16px 24px;
+  }
+  h1 {
+    font-size: 22px;
+    margin: 0 0 16px;
+    text-align: center;
+  }
+  .summary {
+    background: #eef4ff;
+    border: 1px solid #c7d8f8;
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+  }
+  .summary .unassigned {
+    font-size: 18px;
+    font-weight: bold;
+    margin: 0 0 8px;
+  }
+  .counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .count-chip {
+    background: #fff;
+    border: 1px solid #d0d7e3;
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .count-chip b {
+    font-size: 15px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th, td {
+    border: 1px solid #ddd;
+    padding: 10px 8px;
+    text-align: left;
+    vertical-align: middle;
+  }
+  th {
+    background: #f0f0f0;
+    font-size: 14px;
+  }
+  td.date {
+    white-space: nowrap;
+    font-weight: bold;
+    width: 110px;
+  }
+  td.status {
+    width: 90px;
+    text-align: center;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  tr.unassigned-row {
+    background-color: #fff9c4;
+  }
+  tr.unassigned-row td {
+    background-color: #fff9c4;
+  }
+  select {
+    width: 100%;
+    max-width: 180px;
+    padding: 8px;
+    font-size: 16px;
+    border: 1px solid #bbb;
+    border-radius: 6px;
+    background: #fff;
+    appearance: auto;
+  }
+  .badge-assigned {
+    color: #1a7f37;
+    font-weight: bold;
+  }
+  .badge-unassigned {
+    color: #b8860b;
+    font-weight: bold;
+  }
+  @media (max-width: 480px) {
+    body { padding: 10px; }
+    .container { padding: 16px 10px 20px; }
+    h1 { font-size: 20px; }
+    th, td { padding: 8px 6px; font-size: 14px; }
+    td.date { width: 82px; font-size: 14px; }
+    td.status { width: 64px; font-size: 12px; }
+    select { font-size: 15px; padding: 7px 4px; max-width: none; }
+    .summary .unassigned { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>年末年始当番表</h1>
+
+  <div class="summary">
+    <p class="unassigned" id="unassignedText">未割当 7 日</p>
+    <div class="counts" id="counts"></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>日付</th>
+        <th>担当者</th>
+        <th>状態</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<script>
+  const members = ["佐藤", "鈴木", "田中", "山本"];
+  const days = [
+    { label: "12/28（月）", key: "2024-12-28" },
+    { label: "12/29（火）", key: "2024-12-29" },
+    { label: "12/30（月）", key: "2024-12-30" },
+    { label: "12/31（火）", key: "2024-12-31" },
+    { label: "1/1（水）", key: "2025-01-01" },
+    { label: "1/2（木）", key: "2025-01-02" },
+    { label: "1/3（金）", key: "2025-01-03" },
+    { label: "1/4（土）", key: "2025-01-04" }
+  ];
+
+  const initialAssignments = {
+    "2024-12-30": "鈴木"
+  };
+
+  const tbody = document.getElementById("tbody");
+  const unassignedText = document.getElementById("unassignedText");
+  const countsEl = document.getElementById("counts");
+
+  function createRow(day) {
+    const tr = document.createElement("tr");
+    tr.dataset.key = day.key;
+
+    const tdDate = document.createElement("td");
+    tdDate.className = "date";
+    tdDate.textContent = day.label;
+    tr.appendChild(tdDate);
+
+    const tdSelect = document.createElement("td");
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", day.label + "の担当者");
+
+    const emptyOption = document.createElement("option");
+    emptyOption.value = "";
+    emptyOption.textContent = "未割当";
+    select.appendChild(emptyOption);
+
+    members.forEach(function (name) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      select.appendChild(opt);
+    });
+
+    if (initialAssignments[day.key]) {
+      select.value = initialAssignments[day.key];
+    }
+
+    select.addEventListener("change", updateSummary);
+    tdSelect.appendChild(select);
+    tr.appendChild(tdSelect);
+
+    const tdStatus = document.createElement("td");
+    tdStatus.className = "status";
+    tr.appendChild(tdStatus);
+
+    return { tr: tr, select: select, tdStatus: tdStatus };
+  }
+
+  const rowRefs = days.map(function (day) {
+    const ref = createRow(day);
+    tbody.appendChild(ref.tr);
+    return ref;
+  });
+
+  function updateSummary() {
+    let unassigned = 0;
+    const counts = {};
+    members.forEach(function (m) { counts[m] = 0; });
+
+    rowRefs.forEach(function (ref) {
+      const value = ref.select.value;
+      if (!value) {
+        unassigned++;
+        ref.tr.classList.add("unassigned-row");
+        ref.tdStatus.textContent = "未割当";
+        ref.tdStatus.className = "status badge-unassigned";
+      } else {
+        ref.tr.classList.remove("unassigned-row");
+        ref.tdStatus.textContent = "割当済み";
+        ref.tdStatus.className = "status badge-assigned";
+        if (counts.hasOwnProperty(value)) {
+          counts[value]++;
+        }
+      }
+    });
+
+    unassignedText.textContent = "未割当 " + unassigned + " 日";
+
+    countsEl.innerHTML = "";
+    members.forEach(function (name) {
+      const chip = document.createElement("span");
+      chip.className = "count-chip";
+      chip.innerHTML = "";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = name + "：";
+      const num = document.createElement("b");
+      num.textContent = counts[name];
+      const unit = document.createElement("span");
+      unit.textContent = " 日";
+      chip.appendChild(nameSpan);
+      chip.appendChild(num);
+      chip.appendChild(unit);
+      countsEl.appendChild(chip);
+    });
+  }
+
+  updateSummary();
+</script>
+</body>
+</html>

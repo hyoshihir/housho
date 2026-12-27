@@ -1,0 +1,46 @@
+{
+ "total_wall": 126.16924452781677,
+ "tasks": {
+  "A_meeting_report": {
+   "who": "PM 佐藤さん",
+   "wall": 69.6666476726532,
+   "prompt": 531,
+   "gen": 2612,
+   "reasoning": 234,
+   "finish": "stop",
+   "html_bytes": 7679,
+   "fenced": true
+  },
+  "B_bench_dashboard": {
+   "who": "インフラ 山本さん",
+   "wall": 114.83267211914062,
+   "prompt": 421,
+   "gen": 4315,
+   "reasoning": 200,
+   "finish": "stop",
+   "html_bytes": 11793,
+   "fenced": true
+  },
+  "C_backoff_simulator": {
+   "who": "バックエンド 鈴木さん",
+   "wall": 126.16753888130188,
+   "prompt": 325,
+   "gen": 4743,
+   "reasoning": 130,
+   "finish": "stop",
+   "html_bytes": 14576,
+   "fenced": true
+  },
+  "D_oncall_table": {
+   "who": "リーダー 田中さん",
+   "wall": 52.93102765083313,
+   "prompt": 326,
+   "gen": 1989,
+   "reasoning": 69,
+   "finish": "stop",
+   "html_bytes": 6310,
+   "fenced": true
+  }
+ },
+ "gen_total": 13659
+}

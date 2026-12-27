@@ -38,6 +38,12 @@ case $B in
     F4) wrap 699_tts_af_F4_G_s1101_armC2.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "F4_G_s1101_armC2 C2 gpu 1101 ${6:?G*}" ;;
     # addendum 4: answers to a stall, arms SA..SF (the owner's A..F of 2026-12-28). Y0: plumbing check of the fork at a stall (in no table).
     Y0) wrap 6a0_tts_stall_Y0_plumbing.sh "PRE_SET=pilot PRE_TASKS=large-scale-text-editing,qemu-startup PRE_WALL_S=700 PRE_TSTAR=${5:?T*} PRE_AF_EXTRA='{\"stall_turns\":4}'" "Y0_plumbing SD wall 7" ;;
+    # addendum 4a: screen of the 14 eligible experience-training tasks with arm SA, two passes; the third slot of a pass is
+    # filled to six at once with four pilot tasks (equal load; their results are the calibration check of the merged binary)
+    R1|R2) sd=6606; [ "$B" = R2 ] && sd=7707; n=${B#R}
+        wrap 6a${n}1_tts_screen_${B}a_s$sd.sh "PRE_SET=devwide PRE_TASKS=mteb-retrieve,path-tracing,portfolio-optimization,llm-inference-batching-scheduler,build-pov-ray,distribution-search PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "${B}a_s$sd SA wall $sd"
+        wrap 6a${n}2_tts_screen_${B}b_s$sd.sh "PRE_SET=devwide PRE_TASKS=reshard-c4-data,compile-compcert,feal-linear-cryptanalysis,feal-differential-cryptanalysis,protein-assembly,bn-fit-modify PRE_WALL_S=$4 PRE_TSTAR=$5" "${B}b_s$sd SA wall $sd"
+        wrap 6a${n}3_tts_screen_${B}c_s$sd.sh "PRE_SET=devwide PRE_TASKS=make-mips-interpreter,mteb-leaderboard,mailman,custom-memory-heap-crash,rstan-to-pystan,fix-ocaml-gc PRE_WALL_S=$4 PRE_TSTAR=$5" "${B}c_s$sd SA wall $sd" ;;
     # S1: equal wall clock, arms SA SB SC SD, three seeds, order rotated
     S1) i=0; for x in 3303:SA 3303:SB 3303:SC 3303:SD 4404:SD 4404:SC 4404:SB 4404:SA 5505:SB 5505:SD 5505:SA 5505:SC; do i=$((i + 1)); sd=${x%%:*}; a=${x##*:};
             wrap 6b$(printf %02d $i)_tts_stall_S1_W_s${sd}_arm$a.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "S1_W_s${sd}_arm$a $a wall $sd"; done ;;

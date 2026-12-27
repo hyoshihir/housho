@@ -992,3 +992,54 @@ branch sandboxes: every arm, refusals, adaptive count, stopped sessions with fin
 `tests/af_mock_e2e.py` 48 of 48; `tests/tts_test.py` 115 of 115; `tests/tts_mock_e2e.py` 29 of 29;
 `scripts/serve_mock_test.sh` ALL PASSED; `tests/sandbox_isolation_test.py` 36 passed; Muse prompt golden
 identical with the options off.
+
+# Addendum 4a (2026-12-28, before the plumbing slot Y0 has run and before any screen slot): a wider development set first
+
+Coordinator's decisions of 2026-12-28 on addendum 4. ARITHMETIC that led to them (no measurement): on the six
+pilot tasks only three tasks are at a middle rate, i.e. 9 informative trials per arm per stage. With 9 against 9
+no outcome reaches p < 0.05 (Fisher, two-sided) when SA is at 6 of 9; power for +20 / +30 points over a 62 %
+baseline is 0.07 / 0.14. The registered "supported" rule (4.7), simulated on that set with per-task rates
+0.95 / 0.62 x 3 / 0.02 x 2: two identical arms pass its count part in 10.7 % of cases; an arm that lifts the
+three middle tasks from 62 % to 85 % passes in 38 %. The rule is NOT changed; these two rates are stated beside
+any verdict, and recomputed for the widened set before S1.
+
+**Order changed:** Y0 (plumbing) -> screen (below) -> S1 on the widened set. S1 of addendum 4 on the six pilot
+tasks is NOT run. S1, S2, S3 are reported separately and are not pooled.
+
+**Screen (calibration of new tasks; SA only, no comparison of arms):**
+
+* Pool: the experience-training part of the Terminal-Bench 2.0 development pool (`training_set.json`, tasks
+  [0:47]; none is an evaluation task; experience memory is off in every run of this branch). The ladder part
+  stays untouched (its rule of 2026-12-20: not used for choosing budgets).
+* Eligible by declared limits only (official agent limit >= 1,800 s, no GPU): 14 tasks: mteb-retrieve,
+  path-tracing, portfolio-optimization, llm-inference-batching-scheduler, build-pov-ray, distribution-search,
+  reshard-c4-data, compile-compcert, feal-linear-cryptanalysis, feal-differential-cryptanalysis,
+  protein-assembly, bn-fit-modify, make-mips-interpreter, mteb-leaderboard (pool order). No task text was read
+  to choose them.
+* Arm SA (single agent, rebuild at a stall), W\* = 1,700 s, six at once, binary of addendum 4. Two passes, seeds
+  6606 and 7707; three slots per pass in pool order (6, 6, 2). The third slot is filled to six with mailman,
+  custom-memory-heap-crash, rstan-to-pystan, fix-ocaml-gc, so that the load is the same; those eight trials are
+  the calibration check of the merged binary on the pilot tasks. Six slots, about 3.4 GPU hours.
+* Recorded per task and pass: solved, stalls (final counters), generated tokens, end time; missing rewards as
+  missing (some of these tasks declare verifier limits of 3,600-12,000 s; the slot allows 600 s after the agents:
+  a verifier that is not finished gives a MISSING reward, and a task missing in a pass is not selected).
+
+**Selection rule (fixed now):** a train task enters the comparison set if it has a reward in both passes, stalled
+at least once in the two passes, and was solved in exactly 1 of 2. If fewer than 6 train tasks qualify, tasks
+that stalled and were solved 2 of 2 are added in pool order, then tasks that stalled and were solved 0 of 2 with
+the highest number of stalls, until 6 or none is left. Tasks that never stalled are never added (the arms do the
+same thing there). Selection on two runs regresses to the mean: the selected tasks' rates are re-measured by SA
+in S1 itself, and the band rule (30-70 % for SA, pooled) is applied to the widened set as a whole.
+
+**Comparison set for S1-S3:** mailman, custom-memory-heap-crash, rstan-to-pystan, fix-ocaml-gc (pilot; the last
+one was 3 of 6 at W\* in this branch's seven single-agent-like slots, 15 of 15 under a token budget on muse-int)
++ the selected train tasks. dna-assembly and install-windows-3.11 (never solved: 0 of 30 on muse-int, 0 of 18
+slot-trials here) are DROPPED from the comparison set. They stay as a separately reported "first success" probe
+only where a slot has free places (a slot always runs six at once); they never enter a rate or a rule.
+
+**Cost of a stage on the widened set:** with 10 tasks (4 + 6) = two slots per arm and seed (6 + 4, the second
+filled to six with the two probe tasks): 4 arms x 3 seeds x 2 slots = 24 slots = about 13.4 GPU hours per stage;
+with 6 to 8 comparison tasks it is the same 24 slots (the free places go to the probe and to nothing else); with
+4 or 5 (few train tasks qualify) one slot per arm and seed = 12 slots = 6.7 GPU hours. The figure is reported to
+the coordinator before S1 is queued if it exceeds 14 GPU hours. The exact slots, seeds and the recomputed pass
+rates of the rule are written as addendum 4b after the screen and before S1.

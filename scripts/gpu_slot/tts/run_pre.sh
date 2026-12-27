@@ -31,7 +31,10 @@ W=$(cd "$(dirname "$0")/../../.." && pwd); cd "$W" || exit 1
 # tasks, none is a Terminal-Bench 4.1 task): those whose official agent limit is 1,800 s or more.
 SET=${PRE_SET:-tb41dev}
 TB=${TB:-$HOME/git/housho-ext/terminal-bench-4.1.0}
-if [ "$SET" = pilot ]; then
+# PRE_SET=devwide (addendum 4a): pilot tasks and experience-training tasks of the same pool (training_set.json tasks[0:47]);
+# never a ladder task, never an evaluation task. PRE_TASKS is required.
+if [ "$SET" = devwide ] && [ -z "${PRE_TASKS:-}" ]; then echo "PRE_SET=devwide needs PRE_TASKS"; exit 2; fi
+if [ "$SET" = pilot ] || [ "$SET" = devwide ]; then
     TASKS=${PRE_TASKS:-mailman,dna-assembly,install-windows-3.11,rstan-to-pystan,custom-memory-heap-crash,fix-ocaml-gc}
     TDIR=${TB2:-$HOME/git/housho-ext/tb2/terminal-bench}; WALL=${PRE_WALL_S:-1700}; MARGIN=100; VALLOW=${PRE_VERIFY_ALLOW_S:-600}
     OPTIONS=${PRE_OPTIONS:-'{"context_budget":48000,"context_budget_max":48000,"compact_target":0.25,"stable_prefix":true}'}
@@ -92,6 +95,11 @@ import json, os, sys, tomllib
 tb, tasks, wall, limit, kind, margin, vallow = sys.argv[1], sys.argv[2].split(","), float(sys.argv[3]), float(sys.argv[4]), sys.argv[5], float(sys.argv[6]), float(sys.argv[7])
 sets = json.load(open("benchmarks/terminal_bench/tts_sets.json"))
 allowed = sets["pilot_tasks_never_used_for_evaluation"] if kind == "pilot" else sets["development"]
+if kind == "devwide":
+    ts = json.load(open("benchmarks/experience/training_set.json"))
+    a, b = ts["split"]["train"]; pa, pb = ts["split"]["pilot"]; la, lb = ts["split"]["ladder"]
+    allowed = ts["tasks"][a:b] + ts["tasks"][pa:pb]
+    if any(t in ts["tasks"][la:lb] for t in tasks): sys.exit("refused: a ladder task (the ladder stays untouched)")
 bad = [t for t in tasks if t not in allowed or t in sets["evaluation"]]
 if bad: sys.exit(f"refused: not development tasks: {bad} (the preliminary stage never touches an evaluation task)")
 vmax = 0

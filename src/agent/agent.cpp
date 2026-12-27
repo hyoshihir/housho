@@ -2593,6 +2593,8 @@ void Agent::note_progress(const char * kind) {
     if (kind && (!strcmp(kind, "file_change") || !strcmp(kind, "test_outcome"))) {
         if (sa_await_) { res_.stall_recovered++; res_.stall_recover_turns += res_.turns - sa_await_turn_; sa_await_ = false; }
         progressed_ = true;
+        (!strcmp(kind, "file_change") ? pd_turn_.file_change : pd_turn_.new_test_outcome) = true;
+        if (ladder_level_ > 0) { res_.ld_back_to_0++; ladder_level_ = 0; ladder_l4_ = 0; }
     }
     // the next stretch starts here
     sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
@@ -2994,6 +2996,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
     }
     if (led_) sch.set_account(ctx_, led_->main);                 // also a context received by fork: this agent pays from here on
     if (cfg_.btf_eval == "evidence") ev_track_ = true;
+    if (!cfg_.progress_detector.empty() && cfg_.branch_of == 0 && cfg_.stall_turns > 0) detector_ = make_progress_detector(cfg_.progress_detector, cfg_.stall_turns);
     sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
     Addr last = mem.write(Kind::User, id_, cfg_.task, parent_ > 0 ? mem.last_of(parent_) : 0, task);
     turns_.push_back(last);
@@ -3800,6 +3803,21 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 recent_calls_[key] = a_res;
             }
             if (cfg_.adaptive_fork && !repeat && !failed && (c.name == "run" || is_write)) af_acted_ = true;   // there is work an independent check could look at
+            if (detector_ && !repeat) {
+                // the turn's record for the progress detector: what was called and what came back, in one short line
+                pd_turn_.tool_calls++;
+                const bool is_run = c.name == "run";
+                const int code = is_run && out.rfind("exit status ", 0) == 0 ? atoi(out.c_str() + 12) : 0;
+                const bool stopped = is_run && (code == -1 || code == 124 || code == 137 || out.find("environment error") != std::string::npos || out.find("timed out") != std::string::npos);
+                if (stopped) pd_turn_.tool_stopped++;
+                if (!failed && pd_seen_.insert(std::hash<std::string>()(out)).second) pd_turn_.new_outputs++;
+                std::string back = trim(out);
+                const size_t nl = back.rfind('\n');
+                std::string lastl = nl == std::string::npos ? back : back.substr(nl + 1);
+                const std::string what = is_run ? "run " + cut(trim(arg(c.args, "command")), 70) : c.name + " " + cut(arg(c.args, "path"), 70);
+                pd_turn_.tried.push_back(what + " -> " + (is_run ? "exit " + std::to_string(code) + (lastl.empty() || lastl.rfind("exit status", 0) == 0 ? "" : ": " + cut(lastl, 80))
+                                                                   : failed ? "error: " + cut(lastl, 80) : std::to_string(out.size()) + " characters"));
+            }
             if (ev_track_ && !repeat) {
                 // evidence for branch selection: tool output not seen before in this history, and whether the command that
                 // failed last for the agent the branch came from now passes
@@ -3941,16 +3959,43 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         ev_len_ = len;
         ev_len_max_ = std::max(ev_len_max_, len);
         publish(len);
-        if (cfg_.stall_action == "rewind" && cfg_.branch_of == 0 && progressed_) {
+        if ((cfg_.stall_action == "rewind" || cfg_.stall_action == "ladder") && cfg_.branch_of == 0 && progressed_) {
             // the state right after progress, kept as a parked fork (shared pages): where a later stall returns to
             if (good_ctx_ >= 0) sch.release(good_ctx_);
             good_ctx_ = sch.create(ctx_);
             good_tail_ = sep_ + pending; good_turn_ = res_.turns; good_len_ = len;
         }
+        const bool progressed_now = progressed_;
         progressed_ = false;
         turns_since_progress_++;
         live_stall_ = turns_since_progress_;
-        if (cfg_.stall_turns > 0 && cfg_.context_budget > 0 && turns_since_progress_ >= cfg_.stall_turns && rt_.workers_running() == 0) {
+        bool stall_now = cfg_.stall_turns > 0 && turns_since_progress_ >= cfg_.stall_turns;
+        std::vector<std::string> pd_tried;
+        if (detector_) {
+            pd_turn_.turn = res_.turns;
+            const ProgressVerdict v = detector_->observe(pd_turn_);
+            pd_turn_ = ProgressTurn();
+            stall_now = false;
+            if (v.kind == ProgressVerdict::Progress) {
+                res_.pd_progress++;
+                if (!progressed_now) { res_.pd_progress_only_detector++; note_progress("file_change"); turns_since_progress_ = 0; }   // progress only the detector saw counts as progress
+            } else if (v.kind == ProgressVerdict::ReasoningStall) {
+                res_.pd_stall++;
+                stall_now = true;
+                pd_tried = v.tried;
+                turns_since_progress_ = std::max(turns_since_progress_, v.turns);
+            } else if (v.kind == ProgressVerdict::ToolStoppage) {
+                // The tool side did not answer: not a stall of the reasoning. Never answered by a notice, a strategy request or a
+                // fork, and the ladder does not move; the commands' own timeouts stand. The stretch starts again.
+                res_.pd_tool_stoppage++;
+                emit_event("tool_stoppage", "\"turns\":" + std::to_string(v.turns) + ",\"reason\":\"" + v.reason + "\"");
+                detector_->answered();
+                turns_since_progress_ = 0; live_stall_ = 0; window_calls_.clear();
+                sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0; sa_mark_gen_ = res_.generated_tokens; sa_mark_prompt_ = res_.prompt_tokens;
+            } else res_.pd_undecided++;
+        }
+        if (stall_now && cfg_.context_budget > 0 && rt_.workers_running() == 0) {
+            if (detector_) detector_->answered();
             // No file changed and no test outcome changed for a while: the turns since then are not worth their
             // place in the context. Rebuild it from the runtime's state and say what was observed.
             std::vector<std::pair<int, std::string>> top;
@@ -3973,7 +4018,22 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             for (size_t i = 0; i < top.size() && i < 5; ++i) calls_list += "\n- " + top[i].second + " (" + std::to_string(top[i].first) + "x)";
             const int stalled_turns = turns_since_progress_;
             bool sa_done = false;
-            if (cfg_.stall_action == "fork" && cfg_.branch_of == 0 && !is_worker) {
+            // What this stall is answered with. Without the ladder: the session's option. With it: the next level.
+            std::string act = cfg_.stall_action;
+            bool act_append = cfg_.stall_append, ladder_end_now = false;
+            const bool ladder = cfg_.stall_action == "ladder" && cfg_.branch_of == 0 && !is_worker;
+            if (ladder) {
+                ladder_level_ = ladder_level_ >= 4 ? 4 : ladder_level_ + 1;
+                if (ladder_level_ == 3 && !cfg_.ladder_fork) ladder_level_ = 4;
+                res_.ld_level_max = std::max(res_.ld_level_max, ladder_level_);
+                act.clear(); act_append = false;
+                if (ladder_level_ == 1) { act_append = true; res_.ld_l1++; }
+                else if (ladder_level_ == 2) { act = "strategy"; res_.ld_l2++; }
+                else if (ladder_level_ == 3) { act = "fork"; res_.ld_l3++; }
+                emit_event("ladder", "\"level\":" + std::to_string(ladder_level_));
+            }
+
+            if (act == "fork" && cfg_.branch_of == 0 && !is_worker) {
                 // Fork the inference state at the stall instead of rebuilding the context. A fork costs: it is not made when
                 // its budget, the free contexts or the K/V pool do not carry two branches, when the environment cannot be
                 // given to each branch, or when the fork before gave neither an adopted branch nor a passing check.
@@ -4026,6 +4086,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                             res_.branch_state_adopted++;
                             res_.sa_fork_adopted++;
                             res_.stall_recovered++; sa_await_ = false;       // an adopted branch changed files and its own check passed
+                            if (ladder_level_ > 0) { res_.ld_back_to_0++; ladder_level_ = 0; ladder_l4_ = 0; }
                             pending = fmt.user_message("[Runtime: your attempt was the one kept; its files are now the workspace at " + rt_.config().workspace +
                                                        " (your copy is gone: use the workspace from now on). You are the only agent again. Go on from here.]");
                         } else {                                 // this agent's own state goes on; the attempts' findings follow the tool results
@@ -4044,8 +4105,20 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                     }
                 }
                 if (!sa_done) { res_.sa_fork_refused++; res_.sa_refused_why += (res_.sa_refused_why.empty() ? "" : ",") + no; }
+                if (!sa_done && ladder) { res_.ld_l3_refused++; ladder_level_ = 4; act.clear(); }
             }
-            if (!sa_done && cfg_.stall_action == "rewind" && cfg_.branch_of == 0) {
+            if (ladder && ladder_level_ == 4 && !sa_done) {
+                ladder_l4_++;
+                if (ladder_l4_ == 1) act = "rewind";                                  // then a rebuild if there is no state to return to
+                else if (ladder_l4_ >= 3 && cfg_.ladder_end) ladder_end_now = true;   // two answers at this level did not bring progress
+            }
+            if (ladder_end_now) {
+                res_.ld_l4_end++;
+                emit_event("stall", std::string("\"answered\":\"end\",\"context_len\":") + std::to_string(len) + ",\"turns_since_progress\":" + std::to_string(stalled_turns));
+                res_.status = "stalled: ended by the intervention ladder";
+                break;
+            }
+            if (!sa_done && act == "rewind" && cfg_.branch_of == 0) {
                 // Back to the state right after the last progress: a parked fork of it (shared pages, no evaluation). No file
                 // was written in the turns that are left behind, so the workspace is the one that state knew.
                 if (good_ctx_ >= 0 && good_turn_ < res_.turns) {
@@ -4071,7 +4144,25 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                     sa_done = true;
                 } else res_.sa_rewind_no_snapshot++;
             }
-            if (!sa_done && (cfg_.stall_action == "strategy" || cfg_.stall_action == "fork" || cfg_.stall_action == "rewind")) {
+            if (ladder && ladder_level_ == 4) { if (sa_done) res_.ld_l4_return++; else { res_.ld_l4_rebuild++; act.clear(); } }
+            if (!sa_done && act == "strategy" && ladder && !pd_tried.empty()) {
+                // Level 2: what was tried and what came back, from the detector's own record (no generation is made for it)
+                std::string tried;
+                for (size_t i = pd_tried.size() > 10 ? pd_tried.size() - 10 : 0; i < pd_tried.size(); ++i) tried += "\n- " + pd_tried[i];
+                notice = "The last " + std::to_string(stalled_turns) + " turns changed nothing: no file was written and no test result changed. What was tried in that time and "
+                         "what came back:" + tried + "\nThese did not move the work; do not repeat them. Before your next tool call write, in at most four lines: why this "
+                         "line of work is not moving; two materially different strategies that are not in the list above; which one you take now and its first concrete "
+                         "step. Then take that step.";
+                res_.ld_l2_chars += (long) notice.size();
+                res_.sa_strategy++;
+                if (len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget) {
+                    emit_event("stall", std::string("\"answered\":\"strategy_record\",\"context_len\":") + std::to_string(len) + ",\"turns_since_progress\":" + std::to_string(stalled_turns));
+                    note_progress();
+                    pending = fmt.append_notice(pending, notice);
+                    sa_done = true;
+                }
+            } else
+            if (!sa_done && (act == "strategy" || act == "fork" || act == "rewind")) {
                 // The same agent, told to change its strategy (also what a fork or a return that could not be made falls back to).
                 notice = "The last " + std::to_string(stalled_turns) + " turns changed nothing: no file was written and no test result changed. Most frequent calls in that time:" +
                          calls_list + "\nGoing on the same way will not move the work. Before your next tool call write, in at most four lines: what you were trying; why "
@@ -4091,12 +4182,12 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 cfg_.context_budget = std::min(cfg_.context_budget_max, cfg_.context_budget * 3 / 2);
                 res_.budget_grows++;
             }
-            const bool ev_append = cfg_.stall_append && len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget;
+            const bool ev_append = act_append && len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget;
             emit_event("stall", std::string("\"answered\":\"") + (ev_append ? "append" : "rebuild") + "\",\"context_len\":" + std::to_string(len) +
                        ",\"pending_chars\":" + std::to_string(pending.size()) + ",\"notice_chars\":" + std::to_string(notice.size()) +
                        ",\"turns_since_progress\":" + std::to_string(turns_since_progress_) + ",\"context_budget\":" + std::to_string(cfg_.context_budget));
             note_progress();
-            if (cfg_.stall_append && len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget) {
+            if (act_append && len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget) {
                 // nothing already evaluated is evaluated again: the notice follows the tool results of this turn
                 pending = fmt.append_notice(pending, notice);
                 res_.stall_appends++;

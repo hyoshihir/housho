@@ -128,5 +128,15 @@
   "match": "LOOK-5",
   "text": " to=self<|message|>Look again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">seq 1 700; echo LOOK-5</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
   "end": "<|eot|>"
+ },
+ {
+  "match": "LD-MOCK-HANG:",
+  "text": " to=self<|message|>Run it.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo HANG-1</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "environment error",
+  "text": " to=self<|message|>Again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo HANG-1</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
  }
 ]

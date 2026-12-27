@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_set>
+#include "housho/progress_detector.h"
 #include <set>
 #include <string>
 #include <thread>
@@ -217,6 +218,16 @@ struct AgentConfig {
     // branches with different hypotheses (the budgeted fork: needs btf and branch isolation). "rewind": the agent goes
     // back to its state right after its last progress (a parked fork of it) and is told what the turns since tried.
     std::string stall_action;
+    // Progress detection behind an interface (housho/progress_detector.h). "": the built-in stall rule. With a detector, its
+    // verdict per turn decides: progress, reasoning stall (answered as below), tool stoppage (never answered as a stall).
+    std::string progress_detector;
+    // stall_action "ladder": interventions in levels, one level up per unresolved reasoning-stall verdict, back to level 0
+    // at progress. 1: the stall notice appended. 2: what was tried and what came back (the detector's record), a different
+    // strategy asked for. 3 (only with ladder_fork): fork of the inference state (as stall_action "fork"); a fork that is
+    // refused goes on to 4 at once. 4: return to the parked state after the last progress, else a rebuild of the context;
+    // the next unresolved one: a rebuild; the one after (ladder_end): the session ends.
+    bool  ladder_fork = false;
+    bool  ladder_end = true;
     int   stall_branches = 2;            // "fork": branches (2..4); 0: chosen at the stall from the fork budget left, free contexts and what earlier forks gave
     int   stall_max_forks = 2;           // "fork": at most this many per session; a later one only when the one before gave an adopted branch or a passing check
     std::string role_label;              // set by the runtime: the role of a spawned agent in the ledger (empty: by its kind)
@@ -378,6 +389,10 @@ struct AgentResult {
     int sa_forks = 0, sa_fork_branches = 0, sa_fork_adopted = 0, sa_fork_passed = 0, sa_fork_refused = 0;   // forks at a stall; branches whose own check passed; due but not made
     std::string sa_refused_why;          // reasons of the refusals, comma separated
     int sa_rewinds = 0, sa_rewind_no_snapshot = 0; long sa_rewind_dropped = 0;  // returns to the last progress; tokens of context left behind
+    // detector and ladder
+    int pd_progress = 0, pd_stall = 0, pd_tool_stoppage = 0, pd_undecided = 0, pd_progress_only_detector = 0;   // verdicts; progress the built-in rule did not see
+    int ld_l1 = 0, ld_l2 = 0, ld_l3 = 0, ld_l3_refused = 0, ld_l4_return = 0, ld_l4_rebuild = 0, ld_l4_end = 0, ld_back_to_0 = 0, ld_level_max = 0;
+    long ld_l2_chars = 0;                // text of the level-2 messages (no generation is made for them)
     long avoided_read_chars = 0;         // text of file pages that were used without a read_file call
     int  out_refs = 0;                   // output_ref: results shown as a stub with a handle
     long out_ref_hidden_chars = 0;       //   bytes of them that were not shown
@@ -655,6 +670,8 @@ private:
     CtxId good_ctx_ = -1; std::string good_tail_; int good_turn_ = -1, good_len_ = 0; bool progressed_ = false;   // "rewind": parked state after the last progress
     std::vector<std::string> rewind_tried_;
     std::string last_fail_cmd_;          // the agent's last failing command that has not passed since
+    std::unique_ptr<ProgressDetector> detector_; ProgressTurn pd_turn_; std::set<size_t> pd_seen_;
+    int ladder_level_ = 0, ladder_l4_ = 0;
     // branch selection by evidence (budgeted fork, btf_eval "evidence")
     std::atomic<bool> ev_track_{false}; std::set<size_t> out_seen_; int new_outputs_ = 0; std::string clear_cmd_; bool err_cleared_ = false;
     std::string af_fork_why_;            // the reason of the fork being made

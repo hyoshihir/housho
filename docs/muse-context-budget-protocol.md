@@ -88,5 +88,5 @@ of wall of the tuned runs, and is 8 GiB enough for 8 agents?
 
 The Muse default model and the 48,000 default budget are picked up without options. Re-prefill after compaction
 is 4.6 % of the wall, not above the tuned runs' 8.2-8.8 %. 8 GiB is enough in the sense that nothing failed, but
-not free: 17 admissions were deferred for memory (0 in every 48 GiB run), with 2.6 GiB of K/V in use at the peak.
+not free: 17 admissions were deferred for memory (0 in the four 48 GiB runs of the sweep above), with 2.6 GiB of K/V in use at the peak.
 One run of 8 tasks: the solved count (3) is an observation, inside the 3-5 of the other single runs today.

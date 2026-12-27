@@ -74,3 +74,19 @@ on the Global side only (1.37 -> 2.36 GiB peak).
 The `stall_append` comparison "at the chosen budget" of this protocol has not been run as registered here (8
 agents, B after the sweep). At the same budget the separate 16-agent comparison of
 `docs/muse-append-only-protocol.md` (two pairs) exists; it is not pooled with this sweep.
+
+## Bare defaults on merged main (2026-12-27; slot `3zzh3`, server `bin_serve12`; one run; DEVELOPMENT measurement)
+
+Question registered in the slot script: does the server with NO option beyond `token_budget` 20,000 (no `--model`,
+no `--ctx-per-seq`, no context budget / `compact_target` / `stable_prefix` in the sessions, pool at its default of
+8 GiB, no prefix wait in the environment; `HOUSHO_PREFIX_AUTO_LCP=0` pinned) reproduce the 7-8 % re-prefill share
+of wall of the tuned runs, and is 8 GiB enough for 8 agents?
+
+| solved of 8 | agent time-outs | wall s | generated | tok/s wall | ms/step | prompt rows | rows of compaction rebuilds: share of WALL (DERIVED) | memory deferrals | "KV cache is full" / server errors | K/V in use, peak: Global / Local GiB | process VRAM max MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | 2 | 1,690 | 99,659 | 59.0 | 61.4 | 275,668 | 58,380 rows = 4.6 % | 17 | 0 / 0 | 1.90 / 0.71 | 22,900 |
+
+The Muse default model and the 48,000 default budget are picked up without options. Re-prefill after compaction
+is 4.6 % of the wall, not above the tuned runs' 8.2-8.8 %. 8 GiB is enough in the sense that nothing failed, but
+not free: 17 admissions were deferred for memory (0 in every 48 GiB run), with 2.6 GiB of K/V in use at the peak.
+One run of 8 tasks: the solved count (3) is an observation, inside the 3-5 of the other single runs today.

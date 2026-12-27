@@ -209,3 +209,17 @@ job's trial containers, the process list and the last 20 log lines, into an igno
 (never committed; no verifier file read; nothing stopped; no limit changed). The trigger is GPU idleness because
 the harness writes a trial's phase times only when the trial ends. A normal long verifier phase (`fix-ocaml-gc`,
 about 300 s) can use the first record; the second is for a stall.
+
+Re-run, 2026-12-27 (slot `3zzh4`, `muse_prec_p8_A_s1101_b2r`; same registered conditions; DEVELOPMENT measurement):
+
+| arm | seed | binary | solved | agent time-outs | wall s | generated | tok/s wall | ms/step | prompt rows evaluated again | solved / GPU-h (ARITHMETIC) | process VRAM max MiB | server errors / "KV cache is full" / deferrals |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A default | 1101 | b2 (re-run) | 5 / 8 | 2 | 2,094 (320.4 s of it after the last step: verifier, teardown) | 123,612 | 59.0 | 77.3 | 30.7 % | 8.6 | 58,704 | 0 / 0 / 0 |
+
+It completed; `mailman` did not stall (it is among the solved). With the re-run, arm A has four complete runs
+(4, 4, 4, 5 of 8; 17 of 32) against three each for B and C (11 of 24): unequal numbers of runs, so totals are
+not compared; per run every arm still gives 3 to 5 of 8, and the reading above stands. The b1 / b2 pair of arm A
+at seed 1101 now exists (4 and 5 of 8, 1,910 and 2,094 s); one pair of sampled runs differing by one task gives no
+reason against pooling and none for it, so the tables stay unpooled. The passive capture wrote one record, at 300 s
+of GPU idleness during the normal verifier phase at the end of the run (the 900 s record was not reached); it was
+not needed, was not read, and is not committed. The failed first run stays on record as failed.

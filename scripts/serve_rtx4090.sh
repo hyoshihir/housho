@@ -15,7 +15,7 @@ export HOUSHO_NATIVE_BATCH="${HOUSHO_NATIVE_BATCH:-256}"
 export HOUSHO_MUSE_KV_LOCAL_PAGES="${HOUSHO_MUSE_KV_LOCAL_PAGES:-520}"
 exec ./build-native/housho-serve \
   --host 127.0.0.1 --port "$PORT" \
-  --seqs "${SEQS:-4}" --snapshots "${SNAPSHOTS:-1}" \
+  --seqs "${SEQS:-5}" --snapshots "${SNAPSHOTS:-1}" \
   --ctx-per-seq "${CTX_PER_SEQ:-16384}" \
   --prefill-chunk "${PREFILL_CHUNK:-256}" \
   --data "${DATA_DIR:-serve-data}" \

@@ -162,6 +162,25 @@ can move a hit or a miss, so the expectation is not part of the pass rule), per-
 time (`prefill_again_row_share_s`). The default is reported as a regression on the GPU only if its rebuild rows
 exceed those of `=0` AND the per-event table shows an event where it took less from a snapshot.
 
+### Cost of more snapshot places (existing knob `--snapshots`; nothing built)
+
+* MEASURED, existing run: at the end of the recorded default run (all sessions released, 4 places parked: the
+  system prompt and three stable parts) the pools held 7,872 positions of 3,148,800 (`kv_total_positions` -
+  `kv_free_positions`): 2,432 for the system prompt (38 pages of 64) and about 1,813 per stable part.
+* ARITHMETIC from the page sizes (Global 851,968 B and Local 2,555,904 B per 64-position page; Local only for the
+  last 2,048 positions): about 24 MB Global + up to 72 MB Local K/V in use per additional parked stable part, so
+  12 more places are at most about 1.2 GB of K/V in use (22,000 positions, 0.7 % of the pool) while their owners
+  are between rebuilds. Reserved VRAM does not change: the pools are reserved at start (peak `memory.used`
+  59,137 MiB in both recorded arms). One sequence id per place (16 of `--seqs 48`).
+* Admission: at 16 sessions the pool is several times larger than the need (0 `mem_defers`, 0 `mem_waits` in every
+  recorded 16-agent run), so no effect is expected; where a pool binds (the 128-session cooperative cells), every
+  place takes pages from live contexts and the knob should stay at its value. Not measured there.
+* The cost is small at this scale, so 16 places is one arm of the GPU confirmation: slot `3zzi9c` (default
+  setting, `--snapshots 16`, otherwise as `3zzi9b`), reporting positions held at the end, evictions,
+  `mem_defers`, peak `memory.used` and the rebuild rows (CPU expectation 214,949 against 220,738). Registered
+  reading: the knob is recommended for 16-session real-agent runs only if this run shows 9 of 9 own-stable hits,
+  no `mem_defers` and the same reply hash; the gain stays about 2.6 % of rebuild rows either way.
+
 ## 3. What a compaction rebuild evaluates today, and what a snapshot restores
 
 Existing analysis: `docs/compaction-without-rebuild.md` section 1 (old model, 8 agents). For this pair (MEASURED):

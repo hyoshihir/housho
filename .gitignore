@@ -45,3 +45,5 @@ results/muse-int/budget/*
 !results/muse-int/budget/*.md
 results/muse-int/defaults/*
 !results/muse-int/defaults/*.md
+results/muse-int/stall_append_48k/*
+!results/muse-int/stall_append_48k/*.md

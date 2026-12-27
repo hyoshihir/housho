@@ -90,3 +90,18 @@ The Muse default model and the 48,000 default budget are picked up without optio
 is 4.6 % of the wall, not above the tuned runs' 8.2-8.8 %. 8 GiB is enough in the sense that nothing failed, but
 not free: 17 admissions were deferred for memory (0 in the four 48 GiB runs of the sweep above), with 2.6 GiB of K/V in use at the peak.
 One run of 8 tasks: the solved count (3) is an observation, inside the 3-5 of the other single runs today.
+
+## stall_append at 48,000: how the owed comparison is run (written 2026-12-28, before the runs)
+
+The rule above is unchanged. One circumstance changed after it was written: `HOUSHO_PREFIX_AUTO_LCP` became the
+default for Muse (2026-12-27), and the sweep run at 48,000 (`muse_bud48k_p8`, server `bin_serve13`) had it pinned
+to 0. Runs before and after that change are not pooled, so the sweep run cannot be the A of this comparison.
+Both arms are therefore run now, on one binary (`bin_serve17`, the commit that adds the part sizes to the
+compaction event; logging only), with `HOUSHO_PREFIX_AUTO_LCP` unset (new default on), all other conditions as in
+the sweep at 48,000: 8 pilot tasks x 1, 8 concurrent, `--snapshots 4`, official sampling.
+
+* order: B (`"stall_append": true`, slot `3zzi1`, job `muse_sa48k_B_p8`), then A (stall rebuild, slot `3zzi2`,
+  job `muse_sa48k_A_p8`); output under `results/muse-int/stall_append_48k/` (ignored; only aggregates are committed)
+* the rule is applied to this A and this B. The sweep run is listed beside them as a pre-change run and does not
+  enter the rule. One pair does not rank the arms beyond what the rule says; a result in favour changes no default.
+* a run that fails (server error, time limit of the slot, wrong server) stays on record as failed; blanks, not zeros.

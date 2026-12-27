@@ -1,5 +1,6 @@
 #include "housho/native/cuda/kv.h"
 #include "housho/native/cuda/stream.h"
+#include "housho/native/kv_arena.h"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -31,24 +32,36 @@ struct KvManager::Ev {
 
 static const int kHostChunk = 256; // host pages per pinned allocation
 
-KvManager::KvManager(int n_attn, int kv_width, int idx_width, int n_pages, int n_slots, int max_positions, int page_len, int host_pages, void * xfer_stream)
-    : n_pages_(n_pages), n_slots_(n_slots), host_pages_(xfer_stream ? host_pages : 0), xfer_(xfer_stream) {
+KvManager::KvManager(int n_attn, int kv_width, int idx_width, int n_pages, int n_slots, int max_positions, int page_len, int host_pages, void * xfer_stream,
+                     KvArena * arena, int arena_client, void * ext_k, void * ext_v, void * ext_idx)
+    : arena_(arena), client_(arena_client), n_pages_(n_pages), n_slots_(n_slots), host_pages_(xfer_stream ? host_pages : 0), xfer_(xfer_stream) {
     dev_.n_attn = n_attn, dev_.page_len = page_len, dev_.kv_width = kv_width, dev_.idx_width = idx_width;
     dev_.max_pages_per_seq = (max_positions + page_len - 1) / page_len;
     const size_t kvb = (size_t) n_pages * n_attn * page_len * kv_width * 2, ib = (size_t) n_pages * n_attn * page_len * idx_width * 2;
     const size_t tb = (size_t) n_slots * dev_.max_pages_per_seq * sizeof(int);
-    ck(cudaMalloc(&dev_.k, kvb), "kv pool");
-    ck(cudaMalloc(&dev_.v, kvb), "kv pool");
-    ck(cudaMalloc(&dev_.idx, ib), "kv pool");
+    if (arena_) {
+        // the rows are in the arena's buffers; this pool addresses them with its own page size from the same base
+        sub_ = arena_->sub(client_);
+        if (n_pages != arena_->chunks() * sub_) throw std::logic_error("kv pool: page index space does not match the arena");
+        dev_.k = ext_k, dev_.v = ext_v, dev_.idx = ext_idx;
+        chunk_free_.assign((size_t) arena_->chunks(), 0), chunk_slot_.assign((size_t) arena_->chunks(), -1);
+        free_pos_.assign((size_t) n_pages, -1);
+        spare_.resize((size_t) n_slots);
+    } else {
+        ck(cudaMalloc(&dev_.k, kvb), "kv pool");
+        ck(cudaMalloc(&dev_.v, kvb), "kv pool");
+        ck(cudaMalloc(&dev_.idx, ib), "kv pool");
+    }
     ck(cudaMalloc(&dev_.table, tb), "page tables");
     ck(cudaMemset(dev_.table, 0xff, tb), "page tables");
-    bytes_ = 2 * kvb + ib + tb;
+    bytes_ = (arena_ ? 0 : 2 * kvb + ib) + tb;
     page_bytes_ = (size_t) n_attn * page_len * (2 * kv_width + idx_width) * 2;
     const int nh = n_pages + host_pages_;
     ref_.assign(nh, 0);
     gpu_.assign(nh, -1), host_.assign(nh, -1), users_.assign(nh, 0), restore_seq_.assign(nh, 0), evict_seq_.assign(nh, 0);
     disk_.assign(nh, -1), host_stamp_.assign(nh, 0);
-    for (int p = n_pages - 1; p >= 0; --p) free_.push_back(p);
+    if (!arena_)
+        for (int p = n_pages - 1; p >= 0; --p) free_.push_back(p);
     for (int h = nh - 1; h >= 0; --h) free_handles_.push_back(h);
     for (int h = host_pages_ - 1; h >= 0; --h) free_host_.push_back(h);
     len_.assign(n_slots, 0);
@@ -68,7 +81,89 @@ KvManager::~KvManager() {
     for (auto & r : restores_)
         if (--r.second->refs == 0) cudaEventDestroy(r.second->e), delete r.second;
     for (void * c : host_chunks_) cudaFreeHost(c);
-    cudaFree(dev_.k), cudaFree(dev_.v), cudaFree(dev_.idx), cudaFree(dev_.table);
+    if (!arena_) cudaFree(dev_.k), cudaFree(dev_.v), cudaFree(dev_.idx);
+    cudaFree(dev_.table);
+}
+
+// ---- shared arena (see kv.h; nothing here runs when arena_ is null) -------------------------------------------------
+int KvManager::pages_owned() const { return arena_ ? arena_->owned(client_) * sub_ : n_pages_; }
+int KvManager::arena_avail() const { return arena_ ? arena_->grantable(client_) * sub_ : 0; }
+int KvManager::pages_own_avail(const std::vector<int> & keep) const { return (int) free_.size() + (int) pending_.size() + pages_reclaimable(&keep); }
+bool KvManager::step_len_ok(const std::vector<int> & slots, const std::vector<int> & new_positions) const {
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (len_[(size_t) slots[i]] + (i < new_positions.size() ? new_positions[i] : 0) > dev_.max_pages_per_seq * dev_.page_len) return false;
+    return true;
+}
+
+void KvManager::free_remove(int g) {
+    const int at = free_pos_[(size_t) g];
+    if (at < 0 || free_[(size_t) at] != g) throw std::logic_error("kv pool: page " + std::to_string(g) + " is not on the free list");
+    const int last = free_.back();
+    free_[(size_t) at] = last, free_pos_[(size_t) last] = at;
+    free_.pop_back();
+    free_pos_[(size_t) g] = -1;
+}
+
+void KvManager::free_push(int g) {
+    free_.push_back(g);
+    if (!arena_) return;
+    KvArena::Timer t(arena_);
+    free_pos_[(size_t) g] = (int) free_.size() - 1;
+    const int c = g / sub_;
+    if (arena_fault_ && sub_ > 1 && chunk_free_[(size_t) c] + 1 == sub_ - 1) {
+        // test only (set_arena_fault): the chunk goes back with a page still in use
+        ++chunk_free_[(size_t) c];
+        for (int i = 0; i < sub_; ++i)
+            if (free_pos_[(size_t) (c * sub_ + i)] >= 0) free_remove(c * sub_ + i);
+        chunk_free_[(size_t) c] = 0, chunk_slot_[(size_t) c] = -1;
+        arena_->give(client_, c);
+        return;
+    }
+    if (++chunk_free_[(size_t) c] < sub_) return;
+    // every page of the chunk is free (each came here only after its own events had completed): the chunk leaves the pool
+    for (int i = 0; i < sub_; ++i) free_remove(c * sub_ + i);
+    chunk_free_[(size_t) c] = 0, chunk_slot_[(size_t) c] = -1;
+    arena_->give(client_, c);
+}
+
+bool KvManager::arena_take() {
+    KvArena::Timer t(arena_);
+    const int c = arena_->take(client_);
+    if (c < 0) return false;
+    chunk_free_[(size_t) c] = sub_;
+    chunk_slot_[(size_t) c] = affinity_ ? cur_slot_ : -1;
+    for (int i = sub_ - 1; i >= 0; --i) {
+        const int g = c * sub_ + i;
+        free_.push_back(g), free_pos_[(size_t) g] = (int) free_.size() - 1;
+        if (affinity_ && cur_slot_ >= 0) spare_[(size_t) cur_slot_].push_back(g);
+    }
+    return true;
+}
+
+int KvManager::free_pop() {
+    if (!arena_) {
+        const int p = free_.back();
+        free_.pop_back();
+        return p;
+    }
+    KvArena::Timer t(arena_);
+    int p = -1;
+    if (affinity_ && sub_ > 1 && cur_slot_ >= 0) {
+        // a free page of a chunk that was taken for this slot, if there is one; otherwise any free page (a hole in
+        // another sequence's chunk: holes are always used before the pool grows, see alloc_gpu). A first version took
+        // a NEW chunk here instead of a hole: the pool then grew to the whole arena with a quarter of its pages in
+        // use and starved the other pool (tests/kv_arena_test, host tier, 2026-12-28).
+        auto & sp = spare_[(size_t) cur_slot_];
+        while (!sp.empty() && p < 0) {
+            const int g = sp.back();
+            sp.pop_back();
+            if (free_pos_[(size_t) g] >= 0 && chunk_slot_[(size_t) (g / sub_)] == cur_slot_) p = g;
+        }
+    }
+    if (p < 0) p = free_.back();
+    free_remove(p);
+    --chunk_free_[(size_t) (p / sub_)];
+    return p;
 }
 
 void * KvManager::host_ptr(int hp) const { return (char *) host_chunks_[(size_t) hp / kHostChunk] + (size_t) (hp % kHostChunk) * page_bytes_; }
@@ -280,7 +375,7 @@ void KvManager::reap(bool wait) {
             q = cudaSuccess;
         }
         if (q == cudaSuccess) {
-            free_.push_back(pending_[i].gpu);
+            free_push(pending_[i].gpu);
             const int h = pending_[i].handle;
             if (h >= 0 && evict_seq_[(size_t) h] == pending_[i].seq) evict_seq_[(size_t) h] = 0;
             if (--ev->refs == 0) cudaEventDestroy(ev->e), delete ev;
@@ -384,6 +479,7 @@ void KvManager::finish_out(Out & o) {
 
 int KvManager::alloc_gpu(bool may_evict) {
     if (free_.empty() && !pending_.empty()) reap(false);
+    if (arena_ && free_.empty()) arena_take();
     while (free_.empty() && host_pages_ > 0) {
         bool progress = false;
         if (may_evict) {
@@ -410,10 +506,10 @@ int KvManager::alloc_gpu(bool may_evict) {
         }
         if (!progress && pending_.empty()) break;
         if (!pending_.empty()) reap(true);
+        if (arena_ && free_.empty()) arena_take();
     }
     if (free_.empty()) throw std::runtime_error("kv pool: out of pages");
-    const int p = free_.back();
-    free_.pop_back();
+    const int p = free_pop();
     if (!trim_mark_.empty() && trim_mark_[(size_t) p]) {        // statistics of the window pool: a page a trim freed is in use again
         ++trim_reused_;
         trim_reused_other_ += trim_mark_[(size_t) p] - 1 != cur_slot_;
@@ -480,7 +576,7 @@ void KvManager::unref(int h) {
             }
             pend(gpu_[h], ev);
         } else {
-            free_.push_back(gpu_[h]);
+            free_push(gpu_[h]);
         }
     }
     if (host_[h] >= 0) {
@@ -698,13 +794,13 @@ int KvManager::step_need(const std::vector<int> & slots, const std::vector<int> 
 bool KvManager::step_fits(const std::vector<int> & slots, const std::vector<int> & new_positions) const {
     for (size_t i = 0; i < slots.size(); ++i)
         if (len_[(size_t) slots[i]] + (i < new_positions.size() ? new_positions[i] : 0) > dev_.max_pages_per_seq * dev_.page_len) return false;
-    return step_need(slots, new_positions) <= (int) free_.size() + (int) pending_.size() + pages_reclaimable(&slots);
+    return step_need(slots, new_positions) <= (int) free_.size() + (int) pending_.size() + pages_reclaimable(&slots) + arena_avail();
 }
 
 int KvManager::room_for(const std::vector<int> & slots) const {
     // GPU pages a step with these sequences can count on: free ones, ones being freed, and those that evicting the
     // other sequences would free, less the pages of these sequences that are on the host and must come back
-    return (int) free_.size() + (int) pending_.size() + pages_reclaimable(&slots) - step_need(slots, {});
+    return (int) free_.size() + (int) pending_.size() + pages_reclaimable(&slots) + arena_avail() - step_need(slots, {});
 }
 
 int KvManager::pages_reclaimable(const std::vector<int> * keep) const {
@@ -763,7 +859,7 @@ bool KvManager::restore(int slot, bool may_evict) {
         for (int s = 0; s < n_slots_; ++s)
             if (s == slot || used_step_[(size_t) s] == step_) keep.push_back(s);
     }
-    if (need > (int) free_.size() + (int) pending_.size() + (may_evict ? pages_reclaimable(&keep) : 0)) return false;
+    if (need > (int) free_.size() + (int) pending_.size() + (may_evict ? pages_reclaimable(&keep) : 0) + arena_avail()) return false;
     resident_[slot] = 1;
     ++ts_.restores;
     const size_t kvp = (size_t) dev_.n_attn * dev_.page_len * dev_.kv_width * 2, ip = (size_t) dev_.n_attn * dev_.page_len * dev_.idx_width * 2;
@@ -785,7 +881,7 @@ bool KvManager::restore(int slot, bool may_evict) {
                     // read is not transfer time: the transfer timer ends here and a new one starts below.
                     if (t_first) timers_.push_back({t_first, timed_event(xfer_), 0}), t_first = nullptr;
                     if (!load_from_disk(h)) {
-                        free_.push_back(g);
+                        free_push(g);
                         failed = true;
                         break;
                     }
@@ -848,7 +944,7 @@ bool KvManager::restore_if_free(int slot) {
     reap(false);
     int need = 0;
     for (int h : pages_[slot]) need += users_[h] == 0 && gpu_[h] < 0;
-    if (need > (int) free_.size()) return false;
+    if (need > (int) free_.size() + arena_avail()) return false;
     return restore(slot, false);
 }
 
@@ -974,6 +1070,24 @@ void KvManager::check() const {
     }
     for (int hp : free_host_)
         if (hp < 0 || hp >= host_pages_ || host_used[(size_t) hp]++) fail("host page " + std::to_string(hp) + " is free and in use, or free twice");
+    if (arena_) {
+        // a page of a chunk this pool has is free, pending or a handle's; a page of any other chunk is nothing here
+        std::vector<int> nfree(chunk_free_.size(), 0);
+        for (int g : free_) {
+            ++nfree[(size_t) (g / sub_)];
+            if (free_pos_[(size_t) g] < 0 || free_[(size_t) free_pos_[(size_t) g]] != g) fail("free page " + std::to_string(g) + " has a wrong position record");
+        }
+        for (int g = 0; g < n_pages_; ++g) {
+            const bool mine = arena_->owner(g / sub_) == client_;
+            if (mine && !owner[(size_t) g]) fail("GPU page " + std::to_string(g) + " of a chunk of this pool is lost (not free, not pending, no handle)");
+            if (!mine && owner[(size_t) g]) fail("GPU page " + std::to_string(g) + " is used here but its chunk belongs to " + (arena_->owner(g / sub_) < 0 ? std::string("nobody") : std::string("the other pool")));
+        }
+        for (size_t c = 0; c < nfree.size(); ++c) {
+            if (nfree[c] != chunk_free_[c]) fail("chunk " + std::to_string(c) + ": free-page count is wrong");
+            if (nfree[c] >= sub_) fail("chunk " + std::to_string(c) + " is wholly free but was not given back");
+        }
+        return;
+    }
     for (int g = 0; g < n_pages_; ++g)
         if (!owner[(size_t) g]) fail("GPU page " + std::to_string(g) + " is lost (not free, not pending, no handle)");
 }

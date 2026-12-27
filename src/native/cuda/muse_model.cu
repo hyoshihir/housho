@@ -1,6 +1,7 @@
 // Muse Glimmer on the GPU: load, step driver, sequences (see cuda/muse_model.h).
 #include "housho/native/cuda/muse_model.h"
 #include "housho/native/cuda/muse_attn.h"
+#include "housho/native/cuda/muse_kv_pools.h"
 #include "housho/native/cuda/step_kernels.h"
 #include "housho/native/cuda/stream.h"
 
@@ -110,31 +111,32 @@ MuseGpu::MuseGpu(const Gguf & g, const EngineOptions & o) : g_(g), c_(MuseConfig
         // sequences of `ref` positions is largest. Between steps a sequence holds at most lps = ceil((window - 1) / 64) + 1
         // local pages and ceil(ref / page_len) global pages; a step adds at most ceil(max_tokens / 64) pages plus one per
         // sequence in it (a new or privately copied last page) before its trims: that headroom is set aside once.
-        const int max_pages_seq = (o.max_positions + page_len - 1) / page_len;
-        const int lps = std::min(max_pages_seq, (c_.sliding_window - 1 + page_len - 1) / page_len + 1);
-        const long headroom = (max_tokens_ + page_len - 1) / page_len + std::min(n_slots_, max_tokens_);
         auto env_int = [](const char * n) { const char * v = getenv(n); return v ? atol(v) : 0L; };
+        MuseKvSplitIn si;
+        si.n_local = n_local, si.n_global = n_global, si.n_slots = n_slots_, si.max_positions = o.max_positions, si.max_tokens = max_tokens_, si.page_len = page_len, si.window = c_.sliding_window;
+        const int lps = si.lps();
+        const long headroom = si.headroom();
         const long ref = env_int("HOUSHO_MUSE_KV_REF_CTX") > 0 ? env_int("HOUSHO_MUSE_KV_REF_CTX") : o.max_positions;
-        const double gps = (double) ((ref + page_len - 1) / page_len);
+        // The arithmetic is in housho/native/kv_arena.h (muse_kv_split: moved there unchanged, so that the CPU page model
+        // sizes its pools with the same code). HOUSHO_MUSE_KV_SPLIT_SURPLUS=1 (default off): when the global pool was
+        // capped, the part of the budget it cannot use goes to the local pool. Sizes only: nothing else changes.
         auto split = [&](long pages, long * local, long * global) {
-            const double budget = (double) pages * c_.n_layer;
-            const double n_seq = std::max(0.0, budget - (double) headroom * n_local) / ((double) n_local * lps + (double) n_global * gps);
-            long L = std::min((long) (n_seq * lps), (long) n_slots_ * lps) + headroom;
-            L = std::max(1L, std::min(L, (long) ((budget - n_global) / n_local)));
-            long G = std::max(1L, (long) ((budget - (double) L * n_local) / n_global));
-            G = std::min(G, (long) n_slots_ * max_pages_seq + n_slots_);       // more could never be referenced
-            // HOUSHO_MUSE_KV_SPLIT_SURPLUS=1 (default off): when the global pool was capped just above, the part of the
-            // budget it cannot use goes to the local pool (up to the window of every slot plus the headroom), instead
-            // of staying unallocated. Sizes only: nothing else changes.
-            if (env_int("HOUSHO_MUSE_KV_SPLIT_SURPLUS") > 0) {
-                const long l_all = (long) n_slots_ * lps + headroom;
-                const long l_room = (long) ((budget - (double) G * n_global) / n_local);
-                L = std::max(L, std::min(l_all, l_room));
-            }
-            *local = L, *global = G;
+            si.pages = pages;
+            muse_kv_split(si, ref, env_int("HOUSHO_MUSE_KV_SPLIT_SURPLUS") > 0, local, global);
         };
         long L = 0, G = 0, hL = 0, hG = 0, dL = 0, dG = 0;
         split(o.kv_pages, &L, &G);
+        // HOUSHO_MUSE_KV_SPLIT_AUTO="2048:120,32768:8" (default off): start-up automatic split for a declared or observed
+        // mix of context lengths (positions:contexts held together) instead of one reference length. Sizes only.
+        if (const char * mix = getenv("HOUSHO_MUSE_KV_SPLIT_AUTO")) {
+            long aL = 0, aG = 0;
+            if (*mix && muse_kv_split_auto(si, MuseKvMix::parse(mix), &aL, &aG)) {
+                fprintf(stderr, "muse-glimmer: HOUSHO_MUSE_KV_SPLIT_AUTO=%s: local %ld -> %ld pages, global %ld -> %ld pages\n", mix, L, aL, G, aG);
+                L = aL, G = aG;
+            } else if (*mix) {
+                fprintf(stderr, "muse-glimmer: HOUSHO_MUSE_KV_SPLIT_AUTO=%s ignored (not a mix)\n", mix);
+            }
+        }
         if (env_int("HOUSHO_MUSE_KV_LOCAL_PAGES") > 0) L = env_int("HOUSHO_MUSE_KV_LOCAL_PAGES");
         if (env_int("HOUSHO_MUSE_KV_GLOBAL_PAGES") > 0) G = env_int("HOUSHO_MUSE_KV_GLOBAL_PAGES");
         if (o.kv_host_pages > 0) {
@@ -153,8 +155,38 @@ MuseGpu::MuseGpu(const Gguf & g, const EngineOptions & o) : g_(g), c_(MuseConfig
         // run out: kv_pages_free() then counts its pages alone.
         local_covers_all_ = L >= (long) n_slots_ * lps + headroom;
         xfer_ = stream(), xfer_l_ = stream();       // one transfer stream per pool: each manager orders its own copies
+        // HOUSHO_MUSE_KV_SHARED=1 (default off): run-time dynamic division. Both pools take chunks from, and give them
+        // back to, one physical allocator (housho/native/kv_arena.h): a chunk is one local page or n_local / n_global
+        // global pages in the same bytes, addressed from the same base pointer, so no kernel changes and no row moves.
+        // The whole budget is one allocation; L and G above only set the proportion of the host tier.
+        //   HOUSHO_MUSE_KV_SHARED_MIN_LOCAL / _MIN_GLOBAL   pages the other pool can never take (default: one sequence
+        //                                                   of the longest length and a step's headroom, each)
+        //   HOUSHO_MUSE_KV_SHARED_AFFINITY=1                a sequence's global pages come from chunks of its own
+        if (env_int("HOUSHO_MUSE_KV_SHARED") > 0 && n_local % n_global != 0) fprintf(stderr, "muse-glimmer: HOUSHO_MUSE_KV_SHARED ignored: a local page is not a whole number of global pages\n");
+        if (env_int("HOUSHO_MUSE_KV_SHARED") > 0 && n_local % n_global == 0) {
+            const int sub = n_local / n_global;
+            const long chunks = (long) o.kv_pages * c_.n_layer / n_local;
+            const size_t kvb = (size_t) chunks * n_local * page_len * c_.kv_dim() * 2, ib = (size_t) chunks * n_local * page_len * idx_width_ * 2;
+            ck(cudaMalloc(&arena_k_, kvb), "kv arena");
+            ck(cudaMalloc(&arena_v_, kvb), "kv arena");
+            ck(cudaMalloc(&arena_idx_, ib), "kv arena");
+            arena_bytes_ = 2 * kvb + ib;
+            arena_ = new KvArena((int) chunks, sub, 1);
+            const long max_pages_seq = si.max_pages_seq();
+            long min_l = env_int("HOUSHO_MUSE_KV_SHARED_MIN_LOCAL") > 0 ? env_int("HOUSHO_MUSE_KV_SHARED_MIN_LOCAL") : lps + headroom;
+            long min_g = env_int("HOUSHO_MUSE_KV_SHARED_MIN_GLOBAL") > 0 ? env_int("HOUSHO_MUSE_KV_SHARED_MIN_GLOBAL") : max_pages_seq + headroom;
+            min_l = std::min(min_l, chunks / 2), min_g = std::min((min_g + sub - 1) / sub, chunks / 2);
+            arena_->set_min(1, (int) min_l), arena_->set_min(0, (int) min_g);
+            kv_ = new KvManager(n_global, c_.kv_dim(), idx_width_, (int) chunks * sub, n_slots_, o.max_positions, page_len, (int) hG, xfer_, arena_, 0, arena_k_, arena_v_, arena_idx_);
+            kvl_ = new KvManager(n_local, c_.kv_dim(), idx_width_, (int) chunks, n_slots_, o.max_positions, page_len, (int) hL, xfer_l_, arena_, 1, arena_k_, arena_v_, arena_idx_);
+            if (env_int("HOUSHO_MUSE_KV_SHARED_AFFINITY") > 0) kv_->set_affinity(true);
+            local_covers_all_ = false;
+            fprintf(stderr, "muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of %ld chunks x %zu bytes for both pools (1 local page or %d global pages each); reserved: local %ld, global %ld chunks%s\n",
+                    chunks, (size_t) n_local * page_len * (2 * c_.kv_dim() + idx_width_) * 2, sub, min_l, min_g, env_int("HOUSHO_MUSE_KV_SHARED_AFFINITY") > 0 ? "; affinity on" : "");
+        } else {
         kv_ = new KvManager(n_global, c_.kv_dim(), idx_width_, (int) G, n_slots_, o.max_positions, page_len, (int) hG, xfer_);
         kvl_ = new KvManager(n_local, c_.kv_dim(), idx_width_, (int) L, n_slots_, o.max_positions, page_len, (int) hL, xfer_l_);
+        }
         kv_->set_strict_table(true);
         kvl_->set_window(c_.sliding_window);
         {   // job-sized fit checks count a slot's window, not its whole prompt. Default ON since 2026-12-26 (owner's decision
@@ -212,6 +244,8 @@ MuseGpu::~MuseGpu() {
     if (step_stats_) step_stats_print();
     delete kv_;
     delete kvl_;
+    delete arena_;
+    cudaFree(arena_k_), cudaFree(arena_v_), cudaFree(arena_idx_);
     if (h_embd_) cudaFreeHost(h_embd_);
     for (auto & L : layers_) {
         for (Q4KMat * m : {&L.q, &L.k, &L.v, &L.gate, &L.o, &L.ffn_gate, &L.ffn_up, &L.ffn_down}) q4k_free(*m);
@@ -256,18 +290,27 @@ void MuseGpu::decode(const std::vector<int32_t> & tokens, const std::vector<int>
     if (n_out > max_outputs_) throw std::runtime_error("decode: more outputs than max_outputs");
     // Positional pages: the step is refused here, before anything is changed, if its sequences and their new
     // positions cannot be on the GPU together. Past this point no allocation of the step can fail.
+    MuseKvJoint joint;
+    if (arena_) {
+        joint = muse_kv_joint(*kv_, *kvl_, *arena_, run_slot, run_len);
+        if (!joint.fits) throw std::runtime_error("kv pool: the step does not fit (its sequences and new positions need more pages than the pools and the arena can free)");
+    } else
     if (!kv_->step_fits(run_slot, run_len) || (kvl_ && !kvl_->step_fits(run_slot, run_len))) throw std::runtime_error("kv pool: the step does not fit (its sequences and new positions need more pages than the pool can free)");
     // embedding rows as stored, from the mapped file
     const GTensor & te = g_.get("token_embd.weight");
     for (int i = 0; i < T; ++i) memcpy(h_embd_ + (size_t) i * embd_row_, te.data + (size_t) tokens[(size_t) i] * embd_row_, embd_row_);
     io_.host_prep_s += since(t_begin);
     io_.h2d_input_bytes += (size_t) T * (embd_row_ + 8) + (n_out > 0 && n_out != T ? (size_t) n_out * 4 : 0);
+    const auto t_kv = std::chrono::steady_clock::now();
     for (KvManager * k : {kv_, kvl_}) {
         if (!k) continue;
+        // shared arena: while the global pool takes its chunks, the chunks the local pool was promised stay free
+        if (arena_) arena_->set_hold(1, k == kv_ ? joint.chunks_local : 0);
         k->begin_step(run_slot);                                  // none of the step's sequences can be a victim from here on
         for (int i = 0; i < R; ++i) k->use(run_slot[(size_t) i]); // their pages: on the GPU, transfers awaited
         for (int i = 0; i < T; ++i) k->append(slots[(size_t) i]); // the rows of the new positions are writable; page tables are current
     }
+    w_.mgmt_s += since(t_kv);
     // The pinned staging buffer is not reused before the readback at the end of the step.
     const double prep_before = io_.host_prep_s;
     const bool probe = step_stats_ == 2 && probe_seen_++ > 0;   // not the first step: its lazy allocations cannot be captured
@@ -361,8 +404,11 @@ void MuseGpu::decode(const std::vector<int32_t> & tokens, const std::vector<int>
     }
     // Ring: every kernel of the step is enqueued. The stepped sequences drop their references to the local pages that
     // are now wholly out of their window; a page nobody else references is freed behind these kernels (kv.h).
-    if (kvl_)
+    if (kvl_) {
+        const auto t_trim = std::chrono::steady_clock::now();
         for (int i = 0; i < R; ++i) kvl_->trim(run_slot[(size_t) i]);
+        w_.mgmt_s += since(t_trim);
+    }
     last_n_out_ = n_out;
     cand_ready_ = false;
     ck(cudaGetLastError(), "step");
@@ -476,10 +522,12 @@ void MuseGpu::kv_check() const {
     kv_->check();
     if (!kvl_) return;
     kvl_->check();
+    if (arena_) arena_->check();
     for (int s = 0; s < n_slots_; ++s)
         if (kv_->length(s) != pos_[(size_t) s] || kvl_->length(s) != pos_[(size_t) s]) throw std::logic_error("muse kv check: slot " + std::to_string(s) + " has different lengths in the two pools");
 }
 int MuseGpu::kv_pages_free() const {
+    if (arena_) return muse_kv_shared_pages_free(*kv_, *kvl_, *arena_);
     const int g = kv_->pages_total() - kv_->pages_in_use() + kv_->pages_reclaimable();
     if (!kvl_) return g;
     // Pages of 64 positions that can still be appended. A sequence needs a page of the global pool for every 64
@@ -491,17 +539,7 @@ int MuseGpu::kv_pages_free() const {
     if (local_covers_all_ && !kvl_->tiered()) return g;
     return std::min(g, l);
 }
-bool MuseGpu::kv_step_fits(const std::vector<int> & slots, const std::vector<int> & new_positions) const {
-    const bool g = kv_->step_fits(slots, new_positions), l = !kvl_ || kvl_->step_fits(slots, new_positions);
-    if (!g || !l) fit_refused_[!g && !l ? 2 : !g ? 0 : 1]++;
-    const int fg = kv_->pages_total() - kv_->pages_in_use() + kv_->pages_reclaimable();
-    if (free_min_[0] < 0 || fg < free_min_[0]) free_min_[0] = fg;
-    if (kvl_) {
-        const int fl = kvl_->pages_total() - kvl_->pages_in_use() + kvl_->pages_reclaimable();
-        if (free_min_[1] < 0 || fl < free_min_[1]) free_min_[1] = fl;
-    }
-    return g && l;
-}
+bool MuseGpu::kv_step_fits(const std::vector<int> & slots, const std::vector<int> & new_positions) const { return w_.step_fits(kv_, kvl_, arena_, slots, new_positions); }
 bool MuseGpu::kv_tiered() const { return kv_->tiered(); }
 const KvTierStats & MuseGpu::kv_tier() const {
     if (!kvl_) return kv_->tier_stats();
@@ -589,7 +627,7 @@ std::string MuseGpu::kv_pools_json() const {
     const char * name[2] = {"global", "local"};
     for (int i = 0; i < (kvl_ ? 2 : 1); ++i) {
         const KvTierStats & t = u.tier[i];
-        const int in_use = u.pages_total[i] - u.pages_free[i] - u.pages_pending[i];
+        const int in_use = arena_ ? (i == 0 ? kv_ : kvl_)->pages_in_use() : u.pages_total[i] - u.pages_free[i] - u.pages_pending[i];
         const size_t row_layer = planes[i] > 0 ? u.page_bytes[i] / (size_t) planes[i] : 0;      // bytes of one page of one layer
         char b[1400];
         snprintf(b, sizeof b, ",\"%s\":{\"layers\":%d,\"page_bytes\":%zu,\"pages_total\":%d,\"pages_free\":%d,\"pages_pending\":%d,\"gpu_pages_in_use\":%d,\"gpu_bytes_in_use\":%zu,"
@@ -603,8 +641,7 @@ std::string MuseGpu::kv_pools_json() const {
                  (size_t) u.read_pages_max[i] * row_layer, u.held_pages_max[i]);
         s += b;
         // fit_refused_this_pool_only: steps refused because THIS pool had no room while the other had (the split, not the budget, was the limit)
-        snprintf(b, sizeof b, ",\"fit_refused_this_pool_only\":%ld,\"fit_refused_both_pools\":%ld,\"pages_free_min_at_fit_checks\":%d", fit_refused_[i], fit_refused_[2], free_min_[i]);
-        s += b;
+        s += w_.pool_json(i, *(i == 0 ? kv_ : kvl_));
         if (i == 1) {
             snprintf(b, sizeof b, ",\"read_bound_pages_per_row_layer\":%d,\"trim_pages_freed\":%ld,\"trim_pages_reused\":%ld,\"trim_pages_reused_by_other\":%ld",
                      (u.window + 62) / 64 + 1, u.trim_pages_freed, u.trim_pages_reused, u.trim_pages_reused_by_other);
@@ -612,6 +649,7 @@ std::string MuseGpu::kv_pools_json() const {
         }
         s += "}";
     }
+    s += w_.tail_json(arena_, kvl_ ? kvl_->page_bytes() : 0);
     return s + "}";
 }
 
@@ -657,6 +695,7 @@ VramReport MuseGpu::vram() const {
     r.bytes["weights: feed-forward matrices (Q4_K)"] = ffn;
     r.bytes["weights: norm gains (float32)"] = other + (head_.bytes - head_.out.bytes);
     r.bytes["weights: output projection (Q4_K)"] = head_.out.bytes;
+    if (arena_) r.bytes["positional pages, shared arena of both pools (K, V float16)"] = arena_bytes_;
     if (kvl_) {
         r.bytes["positional pages, full layers (K, V float16) + tables"] = kv_->bytes();
         r.bytes["positional pages, sliding layers: window pool (K, V float16) + tables"] = kvl_->bytes();

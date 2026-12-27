@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <vector>
 
+namespace housho::native { class KvArena; }
+
 namespace housho::native::cuda {
 
 struct KvPoolDev {
@@ -74,8 +76,26 @@ struct KvTierStats {
 class KvManager {
   public:
     // xfer_stream: a cudaStream_t for transfers (may be null when host_pages == 0)
-    KvManager(int n_attn, int kv_width, int idx_width, int n_pages, int n_slots, int max_positions, int page_len = 64, int host_pages = 0, void * xfer_stream = nullptr);
+    // arena (default null: the pool has its own buffers and all of its pages from the start, as always): the pool is
+    // one of the two clients of a common physical allocator (housho/native/kv_arena.h). Its rows are then in the
+    // caller's buffers ext_k / ext_v / ext_idx, n_pages is the size of its page INDEX space (arena chunks x pages per
+    // chunk) and it starts with no page: alloc takes a chunk when its free list is empty, and a chunk goes back the
+    // moment all of its pages are on the free list. Everything else (handles, references, copy on write, window,
+    // tiers, events) is the same code.
+    KvManager(int n_attn, int kv_width, int idx_width, int n_pages, int n_slots, int max_positions, int page_len = 64, int host_pages = 0, void * xfer_stream = nullptr,
+              KvArena * arena = nullptr, int arena_client = 0, void * ext_k = nullptr, void * ext_v = nullptr, void * ext_idx = nullptr);
     ~KvManager();
+    // Shared arena only. Affinity (anti-fragmentation, for a client with several pages per chunk): when a chunk is
+    // taken for a slot, the slot uses that chunk's remaining pages before any other free page, so that fewer chunks
+    // hold pages of several sequences (a chunk is free only when every sequence with a page in it has let go).
+    void set_affinity(bool on) { affinity_ = on; }
+    // Test only (negative control): a chunk is given back while one of its pages is still in use. The engine is then
+    // WRONG on purpose; check() and the content comparison of tests/kv_arena_test.cpp must both show it.
+    void set_arena_fault(bool on) { arena_fault_ = on; }
+    bool shared() const { return arena_ != nullptr; }
+    int pages_owned() const;                                    // pages of the chunks the pool has now (not shared: pages_total())
+    int pages_own_avail(const std::vector<int> & keep) const;   // free + being freed + reclaimable by evicting sequences outside `keep`
+    bool step_len_ok(const std::vector<int> & slots, const std::vector<int> & new_positions) const;
     // Test only: fill the whole pool now, and every page handed out by alloc() from here on, with 0xff bytes (float16 NaN).
     // A kernel that uses a row nobody has written then changes the logits. Pages that come back from the host are not touched.
     void set_poison(bool on);
@@ -209,7 +229,7 @@ class KvManager {
     // Invariants of the page bookkeeping; throws std::logic_error naming the first one that does not hold. For tests.
     void check() const;
 
-    int pages_in_use() const { return n_pages_ - (int) free_.size() - (int) pending_.size(); }
+    int pages_in_use() const { return pages_owned() - (int) free_.size() - (int) pending_.size(); }
     int pages_total() const { return n_pages_; }
     int pages_shared(int slot) const;
     long copies_on_write() const { return cow_; }
@@ -235,6 +255,20 @@ class KvManager {
     void clear_table(int slot, int first, int n);    // entries first .. first + n - 1 of the slot become -1
     void reap(bool wait);
     void * host_ptr(int hp) const;
+
+    // shared arena (all unused when arena_ is null)
+    KvArena * arena_ = nullptr;
+    int client_ = 0, sub_ = 1;                // which client of the arena; pages per chunk
+    bool affinity_ = false, arena_fault_ = false;
+    std::vector<int> chunk_free_;             // per chunk of this pool: pages of it on free_
+    std::vector<int> free_pos_;               // per page: index in free_ (-1: not there)
+    std::vector<int> chunk_slot_;             // affinity: the slot a chunk was taken for (-1: none)
+    std::vector<std::vector<int>> spare_;     // affinity, per slot: pages of its chunks not yet used (hints; free_ is the truth)
+    void free_push(int g);                    // every page that becomes free goes through here
+    int free_pop();                           // the page the current allocation gets (free_ is not empty)
+    void free_remove(int g);
+    bool arena_take();                        // one more chunk for the pool, if the arena grants it
+    int arena_avail() const;                  // pages the arena would grant now
 
     KvPoolDev dev_;
     int n_pages_, n_slots_, host_pages_ = 0;

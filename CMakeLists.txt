@@ -166,6 +166,12 @@ target_link_libraries(muse_ref_check housho_native)
 
 # ---- Scripted engine (housho/engine_mock.h): the scheduler and the agent runtime on the CPU, with the model's own
 # tokenizer and scripted replies. Tests only.
+# Shared K/V arena (HOUSHO_MUSE_KV_SHARED): the GPU engine's page manager (src/native/cuda/kv.cu) built for the CPU
+# against tests/cuda_shim, for the ownership / identity test and for the scripted engine's Muse page model. Tests only.
+add_library(housho_kv_cpu STATIC tests/kv_cpu.cpp)
+target_include_directories(housho_kv_cpu BEFORE PRIVATE tests/cuda_shim PUBLIC include)
+add_executable(kv_arena_test tests/kv_arena_test.cpp)
+target_link_libraries(kv_arena_test housho_kv_cpu)
 add_library(housho_rt_mock STATIC
   src/inference/engine_mock.cpp
   src/scheduler/scheduler.cpp
@@ -176,7 +182,7 @@ add_library(housho_rt_mock STATIC
   src/agent/chat_format.cpp
 )
 target_include_directories(housho_rt_mock PUBLIC include PRIVATE third_party ${NVML_INCLUDE})
-target_link_libraries(housho_rt_mock PUBLIC housho_native ${NVML_LIB} pthread)
+target_link_libraries(housho_rt_mock PUBLIC housho_native housho_kv_cpu ${NVML_LIB} pthread)
 # The server on the scripted engine: its HTTP paths (chat completions, streaming, sessions, fork, cancel) on the CPU.
 # Replies come from HOUSHO_MOCK_REPLIES (engine_mock.cpp). Tests only (scripts/serve_mock_test.sh).
 add_executable(housho-serve-mock src/server/serve.cpp third_party/cpp-httplib/httplib.cpp)

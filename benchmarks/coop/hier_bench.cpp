@@ -17,10 +17,23 @@
 //           auto      as uncached, but the end of the last level is declared (cache_prefix) and single flight is on
 // dynamic a fixed scenario (see run_dynamic) with identity of every reply against an uncached context.
 // mixed   independent short and long prompts submitted together: admission order and waiting times per class.
+// kvmix   mixed context lengths for the Global / Local K/V division (benchmarks/coop/PROTOCOL-kvalloc.md):
+//           --waves "2048:112,8192:8,16384:4,32768:3,65536:1"          one wave: these contexts submitted together
+//           --waves "2048:96;32768:12,65536:2;2048:64" --next-at 0.5   the distribution changes during the run: the
+//                                                                      next wave is submitted when that share of
+//                                                                      the current one has ended
+//         A context stays alive after its turn, idle and holding its pages, as an agent between turns does: the
+//         contexts of a wave are released once the next wave has been submitted (those still running: when they
+//         end); the last wave's at the end of the run. --hold 0: every context is released the moment it ends.
+//         --declare-mix sets HOUSHO_MUSE_KV_SPLIT_AUTO to the mix of the
+//         whole run (start-up automatic split) unless the variable is already set.
 
 #include "housho/chat_format.h"
 #include "housho/engine.h"
 #include "housho/scheduler.h"
+#ifdef HOUSHO_COOP_MOCK
+#include "housho/engine_mock.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -30,6 +43,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
+#include <map>
+#include <thread>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -433,12 +448,150 @@ static int run_mixed(Ctl & c, int N, int long_every, int long_len, int short_len
     return errors != 0;
 }
 
+// ---- kvmix ---------------------------------------------------------------------------------------------------------
+static int run_kvmix(Ctl & c, const std::vector<std::vector<std::pair<int, int>>> & waves, double next_at, bool hold, json & out) {
+    SchedConfig sc;
+    sc.prefill_chunk = c.chunk;
+    Scheduler sched(c.eng, sc);
+    const Stats st0 = sched.stats();
+    struct Job { int k, wave, len; CtxId ctx; std::shared_future<GenResult> fut; bool done = false, released = false; double t_sub = 0, t_end = 0; GenResult r; };
+    std::vector<Job> jobs;
+    std::vector<std::vector<Token>> prompt;
+    for (size_t w = 0; w < waves.size(); ++w) {
+        // the contexts of a wave, the long ones spread evenly among the short ones (deterministic)
+        std::vector<int> lens;
+        for (const auto & it : waves[w]) for (int i = 0; i < it.second; ++i) lens.push_back(it.first);
+        std::vector<int> order(lens.size());
+        for (size_t i = 0; i < lens.size(); ++i) order[i] = (int) i;
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return (uint32_t) (a * 2654435761u) < (uint32_t) (b * 2654435761u); });
+        for (int i : order) {
+            Job j;
+            j.k = (int) jobs.size(), j.wave = (int) w, j.len = lens[(size_t) i], j.ctx = -1;
+            std::vector<Token> p = c.sys;
+            const std::vector<Token> m = c.slice(j.len), t = c.tail(j.k, {});
+            p.insert(p.end(), m.begin(), m.end()), p.insert(p.end(), t.begin(), t.end());
+            prompt.push_back(std::move(p));
+            jobs.push_back(std::move(j));
+        }
+    }
+    const int N = (int) jobs.size();
+    const auto t0 = Clock::now();
+    std::vector<double> wave_t(waves.size(), -1);
+    auto submit = [&](int w) {
+        wave_t[(size_t) w] = since(t0);
+        for (Job & j : jobs)
+            if (j.wave == w) j.ctx = sched.create(), j.t_sub = since(t0), j.fut = sched.generate(j.ctx, prompt[(size_t) j.k], c.params(j.k));
+    };
+    submit(0);
+    int cur = 0, ended = 0, live_max = 0;
+    bool hung = false;
+    while (ended < N) {
+        int cur_n = 0, cur_done = 0, live = 0;
+        for (Job & j : jobs) {
+            if (j.ctx < 0 || j.done) { if (j.wave == cur) ++cur_n, cur_done += j.done; continue; }
+            if (j.fut.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                j.r = j.fut.get(), j.done = true, j.t_end = since(t0);
+                ++ended;
+            } else ++live;
+            if (j.wave == cur) ++cur_n, cur_done += j.done;
+        }
+        live_max = std::max(live_max, live);
+        if (cur + 1 < (int) waves.size() && cur_done >= (int) (next_at * cur_n + 0.999)) submit(++cur);
+        // idle contexts hold their pages until the next wave has been submitted (--hold 0: only until they end)
+        for (Job & j : jobs)
+            if (j.done && !j.released && (!hold || j.wave < cur)) sched.release(j.ctx), j.released = true;
+        if (since(t0) > c.deadline) { hung = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (hung) {
+        for (Job & j : jobs) if (j.ctx >= 0 && !j.done) sched.cancel(j.ctx);
+        std::printf("KVMIX: HUNG after %.0f s (%d of %d ended)\n", since(t0), ended, N);
+        return 1;
+    }
+    const double wall = since(t0);
+    const Stats st = sched.stats();
+    const json mj = json::parse(c.eng.memory_report(), nullptr, false);      // the last wave is still held here
+    for (Job & j : jobs) if (!j.released) sched.release(j.ctx), j.released = true;
+    const json pools = mj.is_discarded() || !mj.contains("kv_pools") ? json::object() : mj["kv_pools"];
+    int completed = 0, errors = 0, kv_full = 0;
+    long generated = 0;
+    uint64_t hash = 1469598103934665603ull;
+    std::map<int, std::vector<const Job *>> by_len;
+    json per = json::array();
+    std::vector<double> ttft, wait, done;
+    std::string first_error;
+    for (const Job & j : jobs) {
+        const GenResult & r = j.r;
+        const bool ok = r.reason == StopReason::Eog || r.reason == StopReason::StopToken || r.reason == StopReason::MaxTokens;
+        completed += ok, errors += r.reason == StopReason::Error, kv_full += r.reason == StopReason::Error && r.error.find("KV cache is full") != std::string::npos;
+        if (r.reason == StopReason::Error && first_error.empty()) first_error = r.error;
+        generated += (long) r.tokens.size();
+        hash = fnv(r.tokens, hash) * 1099511628211ull;
+        if (ok) ttft.push_back(r.ttft), wait.push_back(r.t_queue), done.push_back(r.t_total);
+        by_len[j.len].push_back(&j);
+        per.push_back({{"id", j.k}, {"wave", j.wave}, {"context_tokens", j.len}, {"prompt_tokens", prompt[(size_t) j.k].size()}, {"reason", to_string(r.reason)}, {"error", r.error}, {"tokens", r.tokens.size()},
+                       {"submitted_s", j.t_sub}, {"ended_s", j.t_end}, {"queue_s", r.t_queue}, {"ttft_s", r.ttft}, {"total_s", r.t_total}, {"reply_hash", std::to_string(fnv(r.tokens))}});
+    }
+    json cls = json::object();
+    for (const auto & kv : by_len) {
+        std::vector<double> t, q;
+        int n_ok = 0, n_err = 0;
+        for (const Job * j : kv.second) {
+            const bool ok = j->r.reason == StopReason::Eog || j->r.reason == StopReason::StopToken || j->r.reason == StopReason::MaxTokens;
+            n_ok += ok, n_err += j->r.reason == StopReason::Error;
+            if (ok) t.push_back(j->r.ttft), q.push_back(j->r.t_queue);
+        }
+        json e = {{"n", kv.second.size()}, {"completed", n_ok}, {"refused", n_err}};
+        if (!t.empty()) e["ttft_p50_s"] = pct(t, 0.5), e["ttft_p95_s"] = pct(t, 0.95), e["wait_mean_s"] = mean(q), e["wait_p95_s"] = pct(q, 0.95);     // no value when none completed
+        cls[std::to_string(kv.first)] = e;
+    }
+    json wj = json::array();
+    for (size_t w = 0; w < waves.size(); ++w) {
+        json items = json::array();
+        for (const auto & it : waves[w]) items.push_back({it.first, it.second});
+        wj.push_back({{"mix", items}, {"submitted_s", wave_t[w]}});
+    }
+    auto env = [](const char * n) { const char * v = getenv(n); return v ? json(std::string(v)) : json(nullptr); };
+    out = {{"mode", "kvmix"}, {"contexts", N}, {"waves", wj}, {"next_at", next_at}, {"hold", hold}, {"max_tokens", c.max_tokens}, {"greedy", c.greedy}, {"wall_s", wall}, {"completed", completed}, {"refused", errors},
+           {"refused_kv_full", kv_full}, {"first_error", first_error}, {"generated", generated}, {"tok_s_wall", (double) generated / wall}, {"prompt_rows_evaluated", st.prefill_tokens - st0.prefill_tokens},
+           {"mem_defers", st.mem_defers}, {"mem_waits", st.mem_waits}, {"steps", st.steps}, {"step_plan_s", st.step_plan_s}, {"live_max", live_max}, {"classes", cls}, {"kv_pools", pools},
+           {"replies_hash", std::to_string(hash)}, {"contexts_detail", per}, {"slots", c.eng.config().n_seq_max}, {"positions_per_slot", c.eng.n_ctx_seq()},
+           {"switches", {{"HOUSHO_MUSE_KV_REF_CTX", env("HOUSHO_MUSE_KV_REF_CTX")}, {"HOUSHO_MUSE_KV_SPLIT_SURPLUS", env("HOUSHO_MUSE_KV_SPLIT_SURPLUS")}, {"HOUSHO_MUSE_KV_SPLIT_AUTO", env("HOUSHO_MUSE_KV_SPLIT_AUTO")},
+                         {"HOUSHO_MUSE_KV_SHARED", env("HOUSHO_MUSE_KV_SHARED")}, {"HOUSHO_MUSE_KV_SHARED_AFFINITY", env("HOUSHO_MUSE_KV_SHARED_AFFINITY")}, {"HOUSHO_KV_HOST_GIB", env("HOUSHO_KV_HOST_GIB")},
+                         {"HOUSHO_NATIVE_KV_GIB", env("HOUSHO_NATIVE_KV_GIB")}, {"HOUSHO_MOCK_KV_MUSE_GIB", env("HOUSHO_MOCK_KV_MUSE_GIB")}}}};
+    if (!ttft.empty()) out["ttft_p50_s"] = pct(ttft, 0.5), out["ttft_p95_s"] = pct(ttft, 0.95), out["wait_mean_s"] = mean(wait), out["wait_p95_s"] = pct(wait, 0.95), out["wait_max_s"] = pct(wait, 1.0), out["done_p95_s"] = pct(done, 0.95);
+    std::printf("KVMIX contexts %d in %zu wave(s) | completed %d, refused %d (KV full %d) | generated %ld, %.1f tok/s over the wall time of %.1f s | first token p95 %s s, wait mean %s p95 %s s | memory deferrals %llu, waits %llu | replies hash %016llx%s\n",
+                N, waves.size(), completed, errors, kv_full, generated, (double) generated / wall, wall, ttft.empty() ? "-" : std::to_string(pct(ttft, 0.95)).c_str(), wait.empty() ? "-" : std::to_string(mean(wait)).c_str(),
+                wait.empty() ? "-" : std::to_string(pct(wait, 0.95)).c_str(), (unsigned long long) st.mem_defers, (unsigned long long) st.mem_waits, (unsigned long long) hash, c.greedy ? " (greedy)" : "");
+    if (!first_error.empty()) std::printf("KVMIX first error: %s\n", first_error.c_str());
+    for (const char * pn : {"global", "local"}) {
+        if (!pools.contains(pn)) continue;
+        const json & p = pools[pn];
+        std::printf("  %-6s K/V: most in use %.2f GB (%d pages of %d), steps refused by this pool alone %ld, by both %ld, to host %.2f GB\n", pn,
+                    p.value("gpu_pages_in_use_max_at_fit_checks", 0) * p.value("page_bytes", 0.0) / 1e9, p.value("gpu_pages_in_use_max_at_fit_checks", 0), p.value("pages_total", 0),
+                    p.value("fit_refused_this_pool_only", 0L), p.value("fit_refused_both_pools", 0L), p.value("bytes_to_host", 0.0) / 1e9);
+    }
+    if (pools.contains("gpu_bytes_in_use_max_at_fit_checks"))
+        std::printf("  both pools: most K/V in use together %.2f GB | page bookkeeping %.4f s in %ld fit checks + steps, scheduler planning %.4f s\n", pools.value("gpu_bytes_in_use_max_at_fit_checks", 0.0) / 1e9,
+                    pools.value("kv_mgmt_s", 0.0), pools.value("kv_fit_checks", 0L), st.step_plan_s);
+    if (pools.contains("arena")) {
+        const json & a = pools["arena"];
+        std::printf("  arena: %d chunks, fewest free %d, most held global %d local %d, chunks that changed pool: to global %ld, to local %ld | global holes at most %.1f %% of its pages (%ld pages) | allocator %.4f s\n",
+                    a.value("chunks", 0), a.value("chunks_free_min", 0), a.value("chunks_global_max", 0), a.value("chunks_local_max", 0), a.value("moved_to_global", 0L), a.value("moved_to_local", 0L),
+                    100 * a.value("global_frag_max", 0.0), a.value("global_hole_pages_max", 0L), a.value("allocator_s", 0.0));
+    }
+    return 0;      // refusals are a result here, not a failure of the run
+}
+
 int main(int argc, char ** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: %s <model.gguf> --material F --mode tree|dynamic|mixed ... (see the head of hier_bench.cpp)\n", argv[0]); return 2; }
     std::string material_path, mode = "tree", arm = "hier", out_path, reasoning;
     std::vector<int> levels = {2048, 8192, 4096}, branch = {1, 1, 2};
     int N = 32, P = 0, max_tokens = 256, chunk = 1024, long_every = 4, long_len = 16384, short_len = 512, seqs = 0;
-    bool declare = false;
+    bool declare = false, declare_mix = false;
+    std::string waves_s;
+    double next_at = 0.5;
+    bool hold = true;
     bool greedy = false;
     double deadline = 1500;
     for (int i = 2; i < argc; ++i) {
@@ -462,6 +615,10 @@ int main(int argc, char ** argv) {
         else if (a == "--long") long_len = atoi(val());
         else if (a == "--short") short_len = atoi(val());
         else if (a == "--seqs") seqs = atoi(val());
+        else if (a == "--waves") waves_s = val();
+        else if (a == "--next-at") next_at = atof(val());
+        else if (a == "--declare-mix") declare_mix = true;
+        else if (a == "--hold") hold = atoi(val()) != 0;
         else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
     }
     const std::string material = slurp(material_path);
@@ -470,6 +627,32 @@ int main(int argc, char ** argv) {
     long path_len = 0, nodes = 0;
     int n = 1;
     for (size_t i = 0; i < levels.size(); ++i) n *= std::max(1, i < branch.size() ? branch[i] : 1), nodes += n, path_len += levels[i];
+    // kvmix: waves separated by ';', each "positions:contexts,..."
+    std::vector<std::vector<std::pair<int, int>>> waves;
+    int kv_n = 0, kv_long = 0;
+    if (mode == "kvmix") {
+        std::map<int, int> all;
+        std::stringstream ws(waves_s);
+        std::string w;
+        while (std::getline(ws, w, ';')) {
+            std::vector<std::pair<int, int>> items;
+            std::stringstream is(w);
+            std::string x;
+            while (std::getline(is, x, ',')) {
+                const size_t at = x.find(':');
+                const int len = atoi(x.c_str()), cnt = at == std::string::npos ? 1 : atoi(x.c_str() + at + 1);
+                if (len > 0 && cnt > 0) items.push_back({len, cnt}), kv_n += cnt, kv_long = std::max(kv_long, len), all[len] += cnt;
+            }
+            if (!items.empty()) waves.push_back(items);
+        }
+        if (waves.empty()) { std::fprintf(stderr, "--mode kvmix needs --waves\n"); return 2; }
+        if (declare_mix && !getenv("HOUSHO_MUSE_KV_SPLIT_AUTO")) {
+            std::string spec;
+            for (const auto & kv : all) spec += (spec.empty() ? "" : ",") + std::to_string(kv.first) + ":" + std::to_string(kv.second);
+            setenv("HOUSHO_MUSE_KV_SPLIT_AUTO", spec.c_str(), 1);
+            std::printf("KVMIX declared mix: HOUSHO_MUSE_KV_SPLIT_AUTO=%s\n", spec.c_str());
+        }
+    }
     EngineConfig ec;
     ec.kv_unified = false, ec.quiet = true, ec.model_path = argv[1];
     if (mode == "tree") {
@@ -478,13 +661,19 @@ int main(int argc, char ** argv) {
         ec.n_ctx = (int) std::min<long>(2000000000L, (long) ec.n_seq_max * per_seq);
     } else if (mode == "dynamic") {
         ec.n_seq_max = 40, ec.n_ctx = ec.n_seq_max * (8192 + 2 * max_tokens);
+    } else if (mode == "kvmix") {
+        ec.n_seq_max = kv_n + 8;
+        if (seqs > 0) ec.n_seq_max = seqs;
+        ec.n_ctx = (int) std::min<long>(2000000000L, (long) ec.n_seq_max * (kv_long + max_tokens + 1024));
     } else {
         ec.n_seq_max = N + 8, ec.n_ctx = ec.n_seq_max * (std::max(long_len, short_len) + max_tokens + 1024);
     }
     if (seqs > 0) ec.n_seq_max = seqs;
 #ifdef HOUSHO_COOP_MOCK
-    setenv("HOUSHO_MOCK_STEP_MS", "1", 1);
+    setenv("HOUSHO_MOCK_STEP_MS", "1", 0);
     ec.n_batch = chunk;
+    if (mode == "kvmix")       // the scripted reply never ends by itself: every context generates --max-tokens tokens and holds its pages meanwhile
+        mock::set_script([](const std::string &) { mock::Reply r; for (int i = 0; i < 600; ++i) r.text += " word"; return r; });
 #endif
     Engine eng(ec);
     const ChatFormat & fmt = eng.chat();
@@ -496,6 +685,7 @@ int main(int argc, char ** argv) {
     if (mode == "tree") rc = run_tree(c, levels, branch, N, P, arm, out);
     else if (mode == "dynamic") rc = run_dynamic(c, out);
     else if (mode == "mixed") rc = run_mixed(c, N, long_every, long_len, short_len, declare, out);
+    else if (mode == "kvmix") rc = run_kvmix(c, waves, next_at, hold, out);
     else std::fprintf(stderr, "unknown mode %s\n", mode.c_str());
     if (!out_path.empty() && !out.is_null()) std::ofstream(out_path) << out.dump(1) << "\n";
     return rc;

@@ -41,6 +41,7 @@
 
 #include "housho/native/cuda/gpu_model.h"
 #include "housho/native/cuda/muse_layer.h"
+#include "housho/native/cuda/muse_kv_pools.h"
 #include "housho/native/muse.h"
 
 #include <map>
@@ -174,9 +175,12 @@ class MuseGpu final : public GpuModel {
     std::string ss_json_;
     long ss_tick_ = 0;
     bool local_covers_all_ = false;     // ring: the local pool holds the window of every slot + a step's headroom
-    // counting only: steps refused by kv_step_fits(), by the pool that had no room, and the low-water marks of free pages
-    mutable long fit_refused_[3] = {0, 0, 0};   // global only (local had room), local only (global had room), both
-    mutable int free_min_[2] = {-1, -1};        // fewest free pages seen at a fit check: global, local
+    // counting only: steps refused by kv_step_fits(), low- and high-water marks, host time of the page bookkeeping
+    mutable MuseKvWatch w_;
+    // HOUSHO_MUSE_KV_SHARED=1: one arena for both pools (housho/native/kv_arena.h); null otherwise
+    KvArena * arena_ = nullptr;
+    void * arena_k_ = nullptr, * arena_v_ = nullptr, * arena_idx_ = nullptr;
+    size_t arena_bytes_ = 0;
     mutable KvTierStats tier_sum_;      // both pools together (kv_tier())
     size_t embd_row_ = 0;               // bytes of a token embedding row as stored
     uint8_t * h_embd_ = nullptr;        // pinned staging [max_tokens][embd_row_]

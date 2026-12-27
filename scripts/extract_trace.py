@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract the SHAPE of the agent sessions of a load job for tests/trace_replay.cpp.
 
-usage: extract_trace.py <job dir> [-o trace.json] [--system-prefix 2152]
+usage: extract_trace.py <job dir> [-o trace.json] [--system-prefix N] [--stable-base 100] [--stable-per-turn 40]
 
 Reads (never writes into the job directory):
   serve/ledger/s*.json            session start (started_unix_ms)
@@ -27,6 +27,17 @@ Output (format "housho-trace-1"):
                   (the agent released its context, created a new one and evaluated R + E tokens, of which the first R
                   came from the parked system-prompt snapshot)
     compactions   "events" (exact, from the event log) or "reconstructed"
+  With an event log each "compact" also carries (2026-12-28, for the AUTO_LCP replay; older readers ignore them):
+      before, after   context length before / after the rebuild, as logged
+      reason          "stall" or "budget"
+      stable          tokens of the declared stable part of the rebuilt prompt (header, request, activity log)
+      stable_source   "logged" (the event's n_stable), "observed" (a later rebuild of the session reused exactly
+                      system prefix + this many tokens) or "estimated" (--stable-base + --stable-per-turn x turn,
+                      never below the previous value of the session; a DERIVED figure, not a record)
+  and each session may carry "twin": {"of": <id of an earlier session>, "turns": N}: its first N turns have the same
+  (prompt, generated) lengths as that session's and both ran the same task with the same turn seeds, so in the
+  recorded job their tokens were the same up to there. The task itself is not written.
+  "system_prefix" is the shortest reused part of the job's compaction events when there are any.
 
 Reconstruction of compactions when the job has no event log (jobs recorded before events existed). Known per session:
 the number of compactions N and the sums of evaluated and reused tokens. Not logged: before which turn each one ran.
@@ -91,13 +102,18 @@ def place_compactions(turns, n, ev, reused, sys_prefix):
 
 def main():
     args = sys.argv[1:]
-    out_path, sys_prefix, job = None, 2152, None
+    out_path, sys_prefix, job = None, 0, None
+    stable_base, stable_per_turn = 100, 40
     i = 0
     while i < len(args):
         if args[i] == "-o":
             out_path = args[i + 1]; i += 2
         elif args[i] == "--system-prefix":
             sys_prefix = int(args[i + 1]); i += 2
+        elif args[i] == "--stable-base":
+            stable_base = int(args[i + 1]); i += 2
+        elif args[i] == "--stable-per-turn":
+            stable_per_turn = int(args[i + 1]); i += 2
         else:
             job = args[i].rstrip("/"); i += 1
     if not job:
@@ -136,6 +152,12 @@ def main():
                 c = turns[k].setdefault("compact", {"evaluated": 0, "reused": 0})
                 c["evaluated"] += int(e.get("evaluated", 0))
                 c["reused"] += int(e.get("reused", 0))
+                c.setdefault("before", int(e.get("context_len_before", 0)))
+                c["after"] = int(e.get("context_len_after", 0))
+                c["reason"] = e.get("reason", "")
+                c["_turn"] = int(e.get("turn", 0))
+                if "n_stable" in e:
+                    c["stable"], c["stable_source"] = int(e["n_stable"]), "logged"
         else:
             source = "reconstructed"
             n = int(res.get("compactions") or 0)
@@ -145,17 +167,66 @@ def main():
                 # integer split that keeps the sums exact
                 turns[k]["compact"] = {"evaluated": ev * (j + 1) // len(marks) - ev * j // len(marks),
                                        "reused": ru * (j + 1) // len(marks) - ru * j // len(marks)}
-        sessions.append({"_start_ms": int(led.get("started_unix_ms") or led.get("created_unix_ms") or 0), "_n": int(re.sub(r"\D", "", sid) or 0),
+        sessions.append({"_task": led.get("task_id") or "", "_start_ms": int(led.get("started_unix_ms") or led.get("created_unix_ms") or 0), "_n": int(re.sub(r"\D", "", sid) or 0),
                          "compactions": source, "turns": turns})
     if not sessions:
         sys.stderr.write("no sessions found in %s\n" % job)
         return 1
     sessions.sort(key=lambda s: (s["_start_ms"], s["_n"]))
     t0 = sessions[0]["_start_ms"]
+    comps = [t["compact"] for s in sessions for t in s["turns"] if "compact" in t and "after" in t["compact"]]
+    if not sys_prefix:
+        sys_prefix = min([c["reused"] for c in comps] or [2152])
     for n, s in enumerate(sessions):
         s["id"] = "a%d" % (n + 1)
         s["start_s"] = round((s.pop("_start_ms") - t0) / 1000.0, 3)
         s.pop("_n")
+    for n, s in enumerate(sessions):                     # twins: an earlier session of the same task with the same leading turns
+        best = None
+        for o in sessions[:n]:
+            if not s["_task"] or o["_task"] != s["_task"]:
+                continue
+            k = 0
+            while k < min(len(s["turns"]), len(o["turns"])) and (s["turns"][k]["prompt"], s["turns"][k]["gen"]) == (o["turns"][k]["prompt"], o["turns"][k]["gen"]):
+                k += 1
+            if k > 0 and (best is None or k > best[1]):
+                best = (o["id"], k)
+        if best:
+            s["twin"] = {"of": best[0], "turns": best[1]}
+    by_id = {s["id"]: s for s in sessions}
+    for s in sessions:                                   # a twin's rebuild inside the common turns has the same stable part
+        if "twin" not in s:
+            continue
+        mine = [t["compact"] for t in s["turns"][:s["twin"]["turns"]] if "compact" in t and "after" in t["compact"]]
+        base = [t["compact"] for t in by_id[s["twin"]["of"]]["turns"][:s["twin"]["turns"]] if "compact" in t and "after" in t["compact"]]
+        for c, o in zip(mine, base):
+            if "stable" in c or "stable" in o or c["after"] != o["after"]:
+                continue
+            got = max(c["reused"], o["reused"]) - sys_prefix
+            if got > 0:
+                c["stable"] = o["stable"] = got
+                c["stable_source"] = o["stable_source"] = "observed"
+            else:
+                c["_same_as"] = o
+    for s in sessions:                                   # stable part of every rebuild: logged, observed or estimated
+        cs = [t["compact"] for t in s["turns"] if "compact" in t and "after" in t["compact"]]
+        prev = 0
+        for j, c in enumerate(cs):
+            if "stable" not in c and "stable" in c.get("_same_as", {}):
+                c["stable"], c["stable_source"] = c["_same_as"]["stable"], c["_same_as"]["stable_source"]
+            c.pop("_same_as", None)
+            if "stable" not in c:
+                nxt = cs[j + 1]["reused"] - sys_prefix if j + 1 < len(cs) else 0
+                est = stable_base + stable_per_turn * c["_turn"]
+                if nxt > 0 and nxt > prev and abs(nxt - est) <= est:     # the next rebuild started from this one's stable part
+                    c["stable"], c["stable_source"] = nxt, "observed"
+                else:
+                    c["stable"], c["stable_source"] = max(est, prev + 1), "estimated"
+            c["stable"] = max(0, min(c["stable"], c["after"] - sys_prefix - 1))
+            prev = c["stable"]
+            c.pop("_turn", None)
+    for s in sessions:
+        s.pop("_task")
     ref = {}
     b, a = load(os.path.join(job, "stats_before.json")), load(os.path.join(job, "stats_after.json"))
     if a:
@@ -169,12 +240,13 @@ def main():
                       "compactions": sum(1 for s in sessions for t in s["turns"] if "compact" in t),
                       "compact_evaluated": sum(t["compact"]["evaluated"] for s in sessions for t in s["turns"] if "compact" in t),
                       "tool_s": round(sum(t["tool_s"] for s in sessions for t in s["turns"]), 1)},
-           "sessions": [{"id": s["id"], "start_s": s["start_s"], "compactions": s["compactions"], "turns": s["turns"]} for s in sessions]}
+           "sessions": [dict({"id": s["id"], "start_s": s["start_s"], "compactions": s["compactions"], "turns": s["turns"]}, **({"twin": s["twin"]} if "twin" in s else {})) for s in sessions]}
     # one turn per line: readable diffs, small file
     parts = ['{"format": %s, "source_job": %s, "system_prefix": %d,' % (json.dumps(out["format"]), json.dumps(out["source_job"]), sys_prefix),
              ' "reference": %s,' % json.dumps(out["reference"]), ' "totals": %s,' % json.dumps(out["totals"]), ' "sessions": [']
     for si, s in enumerate(out["sessions"]):
-        parts.append('  {"id": %s, "start_s": %s, "compactions": %s, "turns": [' % (json.dumps(s["id"]), s["start_s"], json.dumps(s["compactions"])))
+        parts.append('  {"id": %s, "start_s": %s, "compactions": %s,%s "turns": [' % (json.dumps(s["id"]), s["start_s"], json.dumps(s["compactions"]),
+                                                                                    ' "twin": %s,' % json.dumps(s["twin"]) if "twin" in s else ""))
         parts.extend("   %s%s" % (json.dumps(t), "," if ti + 1 < len(s["turns"]) else "") for ti, t in enumerate(s["turns"]))
         parts.append("  ]}%s" % ("," if si + 1 < len(out["sessions"]) else ""))
     parts.append(" ]}")

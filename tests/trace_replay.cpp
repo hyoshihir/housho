@@ -6,6 +6,17 @@
 //               ignored), so every generation has exactly the logged length; then sleep the logged tool time
 //   compaction  release the context, create a new one, evaluate <reused + evaluated> tokens with max_tokens = 0 and
 //               cache_prefix = the system prefix (the agent's rebuild: the prefix comes from the parked snapshot)
+//               A trace whose compaction carries "stable" and "after" (extract_trace.py, 2026-12-28) is replayed as the
+//               agent does it with stable_prefix: system prefix + S tokens of the session's stable stream (it only
+//               grows at its end, so an earlier rebuild's stable part is a proper prefix of a later one) + the rest
+//               up to the logged length after, cache_prefix = system prefix + S.
+//   twins       a session with "twin": {"of": id, "turns": N} has the tokens of that session in its first N turns, in
+//               every rebuild before turn N, and in the part of its stable stream that existed at the last such
+//               rebuild (two trials of one task with equal seeds run identically until they diverge).
+// Every rebuild and every session start is one EVENT line and one entry of "events" in the result: length before and
+// after, declared stable part, prompt rows, rows taken from a snapshot (the longest matching parked prefix the
+// scheduler found), which snapshot that was (by its length), and the rows a hit on the session's own previous stable
+// part would have saved. Only the scheduler differs between two runs of one trace: the event sequence is the trace.
 // The first turn of every session starts with the same system prefix (2,152 tokens in the measured jobs) and asks for
 // a snapshot after it, as the agent does, so later sessions and all rebuilds reuse it.
 //
@@ -18,7 +29,7 @@
 //       [--start-scale F] [--max-turns N] [--max-sessions N] [--time-limit S] [--seqs N] [--ctx-per-seq N]
 //       [--snapshots N] [--prefill-chunk N] [--prefill-policy 0|1] [--target-step-ms MS] [--tokens FILE]
 //       [--agents N] [--max-active N] [--rotate-quantum-tokens N] [--rotate-max-wait S]
-//       [--out result.json] [--label TEXT]
+//       [--out result.json] [--label TEXT] [--recorded-clock F] [--no-twins]
 // Environment as for housho-serve: HOUSHO_NATIVE_BATCH (set it to 1024 to match the measured jobs),
 // HOUSHO_NATIVE_KV_GIB, HOUSHO_STATE_SEATS, HOUSHO_PREFILL_POLICY, HOUSHO_STEP_LOG, ...
 #include "housho/engine.h"
@@ -46,14 +57,23 @@ namespace {
 
 struct Turn {
     int prompt = 0, gen = 0;
-    double tool_s = 0;
+    double tool_s = 0, end_s = 0;
     bool compact = false;
     int c_eval = 0, c_reused = 0;
+    int c_stable = -1, c_before = 0, c_after = 0;   // c_stable >= 0: rebuild with a declared stable part
+    std::string c_reason;
+};
+struct Event {                                  // one rebuild or session start, as the scheduler answered it
+    int session = 0, turn = 0, before = 0, after = 0, stable = -1, n_prompt = 0, cached = 0;
+    double t = 0, dur = 0;
+    std::string reason;
 };
 struct Session {
     std::string id;
     double start_s = 0;
     int copy = 0, index = 0;
+    int twin = -1, twin_turns = 0, twin_stable = 0;   // index of the session whose leading turns it repeats
+    std::string twin_id;
     std::vector<Turn> turns;
 };
 struct Outcome {
@@ -63,6 +83,7 @@ struct Outcome {
     uint64_t hash = 1469598103934665603ull;  // FNV-1a over the generated tokens, in order
     std::vector<uint64_t> turn_hash;         // the hash after each finished turn
     std::vector<float> ttft_s, tpot_ms, itl_ms, queue_s, rebuild_s;
+    std::vector<Event> events;
     std::string error;
 };
 
@@ -189,6 +210,8 @@ int main(int argc, char ** argv) {
     int replicate = 1, max_turns = 0, max_sessions = 0, seqs = 0, ctx_per_seq = 65536, snapshots = 4, agents = 0;
     double stagger = 7.0, tool_scale = 1.0, start_scale = 1.0, time_limit = 0;
     std::string out_path, tokens_path, label;
+    bool no_twins = false;
+    double rec_clock = 0;
     SchedConfig sc;
     sc.prefill_chunk = 1024;                                     // as the measured jobs (--prefill-chunk 1024)
     for (int i = 3; i < argc; ++i) {
@@ -218,6 +241,10 @@ int main(int argc, char ** argv) {
         else if (a == "--tokens") tokens_path = val();           // token ids to read the synthetic text from, instead of the built-in text
         else if (a == "--out") out_path = val();
         else if (a == "--label") label = val();
+        else if (a == "--recorded-clock") rec_clock = atof(val());   // F > 0: turn k+1 (and a rebuild before it) is submitted at F x the
+                                                                     // recorded end of turn k on the session clock, or as soon as turn k has
+                                                                     // ended here: the recorded arrival order, whatever the scheduler does
+        else if (a == "--no-twins") no_twins = true;             // every session has its own tokens throughout
         else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
     }
 
@@ -245,26 +272,40 @@ int main(int argc, char ** argv) {
                 u.prompt = t.value("prompt", 0);
                 u.gen = t.value("gen", 0);
                 u.tool_s = t.value("tool_s", 0.0);
+                u.end_s = t.value("end_s", 0.0);
                 if (t.contains("compact")) {
                     u.compact = true;
                     u.c_eval = t["compact"].value("evaluated", 0);
                     u.c_reused = t["compact"].value("reused", 0);
+                    u.c_before = t["compact"].value("before", 0);
+                    u.c_after = t["compact"].value("after", 0);
+                    u.c_reason = t["compact"].value("reason", "");
+                    if (t["compact"].contains("stable") && u.c_after > 0) u.c_stable = t["compact"].value("stable", 0);
                 }
                 b.turns.push_back(u);
             }
+            if (s.contains("twin")) b.twin_id = s["twin"].value("of", ""), b.twin_turns = s["twin"].value("turns", 0);
             if (!b.turns.empty()) sessions.push_back(std::move(b));
         }
         const size_t base = sessions.size();
+        for (size_t k = 0; k < base; ++k) {
+            Session & b = sessions[k];
+            for (size_t j = 0; j < k && !b.twin_id.empty(); ++j) if (sessions[j].id == b.twin_id) b.twin = (int) j;
+            if (b.twin < 0) b.twin_turns = 0;
+            for (size_t j = 0; j < b.turns.size() && (int) j < b.twin_turns; ++j) if (b.turns[j].compact && b.turns[j].c_stable > 0) b.twin_stable = b.turns[j].c_stable;
+        }
         for (int r = 1; r < replicate; ++r) {
             for (size_t k = 0; k < base; ++k) {
                 Session c = sessions[k];
                 c.copy = r;
                 c.id += "." + std::to_string(r);
                 c.start_s += r * stagger;
+                if (c.twin >= 0) c.twin += r * (int) base;      // the copy's twin is the same copy of the other session
                 sessions.push_back(std::move(c));
             }
         }
         if (agents > 0 && (size_t) agents < sessions.size()) sessions.resize((size_t) agents);   // --agents: exactly this many logical agents
+        if (no_twins) for (Session & c : sessions) c.twin = -1, c.twin_turns = c.twin_stable = 0;
         for (size_t k = 0; k < sessions.size(); ++k) sessions[k].index = (int) k;
     }
     if (sessions.empty()) { std::fprintf(stderr, "no sessions in the trace\n"); return 2; }
@@ -318,24 +359,38 @@ int main(int argc, char ** argv) {
 
     auto run = [&](const Session & s) {
         Outcome & o = outc[(size_t) s.index];
-        sleep_until(s.start_s * start_scale);
+        sleep_until(s.start_s * (rec_clock > 0 ? rec_clock : start_scale));
         o.start = now_s();
+        const double clock0 = s.start_s * rec_clock;
         const uint64_t skey = mix64((uint64_t) s.index * 1000003ull + 17);   // the session's own text (copies differ)
+        const uint64_t bkey = s.twin >= 0 ? mix64((uint64_t) s.twin * 1000003ull + 17) : skey;   // its twin's text
+        auto tkey = [&](size_t k) { return (int) k < s.twin_turns ? bkey : skey; };
         CtxId ctx = sched.create();
         for (size_t k = 0; k < s.turns.size(); ++k) {
             const Turn & u = s.turns[k];
             if (time_limit > 0 && now_s() >= time_limit) break;
+            if (rec_clock > 0 && k > 0) sleep_until(clock0 + s.turns[k - 1].end_s * rec_clock);
             if (u.compact) {
                 // the agent's rebuild: old context released first, then a new one evaluates prefix + rebuilt text
                 sched.release(ctx);
                 ctx = sched.create();
                 std::vector<Token> p = prefix;
-                synth(skey ^ mix64(0xc0000000ull + k), std::max(1, u.c_eval), p);
                 GenParams gp;
                 gp.max_tokens = 0;
                 gp.cache_prefix = sys_prefix;
+                if (u.c_stable >= 0) {
+                    // stable stream: position i has the twin's token below twin_stable, the session's own above
+                    const size_t a0 = (size_t) (mix64(bkey ^ 0x57ab1e57ab1eull) % corpus.size()), a1 = (size_t) (mix64(skey ^ 0x57ab1e57ab1eull) % corpus.size());
+                    for (int i = 0; i < u.c_stable; ++i) p.push_back(corpus[((i < s.twin_stable ? a0 : a1) + (size_t) i) % corpus.size()]);
+                    synth(tkey(k) ^ mix64(0xc0000000ull + k), std::max(1, u.c_after - sys_prefix - u.c_stable), p);
+                    gp.cache_prefix = sys_prefix + u.c_stable;
+                } else {
+                    synth(tkey(k) ^ mix64(0xc0000000ull + k), std::max(1, u.c_eval), p);
+                }
                 gp.prefill_again = true;
+                const double t_sub = now_s();
                 const GenResult r = sched.generate(ctx, std::move(p), gp).get();
+                o.events.push_back({s.index, (int) k, u.c_before, u.c_after, u.c_stable, r.n_prompt, r.n_prompt_cached, t_sub, now_s() - t_sub, u.c_reason});
                 if (r.reason == StopReason::Error) { o.error = "rebuild before turn " + std::to_string(k + 1) + ": " + r.error; break; }
                 o.compactions++;
                 o.prompt += r.n_prompt;
@@ -351,11 +406,13 @@ int main(int argc, char ** argv) {
                 n -= sys_prefix;
                 gp.cache_prefix = sys_prefix;
             }
-            synth(skey ^ mix64(k + 1), n, p);
+            synth(tkey(k) ^ mix64(k + 1), n, p);
             gp.max_tokens = u.gen;                               // exactly the logged length
             gp.temperature = 0;
             gp.ignore_eog = true;
+            const double t_sub = now_s();
             const GenResult r = sched.generate(ctx, std::move(p), gp).get();
+            if (k == 0) o.events.push_back({s.index, 0, 0, r.n_prompt, -1, r.n_prompt, r.n_prompt_cached, t_sub, r.ttft, "start"});
             if (r.reason == StopReason::Error) { o.error = "turn " + std::to_string(k + 1) + ": " + r.error; break; }
             for (Token t : r.tokens) o.hash = fnv(o.hash, t);
             o.turn_hash.push_back(o.hash);
@@ -370,7 +427,7 @@ int main(int argc, char ** argv) {
             }
             o.turns_done++;
             turns_done++;
-            if (u.tool_s * tool_scale > 0 && k + 1 < s.turns.size()) std::this_thread::sleep_for(std::chrono::duration<double>(u.tool_s * tool_scale));
+            if (rec_clock <= 0 && u.tool_s * tool_scale > 0 && k + 1 < s.turns.size()) std::this_thread::sleep_for(std::chrono::duration<double>(u.tool_s * tool_scale));
         }
         sched.release(ctx);
         o.end = now_s();
@@ -428,6 +485,40 @@ int main(int argc, char ** argv) {
     }
     char all_hx[20];
     std::snprintf(all_hx, sizeof all_hx, "%016llx", (unsigned long long) all_hash);
+    // ---- events: which snapshot answered each rebuild ----
+    json evs = json::array();
+    long ev_rebuilds = 0, ev_rows = 0, ev_cached = 0, ev_later = 0, ev_later_own = 0, ev_twin_hits = 0, ev_missed_rows = 0, ev_none = 0, ev_beyond = 0;
+    {
+        std::vector<Event> all;
+        for (const Outcome & o : outc) all.insert(all.end(), o.events.begin(), o.events.end());
+        std::stable_sort(all.begin(), all.end(), [](const Event & a, const Event & b) { return a.t < b.t; });
+        std::vector<int> prev_stable((size_t) n_ses, -1);
+        for (const Event & e : all) {
+            const bool start = e.reason == "start";
+            const int prev = start ? -1 : prev_stable[(size_t) e.session];
+            const char * kind = e.cached == 0 ? "none" : e.cached == sys_prefix ? "system" : prev >= 0 && e.cached == sys_prefix + prev ? "own_stable" :
+                                e.stable >= 0 && e.cached == sys_prefix + e.stable ? "same_stable" : "other";
+            const int ideal = prev > 0 ? sys_prefix + prev : sys_prefix;      // the longest part this session itself has evaluated before
+            const int missed = std::max(0, ideal - e.cached);
+            if (!start) {
+                ev_rebuilds++, ev_rows += e.n_prompt - e.cached, ev_cached += e.cached, ev_missed_rows += missed;
+                ev_none += e.cached == 0, ev_beyond += e.cached > sys_prefix;
+                if (prev >= 0) ev_later++, ev_later_own += e.cached >= sys_prefix + prev && prev > 0;
+                ev_twin_hits += std::string(kind) == "same_stable" || (prev < 0 && e.cached > sys_prefix);
+                if (e.stable >= 0) prev_stable[(size_t) e.session] = e.stable;
+            }
+            evs.push_back({{"session", sessions[(size_t) e.session].id}, {"turn", e.turn}, {"event", start ? "start" : "compaction"}, {"reason", e.reason}, {"before", e.before},
+                           {"after", e.after}, {"stable", e.stable}, {"prompt_rows", e.n_prompt}, {"from_snapshot", e.cached}, {"evaluated", e.n_prompt - e.cached},
+                           {"snapshot", kind}, {"own_previous", ideal}, {"missed_rows", missed}, {"t_s", e.t}, {"dur_s", e.dur}});
+            std::printf("EVENT %s %s turn %d reason %s before %d after %d stable %d prompt_rows %d from_snapshot %d evaluated %d snapshot %s own_previous %d missed_rows %d t %.2f\n",
+                        sessions[(size_t) e.session].id.c_str(), start ? "start" : "compaction", e.turn, e.reason.c_str(), e.before, e.after, e.stable, e.n_prompt, e.cached,
+                        e.n_prompt - e.cached, kind, ideal, missed, e.t);
+        }
+    }
+    const json ev_sum = {{"rebuilds", ev_rebuilds}, {"rebuild_rows_evaluated", ev_rows}, {"rebuild_rows_from_snapshot", ev_cached}, {"rebuilds_without_snapshot", ev_none},
+                         {"rebuilds_beyond_system_prefix", ev_beyond}, {"later_rebuilds", ev_later}, {"later_rebuilds_own_stable_hit", ev_later_own},
+                         {"rebuilds_from_another_sessions_stable", ev_twin_hits}, {"rows_missed_vs_own_previous_stable", ev_missed_rows}};
+    std::printf("EVENTS %s\n", ev_sum.dump().c_str());
     const char * pol = std::getenv("HOUSHO_PREFILL_POLICY");
     json res = {
         {"label", label}, {"trace", tr.value("source_job", "")}, {"sessions", n_ses}, {"replicate", replicate}, {"tool_scale", tool_scale},
@@ -444,7 +535,8 @@ int main(int argc, char ** argv) {
         {"completion_s", dist(done_s)}, {"hash", all_hx},
         {"gpu", {{"at_start", gpu_json(g_start)}, {"model_loaded", gpu_json(g_before)}, {"after", gpu_json(g_after)}, {"max_temp_c", gpu.max_temperature()},
                  {"min_sm_clock_mhz", gpu.min_sm_clock()}, {"throttled_fraction", gpu.throttled_fraction()}}},
-        {"stats", stats_json(st, eng)}, {"engine_memory", json::parse(eng.memory_report(), nullptr, false)}, {"per_session", per}};
+        {"stats", stats_json(st, eng)}, {"engine_memory", json::parse(eng.memory_report(), nullptr, false)}, {"per_session", per},
+        {"events", evs}, {"event_summary", ev_sum}};
     if (!out_path.empty()) std::ofstream(out_path) << res.dump(1) << "\n";
 
     std::printf("STATS %s\n", res["stats"].dump().c_str());

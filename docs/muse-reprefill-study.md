@@ -68,13 +68,37 @@ sequence is the question of the replay (section 2).
 
 ## 2. Deterministic replay, AUTO_LCP=0 against default
 
-To be registered here before it is run (CPU scripted engine first, then one GPU slot).
+### Protocol and pass rule (registered 2026-12-28, before the comparison was run)
 
-Existing tools (checked 2026-12-28): `tests/trace_replay.cpp` + `scripts/extract_trace.py` replay the shape of
-recorded sessions (start offsets, per turn prompt and generated lengths, tool waits, compactions as recorded) with
-synthetic deterministic tokens and print a reply hash; `HOUSHO_PREFIX_AUTO_DIAG` gives cause counters. Missing for
-this question: a rebuild is replayed with `cache_prefix` = system prefix only (no stable part, no twin sessions
-with equal tokens), and there is no per-event record. These are extended, not duplicated.
+Tools (extended, not duplicated): `scripts/extract_trace.py` writes per session the start offset, per turn the prompt
+and generated lengths and the recorded end time, and per compaction the reason, length before / after and the stable
+part (logged where the server logs it, observed where a later rebuild reused it, otherwise ESTIMATED as
+100 + 40 x turn: a derived figure); two trials of one task that ran identically are marked as twins for their
+common leading turns. No text, task or trial id is written. `tests/trace_replay.cpp` feeds exactly these events to
+the real scheduler: synthetic deterministic tokens (a function of session, turn and position only), greedy
+decoding to the recorded generated length, rebuild = release, create, system prefix + stable part (an append-only
+stream per session) + volatile part, `cache_prefix` = system + stable, as `Agent::compact` does. Timing rule
+`--recorded-clock F`: every turn is submitted at F x its recorded time, or when its predecessor has ended.
+
+* Engine: CPU scripted engine (`trace_replay_mock`), `HOUSHO_MOCK_STEP_MS=2`, F = 0.02 (the recorded job had 98.7 ms
+  per step). These rows are CPU scripted-engine rows: they measure scheduler and K/V management decisions (rows,
+  snapshot choice), not time. `--snapshots 4 --seqs 48 --prefill-chunk 1024`, `HOUSHO_PREFIX_WAIT=1`.
+* Cells: trace of the recorded off run and trace of the recorded default run, each with
+  `HOUSHO_PREFIX_AUTO_LCP=0` and with the variable unset, three repetitions each (thread timing is not exact).
+* Per event (EVENT lines, `events` in the result): compaction or start, reason, length before / after, stable part
+  declared, prompt rows, rows taken from a snapshot (the longest matching parked prefix the scheduler found), which
+  snapshot (none / system / own earlier stable part / the same stable part parked by a twin / other), rows
+  evaluated, and rows evaluated although the session's own earlier stable part covered them (cause: that snapshot
+  was no longer parked).
+* PASS RULE. (1) every cell completes all turns without error; (2) for one trace the reply hash is the same in all
+  six runs (identity of the generated tokens across the two settings). VERDICT: the default is reported as a
+  REGRESSION in rebuild rows if for a trace the rows evaluated at rebuilds with the default exceed those with `=0`
+  in all three repetitions; as a gain if they are lower in all three; otherwise as no difference. Any single event
+  where the default takes fewer rows from a snapshot than `=0` in every repetition is listed with its cause.
+* Snapshot places (cause of the stable-part misses): the same two traces with `--snapshots` 4, 8, 16, 24, 32
+  (`--seqs 80`), default setting, one run each plus `=0` at 4 and 32. Eviction is accepted as the cause of a miss
+  if the miss disappears when the number of places is raised and nothing else changes.
+* GPU confirmation: one slot, the default-run trace, both settings, same rule, after the CPU result.
 
 ## 3. What a compaction rebuild evaluates today, and what a snapshot restores
 

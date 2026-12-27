@@ -158,3 +158,48 @@ Where this amendment and the text above differ, the amendment holds.
   short checks show that the default path is unchanged in the binary; they are NOT evidence that two arms behave
   equally (in the first guard the high-precision arm also gave equal replies on all three prompts).
 - Generator: `scripts/gpu_slot/int/gen_precision_arms.sh bin_prec2 54 b2` (eight scripts, none queued by it).
+
+## Result of the pilot (2026-12-27; ten runs started, nine complete; DEVELOPMENT measurements, not official scores)
+
+Real agents on 8 pilot tasks, 8 concurrent, one attempt; pool 54 GiB in every arm; all runs with
+`HOUSHO_PREFIX_AUTO_LCP` off (binaries built before that switch existed; the four runs made after its default
+changed on `muse-int` pin `=0`). Binary tag in every row: b1 = `2a84719`, b2 = `bb40f83`. Runs of different binaries
+are NOT pooled: the pair that was to justify pooling (arm A at seed 1101 on b1 and on b2) has no complete b2 member.
+
+| arm | seed | binary | solved | agent time-outs | wall s | generated | tok/s wall | ms/step | prompt rows evaluated again | solved / GPU-h (ARITHMETIC: solved / wall) | process VRAM max MiB | server errors / "KV cache is full" / deferrals |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A default | 1101 | b1 | 4 / 8 | 2 | 1,910 | 104,429 | 54.7 | 69.4 | 27.5 % | 7.5 | 58,704 | 0 / 0 / 0 |
+| A | 2202 | b2 | 4 / 8 | 3 | 1,959 | 126,278 | 64.5 | 76.9 | 27.2 % | 7.4 | 58,704 | 0 / 0 / 0 |
+| A | 3303 | b2 | 4 / 8 | 1 | 1,814 | 116,344 | 64.2 | 68.8 | 25.8 % | 7.9 | 58,704 | 0 / 0 / 0 |
+| B fix | 1101 | b1 | 3 / 8 | 1 | 1,873 | 103,714 | 55.4 | 78.5 | 28.9 % | 5.8 | 71,112 | 0 / 0 / 0 |
+| B | 2202 | b2 | 4 / 8 | 2 | 1,885 | 113,402 | 60.2 | 79.6 | 28.1 % | 7.6 | 71,112 | 0 / 0 / 0 |
+| B | 3303 | b2 | 4 / 8 | 1 | 2,651 (311.5 s of it after the last step: verifier, teardown) | 115,525 | 43.6 | 77.0 | 30.9 % | 5.4 | 71,112 | 0 / 0 / 0 |
+| C j3_28 | 1101 | b2 | 4 / 8 | 2 | 1,785 | 111,122 | 62.3 | 75.0 | 30.0 % | 8.1 | 71,390 | 0 / 0 / 0 |
+| C | 2202 | b2 | 4 / 8 | 3 | 1,881 | 111,975 | 59.5 | 78.6 | 26.0 % | 7.7 | 71,390 | 0 / 0 / 0 |
+| C | 3303 | b2 | 3 / 8 | 3 | 1,876 | 123,153 | 65.6 | 84.3 | 30.9 % | 5.8 | 71,390 | 0 / 0 / 0 |
+
+Listed separately, NOT in any sum or mean:
+
+| arm | seed | binary | state | what exists |
+|---|---|---|---|---|
+| A | 1101 | b2 | FAILED RUN (slot `3zzbf8`): the harness was stopped by the 3,240 s limit of the slot (exit 124) | 7 trials have a result (4 with reward 1, 2 agent time-outs); the 8th (`mailman`) was cancelled in its verifier phase; job-level values (wall, generated, statistics after the run) are blank, not 0 |
+
+Per arm, complete runs only: A 12 of 24, B 11 of 24, C 11 of 24; per run every arm gives 3 or 4 of 8. Time-outs:
+A 6, B 4, C 8 of 24. No server error, no NaN, no "KV cache is full", no memory deferral, no anomaly flag in any
+complete run; the stop rule of amendment 3 was never triggered.
+
+Reading, by the text registered before the runs: a difference of 1-3 solved between arms "is NOT evidence in either
+direction"; the differences here are 1 of 24. The pilot shows no gross loss of task success in arm B or arm C and
+no gain either; it cannot show a small effect of either sign. The decode-step column is the mean over all steps
+(69-77 ms for A, 77-80 for B, 75-84 for C): the arms differ in the expected direction, by far less than the
+1.8-2.4 x of the pure-decode measurements, because agent steps are small mixed batches; time-outs did not rise in
+arm B as feared (4 against 6). Arms B and C hold 12.1-12.4 GiB more VRAM at the same pool size setting. The pilot
+prepares a decision and makes none; the default is unchanged.
+
+Open issue, second occurrence, cause NOT found: the verifier phase of `mailman` that does not end. From the
+harness's own phase times (`result.json`; no verifier file opened), over 50 `mailman` trials of 2026-12-25/27 the
+verifier phase took 14-58 s in 48 and ran until the slot's hard limit in 2 (1,432 s in `muse_outref_A1`, 1,441 s
+here: 4 %). In one stalled trial the agent had run to its time limit (1,800 s), in the other it ended at 1,791 s; 32
+trials whose agent hit the limit did not stall. Each occurrence costs the whole run its job-level record. The limit is not lengthened to hide it.
+A re-run of arm A at seed 1101 on b2 under the same registered conditions is PROPOSED (as was decided for
+`muse_outref_A1`), not queued.

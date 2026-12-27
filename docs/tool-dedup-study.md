@@ -284,7 +284,7 @@ generated 9-20 % more tokens, so new prompt rows per session did not fall and th
 tasks, two pairs, unseeded sampling - this rejects the prototype in this form, it does not measure a solved rate;
 pair 1 uses the re-run A1b. The re-prefill share is 25-40 % in these runs against the < 5 % target.
 
-OPEN ISSUE, unresolved: verifier phase of `mailman` that does not end. Read from the harness's own records only
+OPEN ISSUE, unresolved: verifier phase of `mailman` that does not end. (Second occurrence 2026-12-27 in the precision pilot, 2 of 50 trials by then: `docs/muse-precision-ab-protocol.md`, result section.) Read from the harness's own records only
 (`result.json` phase times, `job.log`; no verifier file opened): in 15 other `mailman` trials of 2026-12-25/26 the
 verifier phase took 15-36 s, with or without an agent time-out; in A1 it ran 1,432 s inside the harness's
 `_verify_with_timeout` and was cancelled from outside. What the verifier was waiting for is inside the verifier

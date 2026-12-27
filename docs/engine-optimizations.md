@@ -701,7 +701,7 @@ requested: 57 completed, 71 explicit errors); with a reference length <= 16K all
 for the Global pool in any run. The lever is the existing `HOUSHO_MUSE_KV_REF_CTX` (120 x 2K + 8 x 32K contexts:
 99 of 128 at the default reference, 128 of 128 at 16,384); capacity is not moved between the pools at run time.
 `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` (default off) gives budget that a capped Global pool left unallocated to the Local
-pool: 128 of 128 instead of 57 at the 64K reference, at 6.6 GiB more reserved VRAM (50,273 -> 56,913 MiB).
+pool: 128 of 128 instead of 57 at the 64K reference, at 6.5 GiB more reserved VRAM (50,273 -> 56,913 MiB).
 
 **What this does not say.** These are synthetic cooperative jobs built to have shared levels. In the real-agent
 development runs (section 3.16) the common prefix is one system prompt and 0-1.9 % of prompt rows; single flight

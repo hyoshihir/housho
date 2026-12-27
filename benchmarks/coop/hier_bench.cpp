@@ -357,24 +357,29 @@ static int run_dynamic(Ctl & c, json & out) {
 }
 
 // ---- mixed ---------------------------------------------------------------------------------------------------------
-static int run_mixed(Ctl & c, int N, int long_every, int long_len, int short_len, json & out) {
+static int run_mixed(Ctl & c, int N, int long_every, int long_len, int short_len, bool declare, json & out) {
     SchedConfig sc;
     sc.prefill_chunk = c.chunk;
     Scheduler sched(c.eng, sc);
     const Stats st0 = sched.stats();
     std::vector<std::vector<Token>> prompt((size_t) N);
     std::vector<char> is_long((size_t) N);
+    std::vector<int> own((size_t) N);          // --declare: each task declares ITS OWN material as its prefix (no two alike)
     for (int k = 0; k < N; ++k) {
         is_long[(size_t) k] = long_every > 0 && k % long_every == 0;
         std::vector<Token> p = c.sys;
         const std::vector<Token> m = c.slice(is_long[(size_t) k] ? long_len : short_len), t = c.tail(k, {});
-        p.insert(p.end(), m.begin(), m.end()), p.insert(p.end(), t.begin(), t.end());
+        p.insert(p.end(), m.begin(), m.end()), own[(size_t) k] = (int) p.size(), p.insert(p.end(), t.begin(), t.end());
         prompt[(size_t) k] = std::move(p);
     }
     const auto t0 = Clock::now();
     std::vector<CtxId> ctx((size_t) N);
     std::vector<std::shared_future<GenResult>> fut((size_t) N);
-    for (int k = 0; k < N; ++k) ctx[(size_t) k] = sched.create(), fut[(size_t) k] = sched.generate(ctx[(size_t) k], prompt[(size_t) k], c.params(k));
+    for (int k = 0; k < N; ++k) {
+        GenParams g = c.params(k);
+        if (declare) g.cache_prefix = own[(size_t) k];
+        ctx[(size_t) k] = sched.create(), fut[(size_t) k] = sched.generate(ctx[(size_t) k], prompt[(size_t) k], g);
+    }
     struct W { int k; bool lg; double queue, ttft, done; };
     std::vector<W> w;
     int errors = 0, completed = 0;
@@ -413,7 +418,11 @@ static int run_mixed(Ctl & c, int N, int long_every, int long_len, int short_len
            {"errors", errors}, {"prompt_rows_evaluated", st.prefill_tokens - st0.prefill_tokens}, {"mem_defers", st.mem_defers}, {"kv", kv_of(c.eng)}, {"step_plan_s", st.step_plan_s}, {"steps", st.steps}, {"prefix_auto_undeclared", st.prefix_auto_undeclared}, {"prefix_auto_waits", st.prefix_auto_waits},
            {"prefix_auto_parks", st.prefix_auto_parks}, {"prefix_waits", st.prefix_waits}, {"snapshot_hits", st.snapshot_hits}, {"admission_order", adm},
            {"mean_admission_rank_long", n_long ? rank_long / n_long : 0.0}, {"mean_admission_rank_short", N > n_long ? rank_short / (N - n_long) : 0.0}, {"classes", cls},
-           {"replies_hash", std::to_string(hash)}, {"greedy", c.greedy}};
+           {"replies_hash", std::to_string(hash)}, {"greedy", c.greedy}, {"declare", declare}, {"snapshot_copy_s", st.snapshot_copy_s},
+           {"prefix_wait_timeouts", st.prefix_wait_timeouts}, {"prefix_auto_giveups", st.prefix_auto_giveups}};
+    std::printf("HIER mixed management: declared prefixes %s, plan %.4f s, snapshot copies %.4f s, prompt rows %llu, waits %llu, auto waits %llu, auto parks %llu, snapshot hits %llu, time-outs %llu, give-ups %llu\n", declare ? "yes" : "no",
+                st.step_plan_s, st.snapshot_copy_s, (unsigned long long) (st.prefill_tokens - st0.prefill_tokens), (unsigned long long) st.prefix_waits, (unsigned long long) st.prefix_auto_waits, (unsigned long long) st.prefix_auto_parks,
+                (unsigned long long) st.snapshot_hits, (unsigned long long) st.prefix_wait_timeouts, (unsigned long long) st.prefix_auto_giveups);
     std::printf("HIER mixed workers %d (every %d-th long: %d tokens, others %d) | wall %.1f s, completed %d, errors %d, memory deferrals %llu | admission order %s | mean rank long %.1f short %.1f\n", N, long_every, long_len, short_len,
                 wall, completed, errors, (unsigned long long) st.mem_defers, adm.c_str(), n_long ? rank_long / n_long : 0.0, N > n_long ? rank_short / (N - n_long) : 0.0);
     for (const char * k : {"short", "long"})
@@ -429,6 +438,7 @@ int main(int argc, char ** argv) {
     std::string material_path, mode = "tree", arm = "hier", out_path, reasoning;
     std::vector<int> levels = {2048, 8192, 4096}, branch = {1, 1, 2};
     int N = 32, P = 0, max_tokens = 256, chunk = 1024, long_every = 4, long_len = 16384, short_len = 512, seqs = 0;
+    bool declare = false;
     bool greedy = false;
     double deadline = 1500;
     for (int i = 2; i < argc; ++i) {
@@ -448,6 +458,7 @@ int main(int argc, char ** argv) {
         else if (a == "--deadline") deadline = atof(val());
         else if (a == "--reasoning") reasoning = val();
         else if (a == "--long-every") long_every = atoi(val());
+        else if (a == "--declare") declare = true;
         else if (a == "--long") long_len = atoi(val());
         else if (a == "--short") short_len = atoi(val());
         else if (a == "--seqs") seqs = atoi(val());
@@ -484,7 +495,7 @@ int main(int argc, char ** argv) {
     int rc = 2;
     if (mode == "tree") rc = run_tree(c, levels, branch, N, P, arm, out);
     else if (mode == "dynamic") rc = run_dynamic(c, out);
-    else if (mode == "mixed") rc = run_mixed(c, N, long_every, long_len, short_len, out);
+    else if (mode == "mixed") rc = run_mixed(c, N, long_every, long_len, short_len, declare, out);
     else std::fprintf(stderr, "unknown mode %s\n", mode.c_str());
     if (!out_path.empty() && !out.is_null()) std::ofstream(out_path) << out.dump(1) << "\n";
     return rc;

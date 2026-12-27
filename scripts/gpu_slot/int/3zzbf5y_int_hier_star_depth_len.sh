@@ -1,4 +1,5 @@
 #!/bin/bash
+export HOUSHO_PREFIX_AUTO_LCP=0   # series started before the default change of 2026-12-27: old setting pinned (PROTOCOL addendum 10)
 # muse-int, COOPERATIVE workload (not Terminal-Bench): hierarchy scaling, star: depth 2-4, common / group / private lengths (single runs)
 # benchmarks/coop/PROTOCOL.md addenda 4 / 5. Every run its own process from <= 68 C. Stated: up to 80 minutes.
 S=/tmp/claude-1000/s/361883821474/scratchpad; W=/home/shi3z/git/housho-muse-int
@@ -11,7 +12,7 @@ export HOUSHO_NATIVE_BATCH=1024 HOUSHO_DECODE_BATCH=128 HOUSHO_NATIVE_KV_GIB=48
 run() { # tag, timeout, args...
   local tag=$1 to=$2; shift 2
   for i in $(seq 60); do t=$(nvidia-smi -i 0 --query-gpu=temperature.gpu --format=csv,noheader); [ "$t" -le 68 ] && break; sleep 10; done; echo "$tag: cooled: $($Q)"
-  ( while true; do nvidia-smi -i 0 --query-gpu=timestamp,temperature.gpu,clocks.sm,power.draw,utilization.gpu,clocks_throttle_reasons.active --format=csv,noheader,nounits; sleep 5; done ) > $OUT/$tag.gpu.csv &
+  ( while true; do nvidia-smi -i 0 --query-gpu=timestamp,temperature.gpu,clocks.sm,power.draw,utilization.gpu,clocks_throttle_reasons.active,memory.used --format=csv,noheader,nounits; sleep 5; done ) > $OUT/$tag.gpu.csv &
   local tp=$!
   timeout $to $BIN $M --material $W/benchmarks/coop/data/material.txt --out $OUT/$tag.json "$@" 2>&1 | grep -E "HIER|^  |^    |rror|what\(\)" | cut -c1-1200
   echo "$tag: exit ${PIPESTATUS[0]} $(date -Is) gpu $($Q)"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # muse-int, COOPERATIVE workload (not Terminal-Bench): pool split, HOUSHO_MUSE_KV_SPLIT_SURPLUS=1 (default off): budget the capped Global pool cannot use goes to the Local pool (PROTOCOL addendum 9, added 2026-12-27)
-# Same workloads and REF 65536 as slot 3zzbf3d, where 71 of 128 contexts ended with "KV cache is full". Every run its own process from <= 68 C. Stated: up to 35 minutes.
+# Same workloads and REF 65536 as slot 3zzbf3d, where 71 of 128 contexts ended with "KV cache is full". Every run its own process from <= 68 C. Stated: up to 60 minutes.
 S=/tmp/claude-1000/s/361883821474/scratchpad; W=/home/shi3z/git/housho-muse-int
 BIN=$S/int/bin/hier_bench.v32
 M=/home/shi3z/models/muse/gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
@@ -33,4 +33,22 @@ export HOUSHO_MUSE_KV_REF_CTX=65536 HOUSHO_MUSE_KV_SPLIT_SURPLUS=1
 run u_ind128_ref64k_surplus 700 $X
 run u_hier128_ref64k_surplus 700 --mode tree --arm hier $C --workers 128
 run u_mix128_ref64k_surplus 1000 --mode mixed --workers 128 --long-every 4 --long 16384 --short 2048 --max-tokens 128
+# Long contexts that need the Global pool (8 x 32,768 + 120 x 2,048; the benchmark's positions per sequence are then
+# 32K+, so the Global pool is NOT capped and there is no surplus): default ref, switch off then on. Expected: the
+# same pool sizes and the same replies; refusals per pool reported.
+unset HOUSHO_MUSE_KV_REF_CTX
+HOUSHO_MUSE_KV_SPLIT_SURPLUS=0 run u_long128_refdefault_off 1100 --mode mixed --workers 128 --long-every 16 --long 32768 --short 2048 --max-tokens 128
+HOUSHO_MUSE_KV_SPLIT_SURPLUS=1 run u_long128_refdefault_surplus 1100 --mode mixed --workers 128 --long-every 16 --long 32768 --short 2048 --max-tokens 128
+# what each run got and used: pool capacities, pages in use, fewest free, refusals per pool, replies, peak memory.used
+python3 -I - $OUT <<'PY'
+import json, sys, glob, os
+for f in sorted(glob.glob(sys.argv[1] + "/u_*.json")):
+    j = json.load(open(f)); kv = j.get("kv", {}); t = os.path.basename(f)[:-5]
+    v = [float(l.split(",")[6]) for l in open(f[:-5] + ".gpu.csv") if l.count(",") >= 6]
+    out = ["POOLS " + t, "completed %s errors %s deferrals %s wall %.1f s" % (j.get("completed"), j.get("errors"), j.get("mem_defers"), j.get("wall_s", 0)), "replies " + str(j.get("replies_hash")), "peak memory.used %.0f MiB" % (max(v) if v else -1)]
+    for p in ("global", "local"):
+        k = kv.get(p, {})
+        out.append("%s: capacity %s pages (%.2f GB), in use %.2f GB, fewest free %s, refused this pool only %s, both %s" % (p, k.get("pages_total"), k.get("pages_total", 0) * k.get("page_bytes", 0) / 1e9, k.get("gpu_bytes_in_use", 0) / 1e9, k.get("pages_free_min_at_fit_checks"), k.get("fit_refused_this_pool_only"), k.get("fit_refused_both_pools")))
+    print(" | ".join(out))
+PY
 echo "end $(date -Is) gpu $($Q)"

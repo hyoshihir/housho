@@ -294,3 +294,42 @@ the Local pool (up to the window of every slot plus the step headroom). Slot `3z
 `ref` 65,536 workloads of `3zzbf3d` with the switch. Expected if it works: 128 of 128 complete in the two workloads
 that ended with 71 errors; the three-level cell's reply hash unchanged (40d13cabc1361b30). Reported as measured
 either way.
+
+## Addendum 10 (registered 2026-12-27, before the runs): regression for `HOUSHO_PREFIX_AUTO_LCP` default ON (Muse)
+
+The owner decided the default (relayed by the coordinator, 2026-12-27) on the evidence of addendum 7, with one
+condition: a regression pair on INDEPENDENT tasks. The switch is default on for the Muse family from the commit of
+this addendum; `HOUSHO_PREFIX_AUTO_LCP=0` gives the path before; the old model's default and
+`HOUSHO_PREFIX_AUTO_FULL` (off) are unchanged. Both parts use the binaries of that commit (`hier_bench.v33`,
+`prefix_wait_test.v33`, server `bin_serve16`) in both arms: only the variable differs.
+
+(a) Reply equality (synthetic, slot `3zzbf4za`). 32 independent tasks (8 x 16,384 + 24 x 2,048 tokens of
+different material, nothing in common above the system turn), official sampling, fixed seeds, 128 generated
+tokens: each task declaring ITS OWN prefix (`--declare`), order off / default / default / off; the same tasks
+declaring nothing, off / default. Reported: reply hash, prompt rows, wall, pass-planning time, snapshot-copy time,
+peak `memory.used`. Also: the three-level cell with one declared boundary at 32 workers with `=0` (must be the
+old path: 29,854 rows) and default (19,455 rows), reply hash 700a90b3ecca5a02 in both; and the `prefix_wait_test`
+case list with the new default (128-row passes, strict page table).
+
+(b) Real agents (development measurement, slots `3zzbf4zb` off, `3zzbf4zc` default): ONE pair, 16 agents, the
+tasks, options, wall limit and reporting of the single-flight pair design (`results/muse-int/singleflight/README.md`).
+Reported per run: solved, agent time-outs, wall, generated tokens, prompt rows and the share evaluated again, ms
+per step, peak `memory.used`, temperature and clock. One pair shows a gross regression or its absence only; the
+arms are NOT ranked on it, and solved counts are not read as ability.
+
+PASS RULE, fixed now: (1) in (a) the reply hash with the default equals the hash with `=0` in every pair of runs
+of the same workload, and all tasks complete without error in every run; (2) the three-level cell gives 29,854
+rows with `=0` and 19,455 with the default, hash equal; (3) the case list reports no failed check; (4) in (b) the
+default run shows no error class that the off run and the six earlier single-flight runs do not show (server
+errors, "KV cache is full", prefix-wait time-outs or give-ups, harness exceptions other than agent time-outs,
+anomaly flags of `agent_run_health.py`); (5) in (b) wall(default) - wall(off) <= 624 s, the largest range seen
+between three repeated runs of one arm in the earlier pairs (off arm: 2,418-3,042 s; the other arm's range was
+189 s and is reported beside it). (5) is wide: it can only show a gross slowdown. If any of (1)-(5) fails the
+result is reported as FAILED and a revert of the default is proposed; the default is not reverted here and the
+rule is not relaxed.
+
+Series started before the change keep the old setting: their slot scripts pin `HOUSHO_PREFIX_AUTO_LCP=0` (and
+their frozen binaries predate the change): precision `3zzbf5`-`3zzbf8` (`bin_prec2`), budget sweep `3zzc`-`3zzf`
+(`bin_serve13`), star design `3zzbf5y` (`hier_bench.v24`), tiers `3zzg` (`trace_replay.v11`), bare default `3zzh3`.
+The surplus slot `3zzbf4z` (`hier_bench.v32`, built before the change: switch off) was executing when this was
+written and was not edited. The old-model identity slots `3zzh1`, `3zzh2` are not affected (other family).

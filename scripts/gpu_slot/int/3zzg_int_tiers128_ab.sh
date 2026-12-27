@@ -1,4 +1,5 @@
 #!/bin/bash
+export HOUSHO_PREFIX_AUTO_LCP=0   # series started before the default change of 2026-12-27: old setting pinned (PROTOCOL addendum 10)
 # muse-int, SYNTHETIC LOAD (invented shape; greedy): agent tiers on the GPU, A/B. 128 logical agents x 8K, shared prefix
 # 5,120, 4 turns; every 4th agent has 0.5 s tool waits, the others 20-60 s (most agents idle most of the time). GPU
 # pool 10 GiB + 16 GiB host tier, ring on: 128 agents need about 16 GB of private K/V (arithmetic), so about 40 %

@@ -185,8 +185,11 @@ Reading rule of addendum 7, MAIN conditions (mean of 3):
 | CPU case list | ALL PASS | |
 | GPU case list (defaults, 128-row passes; slot `3zzbf3za` block (a)) | ALL PASS: 121 checks ok, 0 failed | |
 
-(a)-(e) hold in both main conditions and both case lists pass: by the rule registered in advance the switch is
-PROPOSED as default on. It is NOT switched here: the default stays off until the owner decides. Earlier state of
+(a)-(e) hold in both main conditions and both case lists pass: by the rule registered in advance the switch was
+PROPOSED as default on, and not switched then. 2026-12-27: the owner decided the default; it is ON for Muse from
+the commit of protocol addendum 10 (`HOUSHO_PREFIX_AUTO_LCP=0` = the path before), with the regression of that
+addendum (independent tasks) queued as slots `3zzbf4za`-`3zzbf4zc`. Every run in this file up to here was made
+with binaries in which the default was off. Earlier state of
 the last row, kept for the record: the list of slot `3zzbf2f` (1,024-row passes) reported FAILED (4), four
 virtual-clock ownership checks, a set-up flaw; block (a) of `3zzbf3za` is that list with 128-row passes. (d): both
 arms submit every worker at the start of the run, so the per-worker first-token time counts from the start in both.

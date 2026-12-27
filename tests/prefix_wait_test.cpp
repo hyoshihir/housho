@@ -21,6 +21,7 @@
 //   offset     the same tokens after a first turn (not at position 0): not shared, nobody waits
 //   nested     one group snapshots the prefix, another only its first half: both keys evaluated, replies equal
 //   sweep      (--sweep) per n: prompt tokens evaluated, waits, time to first token, memory
+#include "housho/chat_format.h"
 #include "housho/agent.h"
 #include "housho/engine.h"
 #include "housho/memory.h"
@@ -507,7 +508,14 @@ int main(int argc, char ** argv) {
             uint64_t sum2 = 0;
             for (const auto & p : L2.prompt) sum2 += p.size();
             const Out r0 = run(eng, L2, off);
+            // (the two prefixes begin alike: the checks below describe the path WITHOUT the sharing of common
+            // beginnings, so that switch is pinned off here; the default of the model family follows)
+            setenv("HOUSHO_PREFIX_AUTO_LCP", "0", 1);
             const Out r = run(eng, L2, on);
+            unsetenv("HOUSHO_PREFIX_AUTO_LCP");
+            const Out rd = run(eng, L2, on);
+            check(!rd.hung && same(rd, r0) && rd.st.prefill_tokens <= r.st.prefill_tokens, "family default of HOUSHO_PREFIX_AUTO_LCP: every reply equal to the switch off, not more rows than with it pinned off");
+            std::printf("    family default of HOUSHO_PREFIX_AUTO_LCP: evaluated %llu\n", (unsigned long long) rd.st.prefill_tokens);
             std::printf("    evaluated %llu (each prefix once: %llu), from the snapshot %llu\n", (unsigned long long) r.st.prefill_tokens, (unsigned long long) (sum2 - (uint64_t) (2 * h - 2) * n_prefix), (unsigned long long) r.st.prefix_wait_hits);
             check(!r.hung && same(r, r0), "every reply equal to the same load with the switch off");
             check(r.st.prefill_tokens == sum2 - (uint64_t) (2 * h - 2) * n_prefix, "two creators: each prefix evaluated once, none shared across");
@@ -706,9 +714,12 @@ int main(int argc, char ** argv) {
             for (int k = 0; k < n_suffix; ++k) prompt[(size_t) i].push_back(P[(size_t) ((k * 13 + i * 17 + 2) % n_prefix)]);
         }
         std::vector<std::vector<Token>> ref_toks;
-        for (int mode = 0; mode < 3; ++mode) {                   // 0: no sharing at all (reference), 1: switch off, 2: switch on
+        const bool lcp_default = std::string(eng.chat().family()) == "muse";      // the family's default (on for Muse since 2026-12-27)
+        for (int m4 = 0; m4 < 4; ++m4) {                         // 0: no sharing at all (reference), 1: switch off, 2: switch on, 3: variable unset (family default)
+            const int mode = m4 < 3 ? m4 : lcp_default ? 2 : 1;
             setenv("HOUSHO_PREFIX_WAIT", mode ? "1" : "0", 1);
-            setenv("HOUSHO_PREFIX_AUTO_LCP", mode == 2 ? "1" : "0", 1);
+            if (m4 < 3) setenv("HOUSHO_PREFIX_AUTO_LCP", mode == 2 ? "1" : "0", 1); else unsetenv("HOUSHO_PREFIX_AUTO_LCP");
+            if (m4 == 3) std::printf("    variable unset: the family default is %s; the checks of that setting follow\n", lcp_default ? "on" : "off");
             SchedConfig sc;
             sc.prefill_chunk = chunk;
             if (!mode) sc.max_snapshots = 0;

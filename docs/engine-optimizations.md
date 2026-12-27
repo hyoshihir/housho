@@ -82,7 +82,12 @@ Muse (`docs/muse-glimmer-status.md` section 2, `docs/muse-scheduler.md` section 
 | `HOUSHO_MUSE_KV_F32=1` | float32 K/V | off | diagnosis only |
 | `HOUSHO_MUSE_KV_CHECK`, `HOUSHO_KV_POISON` | page-table check and read counters before every step; freed pages filled with NaN | off | test modes |
 | `HOUSHO_KV_HOST_GIB` | pinned host-RAM tier for K/V pages | off | identity under the scheduler passed (40 agents x 4K) |
-| `HOUSHO_PREFIX_WAIT=1` | single-flight evaluation of a shared prompt prefix | off | CPU tests pass; not run on the GPU |
+| `HOUSHO_PREFIX_WAIT`, `HOUSHO_PREFIX_WAIT_PROGRESS` | single-flight evaluation of a declared prompt prefix; wait bounded by the creator's progress | 1 for Muse since 2026-12-25 / 26 (old model: off) | CPU and GPU case lists pass, ownership cases included (sections 3.13, 3.17) |
+| `HOUSHO_PREFIX_AUTO_LCP` | sharing of the common beginning of prefixes declared separately; `=0`: the path before | 1 for Muse since 2026-12-27 (owner's decision; old model: off) | pre-registered rule met on the GPU (3 repetitions); regression on independent tasks registered as addendum 10, queued |
+| `HOUSHO_PREFIX_AUTO_FULL=1` | the same for prompts that declare nothing | off | GPU cases and ownership pass; not proposed as a default |
+| `HOUSHO_PREFIX_AUTO_DIAG=1` | cause counters for prefix rows evaluated again | off | diagnosis only |
+| `HOUSHO_MUSE_KV_FIT_CAP` | admission estimate of the pages a step needs, per pool | 1 since 2026-12-26 | mixed-length workload: no deferrals, replies unchanged (section 3.17) |
+| `HOUSHO_MUSE_KV_REF_CTX`, `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` | reference length for the Global / Local split; unallocated budget of a capped Global pool to the Local pool | positions per sequence; off | split measured (section 3.17); surplus switch being measured |
 | `HOUSHO_DECODE_BATCH`, `HOUSHO_STEP_BUDGET_MS`, `HOUSHO_SCHED_AGING`, `HOUSHO_SCHED_MAX_WAIT_S`, `HOUSHO_MAX_ACTIVE` | row selection and admission policies | off | CPU tests only; every policy number is SIMULATED |
 | `HOUSHO_GRAPH` | CUDA step graph | not wired for Muse | not built, not verified |
 
@@ -513,14 +518,20 @@ the CPU only (35 checks: the tokens of every turn are identical under every poli
 **Problem.** Agents submitted in the same instant all start evaluating the shared prefix before any of them has
 parked it as a snapshot: in the 256-agent synthetic start every first prompt was evaluated in full.
 
-**Idea** (`HOUSHO_PREFIX_WAIT=1`, committed default-off, `src/scheduler/scheduler.cpp` on `muse-int`): the first
+**Idea** (`HOUSHO_PREFIX_WAIT`, default ON for Muse since 2026-12-25, off for the old model; `src/scheduler/scheduler.cpp`
+on `muse-int`): the first
 context that evaluates a prefix is its creator; later contexts whose prompt starts with the same tokens wait and
 fork from the snapshot. If the creator is cancelled, released, paused or out of memory the oldest waiter takes
-over; a waiter held longer than `HOUSHO_PREFIX_WAIT_MAX_S` (60) goes on alone; waiters compare the prefix token for
-token (the hash only finds it).
+over; a waiter gives up only when the creator has made no progress for `HOUSHO_PREFIX_WAIT_MAX_S` (60;
+`HOUSHO_PREFIX_WAIT_PROGRESS`, default on for Muse since 2026-12-26), and then the right is handed to exactly one
+waiter instead of every waiter going on alone; waiters compare the prefix token for token (the hash only finds it).
 
-**Status.** CPU check on a scripted engine: same output hash, prompt rows 38,944 -> 19,576; mock tests pass at 8 and
-64 contexts and a sweep to 1,024. **Not run on the GPU** (run `3s` queued).
+**Status.** (This paragraph said "not run on the GPU" until 2026-12-27; corrected.) MEASURED on the GPU
+(`results/muse-int/singleflight/README.md`): the case list passes (creator cancelled / released / paused / stalled,
+time-out, no snapshot, one token different, offset, nested, scopes; 121 checks); grid 2K-32K x 1-256 contexts: the
+prefix evaluated once in every cell with equal replies; 64K x 8: 64,525 of 512,525 rows. Real agents (16, three
+on / off pairs, development measurements): 6.0 against 5.0 tasks solved on average, ranges overlapping. Tag
+`muse-singleflight-ownership-20261226`. Section 3.17 has the extension to several levels.
 
 ### 3.14 Old model: virtual context memory and state seats, and why they do not apply to Muse
 
@@ -662,8 +673,9 @@ existing snapshots - no new table.
 Rows equal the explicit hierarchy at every size, replies are equal, and planning plus snapshot copies cost at most
 0.13 s of a run. The pre-registered rule for proposing it as a default (equal replies, rows within 1 %, wall not
 above `auto` and within the range of the explicit hierarchy + 5 %, first-token p95 not worse, no error / time-out /
-give-up, CPU and GPU case lists passing) is met; the switch is **proposed** as default and remains off until that
-is decided. `HOUSHO_PREFIX_AUTO_FULL=1` (default off) extends it to prompts that declare nothing: 19,335 rows and
+give-up, CPU and GPU case lists passing) is met; on that evidence the owner decided the default: the switch is
+ON for Muse since 2026-12-27 (`HOUSHO_PREFIX_AUTO_LCP=0` gives the path before; the old model is unchanged), with a
+regression on independent tasks registered before its runs (protocol addendum 10; result in `results/coop/README.md`). `HOUSHO_PREFIX_AUTO_FULL=1` (default off) extends it to prompts that declare nothing: 19,335 rows and
 37.0 s at 32 workers, 21,543 rows and 67.1 s at 128, same reply hashes; on 32 prompts with NO common beginning the
 wall is 165.2 / 166.3 s with it against 166.7 / 167.0 s without. Never shared: across sharing scopes, across
 different preceding tokens or positions (a snapshot is a token sequence from position 0 of one model). Not

@@ -326,7 +326,8 @@ verification status of each value: [docs/engine-optimizations.md](docs/engine-op
 | `HOUSHO_MUSE_KV_RING` | 1 | 0: one pool, 53,248 B per position |
 | `HOUSHO_NATIVE_KV_GIB` / `HOUSHO_KV_HOST_GIB` | 8 / 0 | K/V pool on the GPU / pinned host tier |
 | `HOUSHO_NATIVE_BATCH` | 256 | rows of one step (1,024 in the agent measurements) |
-| `HOUSHO_PREFIX_WAIT` | 0 | 1: agents submitted together wait for the shared-prefix snapshot |
+| `HOUSHO_PREFIX_WAIT` | 1 for Muse (old model: 0) | agents submitted together wait for the shared-prefix snapshot |
+| `HOUSHO_PREFIX_AUTO_LCP` | 1 for Muse since 2026-12-27 (old model: 0) | prefixes declared separately share their common beginning; 0: the path before |
 | `HOUSHO_DECODE_BATCH`, `HOUSHO_STEP_BUDGET_MS`, `HOUSHO_SCHED_AGING`, `HOUSHO_MAX_ACTIVE`, `HOUSHO_AGENT_TIERS` | off | scheduler policies; CPU-tested, results SIMULATED |
 | `HOUSHO_MUSE_KV_CHECK`, `HOUSHO_KV_POISON` | 0 | test modes |
 | `HOUSHO_NET_POOL` | unset | explicit Docker subnet per trial ([docs/docker-network-scaling.md](docs/docker-network-scaling.md)) |

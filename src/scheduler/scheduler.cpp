@@ -184,6 +184,11 @@ Scheduler::Scheduler(Engine & engine, const SchedConfig & cfg) : eng_(engine), c
     if (const char * e = std::getenv("HOUSHO_PREFIX_WAIT_MAX_S")) pfx_wait_max_s_ = std::atof(e);
     if (const char * e = std::getenv("HOUSHO_PREFIX_WAIT_PROGRESS")) pfx_wait_progress_ = std::atoi(e) != 0;
     if (const char * e = std::getenv("HOUSHO_PREFIX_WAIT_VCLOCK")) pfx_vclock_ = std::atoi(e) != 0;
+    // Sharing of undeclared common beginnings of declared prefixes. Default ON for Muse Glimmer since 2026-12-27 (owner's
+    // decision on the evidence of benchmarks/coop/PROTOCOL.md addendum 7, results/coop/README.md); it needs the single
+    // flight, so HOUSHO_PREFIX_WAIT=0 switches it off too. HOUSHO_PREFIX_AUTO_LCP=0 gives exactly the path before. The
+    // old model's default is unchanged (off). HOUSHO_PREFIX_AUTO_FULL stays off by default.
+    pfx_auto_lcp_ = pfx_wait_ && std::string(eng_.chat().family()) == "muse";
     if (const char * e = std::getenv("HOUSHO_PREFIX_AUTO_LCP")) pfx_auto_lcp_ = pfx_wait_ && std::atoi(e) != 0;
     if (const char * e = std::getenv("HOUSHO_PREFIX_AUTO_FULL")) pfx_auto_full_ = pfx_wait_ && std::atoi(e) != 0;
     if (pfx_auto_full_) pfx_auto_lcp_ = true;

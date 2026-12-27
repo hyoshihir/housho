@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "housho",
+  "project_id": "0bc11383-a155-49e3-8ab4-a24737fb1f9b"
+}

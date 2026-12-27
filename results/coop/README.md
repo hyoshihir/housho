@@ -290,14 +290,57 @@ wherever all 128 completed.
 | short + long mixed (2K / 16K) | the same | 128 of 128 against 57; Local still the binding pool (5,042 Local-only refusals, Global 68 % free) |
 | shared three-level prefix, 128 workers | either | no difference (68.0 / 67.8 s) |
 
-Not built: moving capacity between the pools at run time (separate allocations, different page sizes). Found
-while reading the split: when the Global pool is capped at what the slots could ever reference, the rest of the
-budget stays unallocated (36.8 of 51.5 GB allocated in the first row). `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` (default
-off, sizes only) gives that rest to the Local pool; slot `3zzbf4z` runs the three `ref` 65,536 rows with it
-(not measured yet). It cannot help a server whose Global pool is not capped (64K positions x many slots): there
-`HOUSHO_MUSE_KV_REF_CTX` is the lever. ARITHMETIC for the 48 GiB server split recorded earlier (Local 3.92 GiB =
-1,647 pages): about 49 windows of 2,048 positions - not measured with real agents, the largest real-agent run so
-far had 16.
+Not built: moving capacity between the pools at run time (separate allocations, different page sizes).
+
+**Surplus switch** (`HOUSHO_MUSE_KV_SPLIT_SURPLUS=1`, default off, sizes only; slot `3zzbf4z`, binary v32, MEASURED).
+Found while reading the split: when the Global pool is capped at what the slots could ever reference, the rest of
+the budget stayed unallocated (36.8 of 51.5 GB of pool capacity in the first row above). The switch gives that
+rest to the Local pool, up to the window of every slot. Capacity, in use, refusals and VRAM are separate columns:
+
+| workload, 48 GiB, 128 workers | `ref` | switch | Local capacity pages (GB) | Global capacity pages (GB) | completed | errors | Local-only refusals / fewest free | Global-only refusals / fewest free | peak `memory.used` MiB | reply hash |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 128 independent 2K | 65,536 | off (`3zzbf3d`) | 1,916 (4.90) | 37,400 (31.86) | 57 | 71 | 25,226 / 35 | 0 / 35,291 | 50,273 | (incomplete) |
+| | 65,536 | ON | 4,640 (11.86) | 37,400 (31.86) | 128 | 0 | 714 / 416 | 0 / 32,664 | 56,913 | 362d7122b38c587a = the complete switch-off run at the default `ref` |
+| 96 x 2K + 32 x 16K | 65,536 | off | 1,916 | 37,400 | 57 | 71 | 35,901 / 35 | 0 / 32,379 | 50,273 | (incomplete) |
+| | 65,536 | ON | 4,640 | 37,400 | 128 | 0 | 5,042 / 416 | 0 / 25,496 | 56,913 | 1b328ced7553cb6c = the complete switch-off run |
+| three-level cell, `hier` | 65,536 | off | 1,919 | 34,300 | 128 | 0 | 0 / 1,147 | 0 / 33,366 | 47,767 | 40d13cabc1361b30 |
+| | 65,536 | ON | 4,776 | 34,300 | 128 | 0 | 0 / 4,004 | 0 / 33,366 | 54,731 | 40d13cabc1361b30 (equal) |
+| 120 x 2K + 8 x 32K (Global NOT capped: no surplus) | default | off | 3,301 (8.44) | 50,589 (43.10) | 99 | 29 | 19,021 / 34 | 0 / 44,046 | 64,365 | e219d9269a194a88 |
+| | default | ON | 3,301 | 50,589 | 99 | 29 | 19,021 / 34 | 0 / 44,046 | 64,365 | e219d9269a194a88 (equal) |
+
+- The owner's question: with the 64K reference on 48 GiB, the 128 independent 2K contexts that gave 57 completed /
+  71 "KV cache is full" now ALL complete (128 / 128, 252.4 s; 250.7 s for the switch-off run at the default
+  `ref`), with Local 4,640 pages (11.86 GB) instead of 1,916 and Global unchanged at 37,400 pages. Replies are
+  equal to the switch-off run that completed. Nothing was refused for the Global pool in any run (fewest free
+  Global pages: 25,496 of 37,400 in the mix with 16K contexts).
+- It costs VRAM, by design: peak `memory.used` rises from 50,273 to 56,913 MiB (the budget that was requested and
+  not allocated before). Pages IN USE do not change with the switch; capacity does.
+- It does NOT help where the Global pool is not capped. With 8 contexts of 32K among 128 the split is the same
+  with and without it, and Local runs out again: 99 completed, 29 errors, while 87 % of the Global pool is free.
+  There the lever is `HOUSHO_MUSE_KV_REF_CTX` (not run for this workload), or a split that does not assume every
+  slot is as long as the longest - not built, and by the numbers the next thing worth building for many short
+  contexts beside a few long ones.
+- ARITHMETIC for the 48 GiB server split recorded earlier (Local 3.92 GiB = 1,647 pages): about 49 windows of
+  2,048 positions - not measured with real agents; the largest real-agent run so far had 16.
+
+### Regression for `HOUSHO_PREFIX_AUTO_LCP` default ON (protocol addendum 10)
+
+Part (a), synthetic, slot `3zzbf4za` (binaries v33 = commit b06bc67; MEASURED on the GPU, sustained load 83 C):
+
+| workload | setting | reply hash | prompt rows | wall s | plan s / snapshot copies s | completed / errors | peak `memory.used` MiB |
+|---|---|---|---|---|---|---|---|
+| 32 independent tasks, each declaring its own prefix | `=0` (two runs) | 814b4a38a07f318e | 186,176 | 198.4, 198.0 | 0.0067-0.0070 / 0.0008 | 32 / 0 | 27,429 |
+| | default (two runs) | equal | 186,176 | 199.1, 198.7 | 0.0069-0.0071 / 0.0008-0.0009 | 32 / 0 | 27,429 |
+| the same tasks, nothing declared | `=0` | equal | 186,176 | 198.7 | 0.0080 / 0 | 32 / 0 | 27,429 |
+| | default | equal | 186,176 | 200.4 | 0.0082 / 0 | 32 / 0 | 27,429 |
+| three-level cell, one declared boundary, 32 workers | `=0` | 700a90b3ecca5a02 | 29,854 (the path before) | 46.2 | 0.0113 / 0.0005 | 32 / 0 | 27,583 |
+| | default | equal | 19,455 | 37.2 | 0.0133 / 0.0008 | 32 / 0 | 27,583 |
+| `prefix_wait_test` case list, new default, 128-row passes | | | | | | ALL PASS, 127 checks, 0 failed | |
+
+On independent tasks the default does nothing visible: no wait, no automatic wait or park, no time-out or give-up
+in any run; rows identical; wall 198.7-199.1 s against 198.0-198.4 s (declared) and 200.4 against 198.7 s
+(undeclared), one to two runs each - a difference of 0.3-0.9 % that these few runs cannot separate from run-to-run
+variation. Rules (1)-(3) of the addendum: PASS. Part (b), the real-agent pair, decides (4) and (5).
 
 ## Arms
 

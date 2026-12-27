@@ -1,0 +1,221 @@
+start 2026-12-27T11:25:57+09:00 gpu 83, 1410 MHz, 427 MiB, 125.65 W
+37ee9f9af5cab3493bca2e3e1a2f5abbef4760eb861b0bd7d956c349c7240270  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/hier_bench.v33
+g_ind32_declare_off1: cooled: 68, 1410 MHz, 427 MiB, 91.10 W
+HIER mixed management: declared prefixes yes, plan 0.0067 s, snapshot copies 0.0008 s, prompt rows 186176, waits 0, auto waits 0, auto parks 0, snapshot hits 0, time-outs 0, give-ups 0
+HIER mixed workers 32 (every 4-th long: 16384 tokens, others 2048) | wall 198.4 s, completed 32, errors 0, memory deferrals 0 | admission order sssLLssssssLsssLsssLsssLsssLsssL | mean rank long 16.6 short 15.1
+  short n 24 | wait for the first pass mean 0.37 p50 0.50 p95 0.50 max 0.50 s | first token p50 44.83 p95 44.83 s | complete mean 193.64 p50 193.71 p95 193.71 max 193.71 s
+  long  n 8 | wait for the first pass mean 0.37 p50 0.50 p95 0.50 max 0.50 s | first token p50 192.83 p95 192.83 s | complete mean 198.37 p50 198.41 p95 198.41 max 198.41 s
+  replies hash 814b4a38a07f318e
+g_ind32_declare_off1: exit 0 2026-12-27T11:31:18+09:00 gpu 83, 1410 MHz, 427 MiB, 125.74 W
+g_ind32_declare_off1: GPU under load (39 samples of 5 s): temperature 73-84 C, clock min 795 mean 1064 MHz, power mean 210 max 307 W, throttle reasons 0x0000000000000004 0x0000000000000020
+g_ind32_declare_default1: cooled: 68, 1410 MHz, 427 MiB, 92.08 W
+HIER mixed management: declared prefixes yes, plan 0.0069 s, snapshot copies 0.0008 s, prompt rows 186176, waits 0, auto waits 0, auto parks 0, snapshot hits 0, time-outs 0, give-ups 0
+HIER mixed workers 32 (every 4-th long: 16384 tokens, others 2048) | wall 199.1 s, completed 32, errors 0, memory deferrals 0 | admission order sssLsLssLssssssLsssLsssLsssLsssL | mean rank long 16.4 short 15.2
+  short n 24 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 44.73 p95 44.73 s | complete mean 194.33 p50 194.39 p95 194.39 max 194.39 s
+  long  n 8 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 193.47 p95 193.47 s | complete mean 199.03 p50 199.08 p95 199.08 max 199.08 s
+  replies hash 814b4a38a07f318e
+g_ind32_declare_default1: exit 0 2026-12-27T11:36:39+09:00 gpu 83, 1410 MHz, 427 MiB, 125.87 W
+g_ind32_declare_default1: GPU under load (40 samples of 5 s): temperature 73-85 C, clock min 720 mean 1072 MHz, power mean 206 max 309 W, throttle reasons 0x0000000000000000 0x0000000000000004 0x0000000000000020
+g_ind32_declare_default2: cooled: 68, 1410 MHz, 427 MiB, 91.40 W
+HIER mixed management: declared prefixes yes, plan 0.0071 s, snapshot copies 0.0009 s, prompt rows 186176, waits 0, auto waits 0, auto parks 0, snapshot hits 0, time-outs 0, give-ups 0
+HIER mixed workers 32 (every 4-th long: 16384 tokens, others 2048) | wall 198.7 s, completed 32, errors 0, memory deferrals 0 | admission order sssLsLssLssssssLsssLsssLsssLsssL | mean rank long 16.4 short 15.2
+  short n 24 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 44.74 p95 44.74 s | complete mean 193.92 p50 193.97 p95 193.97 max 193.97 s
+  long  n 8 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 193.07 p95 193.07 s | complete mean 198.61 p50 198.65 p95 198.65 max 198.65 s
+  replies hash 814b4a38a07f318e
+g_ind32_declare_default2: exit 0 2026-12-27T11:42:01+09:00 gpu 83, 1410 MHz, 427 MiB, 126.45 W
+g_ind32_declare_default2: GPU under load (39 samples of 5 s): temperature 73-84 C, clock min 825 mean 1068 MHz, power mean 211 max 307 W, throttle reasons 0x0000000000000004 0x0000000000000020
+g_ind32_declare_off2: cooled: 68, 1410 MHz, 427 MiB, 91.24 W
+HIER mixed management: declared prefixes yes, plan 0.0070 s, snapshot copies 0.0008 s, prompt rows 186176, waits 0, auto waits 0, auto parks 0, snapshot hits 0, time-outs 0, give-ups 0
+HIER mixed workers 32 (every 4-th long: 16384 tokens, others 2048) | wall 198.0 s, completed 32, errors 0, memory deferrals 0 | admission order sssLsLssLssssssLsssLsssLsssLsssL | mean rank long 16.4 short 15.2
+  short n 24 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 44.73 p95 44.73 s | complete mean 193.24 p50 193.29 p95 193.29 max 193.29 s
+  long  n 8 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 192.36 p95 192.36 s | complete mean 197.98 p50 198.02 p95 198.02 max 198.02 s
+  replies hash 814b4a38a07f318e
+g_ind32_declare_off2: exit 0 2026-12-27T11:47:21+09:00 gpu 83, 1410 MHz, 427 MiB, 129.93 W
+g_ind32_declare_off2: GPU under load (39 samples of 5 s): temperature 73-84 C, clock min 915 mean 1082 MHz, power mean 211 max 315 W, throttle reasons 0x0000000000000004 0x0000000000000020
+g_ind32_plain_off: cooled: 68, 1410 MHz, 427 MiB, 93.17 W
+HIER mixed management: declared prefixes no, plan 0.0080 s, snapshot copies 0.0000 s, prompt rows 186176, waits 0, auto waits 0, auto parks 0, snapshot hits 0, time-outs 0, give-ups 0
+HIER mixed workers 32 (every 4-th long: 16384 tokens, others 2048) | wall 198.7 s, completed 32, errors 0, memory deferrals 0 | admission order sssLsLssLssssssLsssLsssLsssLsssL | mean rank long 16.4 short 15.2
+  short n 24 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 45.20 p95 45.20 s | complete mean 193.96 p50 194.01 p95 194.01 max 194.01 s
+  long  n 8 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 193.01 p95 193.01 s | complete mean 198.65 p50 198.69 p95 198.69 max 198.69 s
+  replies hash 814b4a38a07f318e
+g_ind32_plain_off: exit 0 2026-12-27T11:52:33+09:00 gpu 83, 1410 MHz, 427 MiB, 127.02 W
+g_ind32_plain_off: GPU under load (39 samples of 5 s): temperature 74-85 C, clock min 885 mean 1072 MHz, power mean 211 max 312 W, throttle reasons 0x0000000000000004 0x0000000000000020
+g_ind32_plain_default: cooled: 68, 1410 MHz, 427 MiB, 91.69 W
+HIER mixed management: declared prefixes no, plan 0.0082 s, snapshot copies 0.0000 s, prompt rows 186176, waits 0, auto waits 0, auto parks 0, snapshot hits 0, time-outs 0, give-ups 0
+HIER mixed workers 32 (every 4-th long: 16384 tokens, others 2048) | wall 200.4 s, completed 32, errors 0, memory deferrals 0 | admission order sssLsLssLssssssLsssLsssLsssLsssL | mean rank long 16.4 short 15.2
+  short n 24 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 45.30 p95 45.30 s | complete mean 195.67 p50 195.73 p95 195.73 max 195.73 s
+  long  n 8 | wait for the first pass mean 0.31 p50 0.50 p95 0.50 max 0.50 s | first token p50 194.73 p95 194.73 s | complete mean 200.35 p50 200.38 p95 200.38 max 200.38 s
+  replies hash 814b4a38a07f318e
+g_ind32_plain_default: exit 0 2026-12-27T11:57:46+09:00 gpu 83, 1410 MHz, 427 MiB, 126.26 W
+g_ind32_plain_default: GPU under load (40 samples of 5 s): temperature 74-85 C, clock min 885 mean 1068 MHz, power mean 212 max 303 W, throttle reasons 0x0000000000000004 0x0000000000000020
+g_w32_auto_off: cooled: 68, 1410 MHz, 427 MiB, 91.19 W
+HIER tree arm auto levels [2048,8192,4096] branch [1,1,2] workers 32 private 0 | rows 29854 of 464704 logical (dedup 0.936) | preload 0.00 s, fork 0.0001 s, release 0.0002 s, all started 26.77 s, wall 46.2 s | generated 8192, completed 32 of 32, errors 0 | done p50 46.2 p95 46.2 s, own p50 20.9 p95 20.9 s | kv positions 39296 | replies hash 700a90b3ecca5a02 | released: cells 0, pool back yes | global 0.523 GB in use, 6.16 GB saved, share 0.922 | local 0.578 GB in use, 2.29 GB saved, share 0.799
+g_w32_auto_off: exit 0 2026-12-27T12:00:25+09:00 gpu 82, 1410 MHz, 427 MiB, 124.09 W
+g_w32_auto_off: GPU under load (9 samples of 5 s): temperature 74-84 C, clock min 1305 mean 1342 MHz, power mean 286 max 320 W, throttle reasons 0x0000000000000000 0x0000000000000004 0x0000000000000020
+g_w32_auto_default: cooled: 68, 1410 MHz, 427 MiB, 91.40 W
+HIER tree arm auto levels [2048,8192,4096] branch [1,1,2] workers 32 private 0 | rows 19455 of 464704 logical (dedup 0.958) | preload 0.00 s, fork 0.0001 s, release 0.0001 s, all started 18.25 s, wall 37.2 s | generated 8192, completed 32 of 32, errors 0 | done p50 37.2 p95 37.2 s, own p50 19.9 p95 19.9 s | kv positions 28992 | replies hash 700a90b3ecca5a02 | released: cells 0, pool back yes | global 0.386 GB in use, 6.44 GB saved, share 0.943 | local 0.662 GB in use, 2.29 GB saved, share 0.776
+g_w32_auto_default: exit 0 2026-12-27T12:02:44+09:00 gpu 81, 1410 MHz, 427 MiB, 124.38 W
+g_w32_auto_default: GPU under load (7 samples of 5 s): temperature 74-84 C, clock min 1305 mean 1356 MHz, power mean 286 max 300 W, throttle reasons 0x0000000000000000 0x0000000000000004
+case list: cooled: 68, 1410 MHz, 427 MiB, 91.79 W
+755e94b1447b94b142e4237894027a7e13e2538049c5d967ed40df5a86aa0f42  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/prefix_wait_test.v33
+  reference (switch off): prompt tokens evaluated 39694 of 39694 submitted, wall 32.102 s
+    ok   reference ends
+  share
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   the prefix was evaluated exactly once
+    ok   n-1 started from the snapshot; every one that waited is among them
+    ok   n_prompt_cached = prefix for each of them
+    ok   the prefix is held n+1 times and stored once
+    ok   nothing is held after the last sharer and the snapshot are gone
+    ok   the backend's pool is back to where it started
+  cancel (the creator, inside the prefix)
+    ok   every context ends
+    ok   every other reply equal to the reference
+    ok   the creator ended as cancelled
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  release (the creator, inside the prefix)
+    ok   every context ends
+    ok   every other reply equal to the reference
+    ok   the creator ended as cancelled
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  pause (the creator, inside the prefix)
+    ok   every context ends
+    ok   every reply equal to the reference (the creator's too, after resume)
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  timeout (HOUSHO_PREFIX_WAIT_MAX_S shorter than the prefix takes)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   waiters went on alone
+    ok   every wait ended as a timeout, a hit or a takeover
+    ok   nothing is held at the end
+  timeout with HOUSHO_PREFIX_WAIT_PROGRESS=1 (the same short bound, but the creator keeps advancing)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   nobody gave up: every waiter started from the snapshot
+    ok   the prefix was evaluated exactly once
+    ok   nothing is held at the end
+  progress bound, creator cancelled (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  progress bound, creator released (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  progress bound, creator stalled (paused) (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took ovescheduler: row selection: decode batch 128, step budget 0 ms, max wait 10 s, cost 26 + 0.61 * rows + 0.036 * kpos
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  ownership (virtual clock): creator advances, bound 5 passes
+    ok   every reply equal to the reference
+    ok   nobody gives up on a creator that advances, and the right does not move
+    ok   the prefix was evaluated exactly once
+  ownership (virtual clock): creator cancelled after the waiters have waited longer than the bound
+    ok   every other reply equal to the reference
+    ok   the creation right moved to exactly one waiter
+    ok   no waiter gave up behind the new creator (its progress counts from the takeover)
+    ok   the prefix was evaluated at most twice (the cancelled part and the takeover)
+    ok   nothing is held at the end
+  ownership (virtual clock): creator STANDS STILL (injected stall, stays admitted)
+    ok   every reply equal to the reference (the stalled creator's too, once it goes on)
+    ok   the creation right was handed over exactly once
+    ok   no waiter went on alone: all but the new creator kept waiting
+    ok   every other waiter started from the new creator's snapshot
+    ok   the prefix was evaluated at most twice (the stalled creator and the new one)
+    ok   nothing is held at the end
+  ownership (virtual clock): every waiter cancelled; then creator and every waiter cancelled
+    ok   the waiters end as cancelled, the creator finishes its own job with the reference reply
+    ok   nothing but the creator's own prompt was evaluated
+    ok   all cancelled
+    ok   the evaluation of the prefix stopped (fewer rows than the prefix has)
+    ok   nothing is held at the end
+  nopark (no snapshot can be parked)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   the prefix was not evaluated one context after another (wall as with the switch off)
+    ok   the waiters went on together
+    ok   nothing is held at the end
+  tokens (same length, one token different)
+    ok   family default of HOUSHO_PREFIX_AUTO_LCP: every reply equal to the switch off, not more rows than with it pinned off
+    family default of HOUSHO_PREFIX_AUTO_LCP: evaluated 4673
+    ok   every reply equal to the same load with the switch off
+    ok   two creators: each prefix evaluated once, none shared across
+    ok   the first context of each group evaluated its own prefix
+  offset (the same tokens, not at position 0)
+    ok   every reply equal to the same load with the switch off
+    ok   nobody waited, every context evaluated its tokens itself
+  nested (one group snapshots the prefix, the other its first half)
+    ok   every reply equal to the same load with the switch off
+    ok   not more evaluated than with the switch off
+    ok   nothing is held at the end
+case scope: two scopes, the same prompts
+    ok   sequential: all replies equal
+    ok   the second context of each scope starts from its scope's snapshot, the first of each scope from nothing
+    ok   the prefix is scheduler: row selection: decode batch 128, step budget 0 ms, max wait 10 s, cost 26 + 0.61 * rows + 0.036 * kpos
+    ok   three snapshot hits
+    ok   the first context of scopes 2 and 3 matched another scope's snapshot and was refused
+    ok   single flight: all replies equal
+    ok   the second context of each scope starts from its scope's snapshot, the first of each scope from nothing
+    ok   the prefix is evaluated once per scope (3 times)
+    ok   three snapshot hits
+    ok   one waiter per scope, each served by its own scope's creator
+case auto lcp: two groups whose declared prefixes begin with the same tokens, two scopes
+    ok   reference: every prompt evaluated in full
+    ok   nothing is held at the end
+    ok   switch off: every reply equal to the reference
+    ok   switch off: each declared prefix once per scope (3 times), nothing automatic
+    ok   nothing is held at the end
+    ok   switch on: every reply equal to the reference
+    ok   switch on: the common beginning is evaluated once in scope 0 and once in scope 11, the rest as before
+    ok   one undeclared snapshot; the three contexts of the other group were held for it
+    ok   nobody gave up
+    ok   nothing is held at the end
+    variable unset: the family default is on; the checks of that setting follow
+    ok   switch on: every reply equal to the reference
+    ok   switch on: the common beginning is evaluated once in scope 0 and once in scope 11, the rest as before
+    ok   one undeclared snapshot; the three contexts of the other group were held for it
+    ok   nobody gave up
+    ok   nothing is held at the end
+case auto full: no boundary declared (same prompts as above)
+    ok   every reply equal to the reference
+    ok   every distinct beginning of a scope evaluated once (the token trie), the scopes apart
+    ok   nobody gave up
+    ok   nothing is held at the end
+    ok   every reply equal to the reference
+    ok   the first context alone in full, the second wave as one trie, the scopes apart
+    ok   the context added last started from a snapshot parked for its group in the second wave (beyond the common beginning of the groups)
+    ok   nobody gave up
+    ok   nothing is held at the end
+PREFIX_WAIT_TEST ALL PASS
+case list exit 0 gpu 83, 1410 MHz, 427 MiB, 127.32 W
+REG g_ind32_declare_default1 | replies 9316621861217317262 | rows 186176 | wall 199.1 s | plan 0.0069 s, snapshot copies 0.0008 s | completed 32 errors 0 | waits 0 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27429 MiB
+REG g_ind32_declare_default2 | replies 9316621861217317262 | rows 186176 | wall 198.7 s | plan 0.0071 s, snapshot copies 0.0009 s | completed 32 errors 0 | waits 0 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27429 MiB
+REG g_ind32_declare_off1 | replies 9316621861217317262 | rows 186176 | wall 198.4 s | plan 0.0067 s, snapshot copies 0.0008 s | completed 32 errors 0 | waits 0 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27429 MiB
+REG g_ind32_declare_off2 | replies 9316621861217317262 | rows 186176 | wall 198.0 s | plan 0.0070 s, snapshot copies 0.0008 s | completed 32 errors 0 | waits 0 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27429 MiB
+REG g_ind32_plain_default | replies 9316621861217317262 | rows 186176 | wall 200.4 s | plan 0.0082 s, snapshot copies 0.0000 s | completed 32 errors 0 | waits 0 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27429 MiB
+REG g_ind32_plain_off | replies 9316621861217317262 | rows 186176 | wall 198.7 s | plan 0.0080 s, snapshot copies 0.0000 s | completed 32 errors 0 | waits 0 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27429 MiB
+REG g_w32_auto_default | replies 8073424384461265410 | rows 19455 | wall 37.2 s | plan 0.0133 s, snapshot copies 0.0008 s | completed 32 errors 0 | waits 31 auto waits 16 auto parks 1 time-outs 0 give-ups 0 | peak memory.used 27583 MiB
+REG g_w32_auto_off | replies 8073424384461265410 | rows 29854 | wall 46.2 s | plan 0.0113 s, snapshot copies 0.0005 s | completed 32 errors 0 | waits 30 auto waits 0 auto parks 0 time-outs 0 give-ups 0 | peak memory.used 27583 MiB
+end 2026-12-27T12:12:24+09:00 gpu 83, 1410 MHz, 427 MiB, 121.65 W

@@ -41,7 +41,7 @@
  },
  {
   "match": "No attempt was adopted",
-  "text": " to=user<|message|>Stopping: no attempt passed.",
+  "text": " to=self<|message|>Look.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-4</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
   "end": "<|eot|>"
  },
  {
@@ -107,6 +107,26 @@
  {
   "match": "CHECK-BAD",
   "text": " to=user<|message|>The check fails with this value: the hypothesis is refuted.",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "LOOK-4",
+  "text": " to=self<|message|>Look again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-4</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "SA-MOCK-REBUILD:",
+  "text": " to=self<|message|>Start.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">r2.txt</atem:parameter>\n<atem:parameter name=\"content\">one</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "wrote r2.txt",
+  "text": " to=self<|message|>Look.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">seq 1 700; echo LOOK-5</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "LOOK-5",
+  "text": " to=self<|message|>Look again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">seq 1 700; echo LOOK-5</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
   "end": "<|eot|>"
  }
 ]

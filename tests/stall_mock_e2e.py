@@ -181,6 +181,29 @@ try:
           "SF: a stall before any progress has no state to return to: counted, answered by the strategy-change instruction", s)
     e.close()
 
+    # ---- a fork that gave nothing is not repeated ----
+    e = Env()
+    subprocess.run(["docker", "exec", "-i", e.name, "sh", "-c", "cat > /app/check.sh"], input=CHECK_SH.replace("= beta", "= omega").encode(), check=True)   # no branch can pass
+    res, trace = run(e, T_STALL, **dict(FORK, stall_branches=2, max_turns=24)); s = sc(res)
+    log = res.get("btf_branch_log") or []
+    check(s.get("forks") == 1 and s.get("fork_adopted") == 0 and s.get("fork_passed") == 0 and len(log) == 2 and not any(str(b.get("outcome", "")).startswith("adopted") for b in log) and e.n("adopt") == 0,
+          "fruitless fork: no branch's check passed, none is adopted, the environment is untouched", (s, [b.get("outcome") for b in log]))
+    check(s.get("stalls", 0) >= 2 and s.get("fork_refused") == 1 and s.get("refused_why") == "last_fork_gave_nothing" and e.n("create") == 2 and res.get("btf_forks") == 1,
+          "fruitless fork: at the next stall a second fork is NOT made (counted with its reason, no sandbox asked for)", (s, e.n("create")))
+    check(s.get("strategy") == 1 and s.get("not_recovered", 0) >= 1, "fruitless fork: that stall is answered by the strategy-change instruction; the stall after the fork counts as not recovered", s)
+    e.close()
+
+    # ---- SF with a rebuild between the progress and the stall ----
+    f0 = ctx_forks()
+    e = Env(); res, trace = run(e, "SA-MOCK-REBUILD: look.", **dict(OPT, stall_action="rewind", stall_turns=6, context_budget=5000, max_turns=20)); s = sc(res)
+    print("   rebuild case:", res["status"], res.get("compactions"), s, flush=True)
+    check(res.get("compactions", 0) >= 1 and s.get("stalls", 0) >= 1 and s.get("rewinds") == 0 and s.get("rewind_no_snapshot", 0) >= 1,
+          "SF after a rebuild: the parked state belonged to the context that was replaced; it is released and never returned to (counted: no state to return to)", (res.get("compactions"), s))
+    check(s.get("strategy", 0) >= 1 and s.get("rewind_dropped") == 0, "SF after a rebuild: the stall is answered by the strategy-change instruction, nothing is taken out of the context", s)
+    live = (_call(BASE, "GET", "/v1/stats").get("scheduler") or _call(BASE, "GET", "/v1/stats")).get("live_contexts")
+    check(live in (0, None) or live == 0, "SF after a rebuild: no parked context is left behind when the session has ended", live)
+    e.close()
+
     # ---- a session stopped from outside delivers its counters ----
     async def stopped():
         e = Env()

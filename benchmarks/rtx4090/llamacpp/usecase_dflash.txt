@@ -1,0 +1,11 @@
+scaling 1: 82.9 tok/s
+scaling 2: 130.5 tok/s
+scaling 3: 140.2 tok/s
+scaling 4: 184.0 tok/s
+alone A 議事録→アクション 7.8s
+alone B コード生成 13.0s
+alone C コードレビュー 13.5s
+alone D 英文メール 2.0s
+3 at once 19.1s
+4 at once 17.5s
+wrote /home/hayas/workspace/housho/benchmarks/rtx4090/llamacpp/usecase_team_llamacpp_dflash.md

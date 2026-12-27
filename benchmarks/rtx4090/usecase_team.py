@@ -1,7 +1,7 @@
 """Use case: four people of a dev team ask one housho-serve at the same time (RTX 4090).
 Runs each task alone, then 3 and 4 at once; plus a fixed-length decode scaling run (1-4 streams).
 Writes a Markdown report with every answer.   python3 usecase_team.py <port> <out.md>"""
-import json, sys, time, urllib.request, concurrent.futures as cf
+import json, os, sys, time, urllib.request, concurrent.futures as cf
 
 PORT, OUT = sys.argv[1], sys.argv[2]
 URL = f"http://127.0.0.1:{PORT}/v1/chat/completions"
@@ -50,6 +50,7 @@ TASKS = {
 def call(prompt, max_tokens=1500, ignore_eos=False, effort="low"):
     body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "reasoning_effort": effort}
     if ignore_eos: body.update(ignore_eos=True, temperature=0)
+    if os.environ.get("TEMPLATE_KWARGS"): body["chat_template_kwargs"] = {"reasoning_effort": effort}   # llama-server
     t = time.time()
     d = json.load(urllib.request.urlopen(urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=1800))
     w = time.time() - t

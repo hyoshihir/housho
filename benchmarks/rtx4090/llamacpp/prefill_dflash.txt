@@ -1,0 +1,3 @@
+prefill 1856 tok: 0.77s -> 2418 tok/s
+prefill 6956 tok: 3.07s -> 2264 tok/s
+prefill 13756 tok: 4.05s -> 3396 tok/s

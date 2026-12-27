@@ -3,6 +3,8 @@
 Written 2026-12-25. This document collects, in one place, what the native CUDA inference engine of HOUSHO does to
 be fast, what each idea bought when it was measured, how each one was checked for correctness, and what failed.
 It is a digest: every number is copied from a file named beside it, and the files stay the authority.
+Updated 2026-12-27 from `muse-int` at `28ce1be`: section 3.13 corrected (single flight is the Muse default),
+section 3.19 added (hierarchical prefix sharing), and the rows of sections 1.5, 2, 5 and 6 that follow from them.
 
 ## 1. Scope and reading guide
 
@@ -20,8 +22,9 @@ Three kinds of throughput are never mixed: **pure decode** (synthetic; every seq
 the harness, with tools and compaction; generated tokens over the wall time of the job). Prompt (prefill) tokens are
 never added to generated tok/s. Real-agent runs on benchmark tasks are **development measurements, not official
 scores**. Targets are stated as targets; section 2.3 lists those that are not met. A fourth family stands apart
-from all three: the **cooperative multi-agent workload** of section 3.14 (N workers on one repository; purpose-built,
-not Terminal-Bench). Its numbers are never placed in one table or figure with real-agent numbers.
+from all three: the **cooperative multi-agent workload** of sections 3.14 and 3.19 (N workers of one job that share
+material; purpose-built, not Terminal-Bench). Its numbers are never placed in one table or figure with real-agent
+numbers, and the two are never pooled.
 
 ### 1.2 Hardware
 
@@ -84,7 +87,14 @@ Muse (`docs/muse-glimmer-status.md` section 2, `docs/muse-scheduler.md` section 
 | `HOUSHO_MUSE_KV_F32=1` | float32 K/V | off | diagnosis only |
 | `HOUSHO_MUSE_KV_CHECK`, `HOUSHO_KV_POISON` | page-table check and read counters before every step; freed pages filled with NaN | off | test modes |
 | `HOUSHO_KV_HOST_GIB` | pinned host-RAM tier for K/V pages | off | identity under the scheduler passed (40 agents x 4K) |
-| `HOUSHO_PREFIX_WAIT=1` | single-flight evaluation of a shared prompt prefix (section 3.13) | off (0) | GPU: every failure case passes at 16 contexts and the 30-cell grid (prefix 2K-32K x 1-256 contexts) evaluates the prefix exactly once with replies equal to the uncached run (greedy; all contexts where the uncached run was made in full, otherwise its first 8 / 4 / 2 / 1). Default not changed at the time of writing |
+| `HOUSHO_PREFIX_WAIT`, `HOUSHO_PREFIX_WAIT_PROGRESS` | single-flight evaluation of a declared prompt prefix; wait bounded by the creator's progress (section 3.13) | 1 for Muse since 2026-12-25, ownership hand-over since 2026-12-26; `=0` switches each off (old model: off) | CPU and GPU case lists pass, ownership cases included (sections 3.13, 3.19); the 30-cell grid (prefix 2K-32K x 1-256 contexts) evaluates the prefix exactly once with replies equal to the uncached run (greedy; all contexts where the uncached run was made in full, otherwise its first 8 / 4 / 2 / 1) |
+| `HOUSHO_PREFIX_AUTO_LCP` | sharing of the common beginning of prefixes declared separately (section 3.19); `=0` restores the path before | 1 for the Muse backend since 2026-12-27, changed by the owner after the registered rules passed (old model: unchanged, off) | pre-registered rule met on the GPU (3 repetitions, cooperative workload); regression on independent tasks (protocol addendum 10): replies equal on 32 tasks, GPU case list 127 checks / 0 failed, one real-agent pair without a gross regression (one pair; does not rank the settings) |
+| `HOUSHO_PREFIX_AUTO_FULL=1` | the same for prompts that declare nothing | off | GPU cases and ownership pass; not proposed as a default |
+| `HOUSHO_PREFIX_AUTO_DIAG=1` | cause counters for prefix rows evaluated again | off | diagnosis only |
+| `HOUSHO_MUSE_KV_FIT_CAP` | admission estimate of the pages a step needs, per pool | 1 since 2026-12-26 | mixed-length workload: no memory deferrals, replies unchanged (section 3.19) |
+| `HOUSHO_MUSE_KV_REF_CTX` | reference context length for the Global / Local split of the K/V budget | positions per sequence | split measured at 65,536, the default and 16,384 (section 3.19, `results/coop/README.md` on `muse-int`) |
+| `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` | budget that a capped Global pool leaves unallocated goes to the Local pool (sizes only) | off | measured: 128 of 128 contexts instead of 57 at the 64K reference, at more reserved VRAM; no effect where the Global pool is not capped (section 3.19) |
+| `HOUSHO_AGENT_TIERS=1` | eviction and restore of K/V pages to the host tier chosen by agent tiers | off | one A/B at 128 replayed sessions: no help (566.0 against 555.2 s), stays off (sections 3.13, 5) |
 | `HOUSHO_DECODE_BATCH`, `HOUSHO_STEP_BUDGET_MS`, `HOUSHO_SCHED_AGING`, `HOUSHO_SCHED_MAX_WAIT_S`, `HOUSHO_MAX_ACTIVE` | row selection and admission policies | off | CPU tests only; every policy number is SIMULATED |
 | `HOUSHO_GRAPH` | CUDA step graph | not wired for Muse | **not built, by measurement**: the most a graph could gain is 0.5-4.9 % of a decode step and 0 % of a prefill chunk, below the registered ~5 % (section 5.1) |
 | `HOUSHO_MUSE_STEP_STATS=1\|2` | step statistics and the CUDA graph probe (launch counts, host time of the launches, one step replayed as a graph) | off | measuring tool only |
@@ -119,8 +129,9 @@ All MEASURED, one run each unless stated. Muse: `docs/muse-glimmer-status.md` se
 | real agent load, HOT | 8 agents, budget 48,000 (four runs) | 59.8-63.1 tok/s wall, 4 of 8 in each | - |
 | capacity, sequences with private pages in a 61.57 GiB pool | 8,192 / 32,768 / 65,536 positions | 336 / 124 / 67 (ring on) | 64 sequence slots beside a 12 GiB pool; 128 slots failed at start before VCM3 |
 | logical agents on the GPU | synthetic | 256 x 8K accommodated, 0 errors, not at a practical speed | 256 agents on 32 state seats, 158.8 tok/s, bit-identical |
-| simultaneous start on a common prefix, HOT, greedy, `HOUSHO_PREFIX_WAIT=1` (default off) | 64 agents x 2K / 256 x 16K / 256 x 32K | all started after 6.3 s (uncached 124.6 s) / 52.7 s / 95.6 s (uncached runs of the last two not made); 99.2 % / 99.4 % of the submitted prompt rows not evaluated | - |
+| simultaneous start on a common prefix, HOT, greedy, `HOUSHO_PREFIX_WAIT=1` (set by hand in these runs; the Muse default since 2026-12-25) | 64 agents x 2K / 256 x 16K / 256 x 32K | all started after 6.3 s (uncached 124.6 s) / 52.7 s / 95.6 s (uncached runs of the last two not made); 99.2 % / 99.4 % of the submitted prompt rows not evaluated | - |
 | **cooperative workload, NOT Terminal-Bench** (section 3.14): 32 workers on one repository, HOT, official sampling, ONE run per arm, arms not thermally matched | 8K common + 128 / 512 / 2,048 private tokens: wall of the cell per completed assignment, independent start -> preload and fork | 10.36 -> 1.60 s (6.5x) / 10.89 -> 2.11 s (5.2x) / 13.15 -> 4.28 s (3.1x); 32 of 32 succeeded in both arms; ratios ARITHMETIC on two MEASURED values; repeats queued | - |
+| **cooperative workload, NOT Terminal-Bench** (section 3.19): 32 workers under three shared levels (2,048 + 8,192 + 2 x 4,096 tokens), sustained load 73-85 C, official sampling, mean of 3 runs per arm, each its own process | wall of the cell: uncached / flat (level 1 only shared) / automatic (one declared boundary) / hierarchical | 575.9 / 512.8 / 46.2 / 37.1 s MEASURED; hierarchical against uncached 23.9x fewer prompt rows and 15.5x less wall (ARITHMETIC on the means); replies equal in all arms; peak `memory.used` 27,583 MiB in every arm (no VRAM reduction) | - |
 
 The two models are different weights with different sampling settings and different agent prompts; the pairs of
 real-agent runs follow the same protocol but are one run each and do not establish a difference in solving ability.
@@ -147,7 +158,7 @@ real-agent runs follow the same protocol but are one run each and do not establi
 | | 2,048 positions | 606 | 588 | 0.97x | same (two pools cost a little when nothing can be released) |
 | context budget 12,000 -> 48,000 | real agents, 8 concurrent: re-prefill share of wall time | 25.4 % | 7.2 % (A1), 7.8 % (A2) | 0.3x | MEASURED / DERIVED, not a controlled pair; `results/muse-int/*/_analysis/*.time_budget.md` |
 | | re-evaluated share of prompt rows | 54.4 % | 28.9 % (A1), 25.6 % (A2) | 0.5x | same, `docs/muse-glimmer-status.md` 4.7 |
-| uncached start -> single-flight prefix (`HOUSHO_PREFIX_WAIT=1`, default off) | 64 agents at once, 2,048 common tokens: time until every agent has its first token | 124.6 s | 6.3 s | 19.9x | MEASURED, hot, greedy, one run; `results/muse-int/singleflight/grid.csv` (`muse-int`) |
+| uncached start -> single-flight prefix (`HOUSHO_PREFIX_WAIT=1`; set by hand here, the Muse default since 2026-12-25) | 64 agents at once, 2,048 common tokens: time until every agent has its first token | 124.6 s | 6.3 s | 19.9x | MEASURED, hot, greedy, one run; `results/muse-int/singleflight/grid.csv` (`muse-int`) |
 | | 32 agents, harness system prompt (3,160 tokens) | 77.9 s | 6.1 s | 12.7x | same |
 | | 8 agents, 8,192 common tokens | 56.0 s | 8.8 s | 6.3x | same |
 | | 64 agents x 2K: prompt rows evaluated | 135,294 | 6,270 | 0.046x | same (row counters) |
@@ -158,6 +169,13 @@ real-agent runs follow the same protocol but are one run each and do not establi
 | | 32 workers, 8,192 common + 512 private tokens: wall per completed assignment | 10.89 s | 2.11 s | 5.2x | same |
 | | 32 workers, 2,048 common + 2,048 private tokens: wall per completed assignment | 4.82 s | 3.26 s | 1.5x | same (the gain shrinks with the private part: dedup ratio 0.47) |
 | | 64 workers, 2,048 common + 128 private tokens: wall per completed assignment | 2.55 s | 0.66 s | 3.9x | same |
+| uncached -> hierarchical prefix sharing, **cooperative workload (NOT Terminal-Bench; section 3.19)**, official sampling, replies equal | 32 workers, three shared levels: wall of the cell, mean of 3 | 575.9 s | 37.1 s | 15.5x | MEASURED (ratio ARITHMETIC on the means; 15.1-16.1 per repetition), sustained load 73-85 C; `results/coop/README.md`, `results/coop/hier_main.csv` (`muse-int`) |
+| | same cell: prompt rows evaluated | 464,704 | 19,455 | 0.042x (23.9x fewer) | same (row counters) |
+| | same cell: flat (level 1 only shared) -> hierarchical, wall, mean of 3 | 512.8 s | 37.1 s | 13.8x | same |
+| | same cell: automatic (one declared boundary) -> hierarchical, wall, mean of 3 | 46.2 s | 37.1 s | 1.24x | same |
+| | 8 workers, single run per arm: wall | 130.2 s | 26.4 s | 4.9x | MEASURED, one run per arm: does not rank more than the direction; same file (star design) |
+| | 16 workers, single run per arm: wall | 273.6 s | 30.2 s | 9.1x | same |
+| | same centre cell: Global K/V **in use** (pool pages referenced; not VRAM) | 6.298 GB | 0.387 GB | 0.061x | MEASURED pool counters; Local K/V in use 2.699 -> 0.746 GB, total K/V in use 8.997 -> 1.133 GB; reserved VRAM (peak `memory.used`) 27,583 MiB before and after |
 | old model: first -> tiled attention kernels | prompt of 8,192 tokens | 570 tok/s | 817 tok/s | 1.43x | MEASURED, `docs/attention-kernels.md` (`main`) |
 | old model: kernel switches | pure decode, 32 sequences at 8,192 | 94.46 ms | 90.94 ms | -3.7 % | MEASURED, `docs/speed-config-20261223.md` (`speed`) |
 | old model: kernel switches | real agents, 32 concurrent (27 ran) | 81.3 tok/s wall | 88.4 tok/s wall | 1.09x | MEASURED, one pair, `docs/roadmap-400.md` |
@@ -174,12 +192,16 @@ From `docs/muse-glimmer-status.md` section 5 (`muse-int`), by measurement only:
 * Pure decode 800 tok/s **hot**: not met (592-650 at 64 x 2K-6K; 517 at 128 x 8K). At 65,536 positions: 199-356, not met.
 * Prefill 2,000 tok/s: not met (1,595-1,699 cold at position 0; 520-700 rows/s hot inside the scheduler with real agents).
 * Real agent load 200 / 300 / 400 tok/s: **none met** (60-72 tok/s with 8-16 agents; 130-187 in trace replay).
-  The generated tok/s of the cooperative workload (section 3.14; up to 462 in one fork cell) are **not** real-agent
+  The generated tok/s of the cooperative workload (sections 3.14 and 3.19; up to 462 in one fork cell) are **not** real-agent
   rates and do not count towards these targets: one prompt and one short reply per worker, no tools, and a
   workload built to share. On independent Terminal-Bench tasks the dedup ratio was 0.11.
-* Re-prefill below 10 % of prompt rows: not met (17-29 % at budget 48,000).
+* Re-prefill below 10 % of prompt rows: not met (17-29 % at budget 48,000; 29.9-30.5 % at budgets 32,000-61,000 in
+  the sweep of 2026-12-27).
+* Re-prefill below 5 % of **wall time**: not met at any context budget (25.9 / 8.8 / 8.2 / 8.4 % at 16,000 /
+  32,000 / 48,000 / 61,000; one run each, share DERIVED; `docs/muse-context-budget-protocol.md` on `muse-int`).
+  The budget alone does not reach it: from 32,000 up the compactions that remain are stall compactions.
 * 256 agents x 8K resident on the GPU: accommodated, **not at a practical speed** (0.65 tok/s per agent, p50; with
-  the single-flight prefix wait, default off, 204.7 tok/s hot = 0.82 per agent).
+  the single-flight prefix wait, the Muse default since 2026-12-25, 204.7 tok/s hot = 0.82 per agent).
 * 1,024 logical agents: not attempted.
 * Old model (`README.md`, `docs/roadmap-400.md` on `main`): 800 and 1,000 tok/s pure decode not reached; 400 tok/s
   under real agent load not reached by the arithmetic of the road map even with every lever (360).
@@ -533,16 +555,33 @@ the CPU only (35 checks: the tokens of every turn are identical under every poli
 **Problem.** Agents submitted in the same instant all start evaluating the shared prefix before any of them has
 parked it as a snapshot: in the 256-agent synthetic start every first prompt was evaluated in full.
 
-**Idea** (`HOUSHO_PREFIX_WAIT=1`, committed default-off, `src/scheduler/scheduler.cpp` on `muse-int`): the first
-context that evaluates a prefix is its creator; later contexts whose prompt starts with the same tokens wait and
-fork from the snapshot. If the creator is cancelled, released, paused or out of memory the oldest waiter takes
-over; a waiter held longer than `HOUSHO_PREFIX_WAIT_MAX_S` (60) goes on alone; waiters compare the prefix token for
-token (the hash only finds it).
+**Idea** (`HOUSHO_PREFIX_WAIT`, **default ON for Muse since 2026-12-25**, off for the old model; `=0` switches it
+off; `src/scheduler/scheduler.cpp` on `muse-int`): the first context that evaluates a prefix is its creator; later
+contexts whose prompt starts with the same tokens wait and fork from the snapshot. Waiters compare the prefix token
+for token (the hash only finds it). If the creator is cancelled, released, paused or out of memory, the right moves
+to exactly one waiter (the oldest, in the same pass). The bound of a wait counts from the creator's last evaluated
+pass (`HOUSHO_PREFIX_WAIT_PROGRESS`, on for Muse with the default): a long prefix that is advancing is waited for,
+and only a creator that has made no progress for `HOUSHO_PREFIX_WAIT_MAX_S` (60) is given up on.
 
-**Status** (`docs/muse-glimmer-status.md` sections 2 and 5, `muse-int`): `HOUSHO_PREFIX_WAIT=1`, **default 0**. The
-census (`docs/muse-duplication-census.md` section 4) plans it "on by default once the GPU cases pass"; the cases
-and the grid below have passed since, the default has not been changed, and the status document still lists the
-GPU cases as queued. Everything below was run with the switch set by hand.
+**Ownership hand-over with an epoch (2026-12-26, commit `25c9dad`).** A creator that stands still is deposed and
+exactly ONE waiter (the first to notice) becomes the creator; the others keep waiting and are measured against the
+new creator, instead of every waiter going on alone. A counter per prefix (`pfx_epoch_`, the epoch) counts its
+creators, so that a park failure reported late by a former creator is ignored; progress is stamped only by an
+evaluated pass or by becoming the creator. No new table or thread was added (three fields per context, one counter
+map).
+
+**Status and tags** (`results/muse-int/singleflight/README.md`, `muse-int`). This section said "default 0" and
+"default not changed" until 2026-12-27; that was stale and is corrected here.
+
+* Tag `muse-singleflight-default-20261225`: the commit that made the switch the Muse default. **It has the
+  takeover bug** (after a take-over the remaining waiters compared their wait with the new creator's submission
+  time and all gave up at once: GPU log `3zzbe4`, takeovers 1, time-outs 14). The tag is not moved and still names
+  that commit.
+* Tag `muse-singleflight-ownership-20261226` = `25c9dad`: the hardened ownership above. Use this one.
+* The checks and the grid below (2026-12-25) were run with `HOUSHO_PREFIX_WAIT=1` set by hand, before the default
+  changed; the checks made for the default and for the ownership rules follow them. The status document
+  (`docs/muse-glimmer-status.md` sections 2 and 5) and the census (section 4, "on by default once the GPU cases
+  pass") describe the state before the change.
 
 **Checks (MEASURED, one run each).**
 
@@ -556,7 +595,42 @@ GPU cases as queued. Everything below was run with the switch set by hand.
   inside the prefix: one waiter takes over, the prefix is evaluated at most twice (5,453-5,884 rows). Time-out
   shorter than the prefix, and no snapshot slot: waiters go on alone, replies equal. One token different, the same
   tokens at another offset, nested prefixes: no false sharing. The 128-context cell of that run is INVALID (its
-  switch-off run passed the test's 120 s deadline; `results/muse-int/singleflight/README.md`).
+  switch-off run passed the test's 120 s deadline; `results/muse-int/singleflight/README.md`); it was repeated
+  with a full uncached run (next list).
+
+**Checks for the default and for ownership (MEASURED on the GPU unless a line says CPU; one run each; same
+README, logs `3zzba`-`3zzbcc`, `3zzbf2a`, `3zzbf2a1`).**
+
+* 128 contexts with a full uncached run: 10,860 of 317,565 prompt rows evaluated, 127 waits = 127 hits, all
+  started after 12.2 s (uncached 285.5 s), replies equal.
+* 256 / 512 / 1,024 contexts on the 2,415-token harness prefix: 19,309 / 36,204 / 69,997 rows evaluated of 0.64 /
+  1.27 / 2.54 M submitted, every waiter a hit, all started after 13.8 / 26.6 / 55.9 s (no uncached counterpart).
+* Memory pressure (ring + host tier, waiters present while pages are evicted): 15 waits, 15 hits, no take-over or
+  time-out, replies equal.
+* **A failure that changed the design:** 64K common prefix with the fixed 60 s bound - FAIL. The creator needs
+  135 s for 64,000 tokens; after 60 s the 7 waiters gave up and all 8 evaluated the prefix in parallel. With the
+  progress bound: 8 contexts evaluate 64,525 of 512,525 rows (7 hits), 64 contexts 68,222 of 4,100,222 rows (63
+  hits), replies equal to the uncached context.
+* Ownership, deterministic CPU test (scripted engine, virtual clock, injected stall; 16 contexts, three identical
+  runs): creator cancelled after the waiters had waited longer than the bound - old behaviour takeovers 1,
+  time-outs 14 (FAIL), `25c9dad` takeovers 1, time-outs 0; creator stands still - old behaviour hand-overs 0,
+  time-outs 15 (FAIL), `25c9dad` hand-overs 1, time-outs 0, 14 contexts from the new creator's snapshot. Row counts
+  of this test are exact; it has no timing.
+* Ownership on the GPU (case list with defaults, strict page table and poison, 128 rows per pass): all pass.
+  Creator cancelled after the bound: takeovers 1, time-outs 0, 14 of 15 from the new creator's snapshot, 4,813
+  rows. Creator stands still: hand-overs 1, time-outs 0. Everybody cancelled: evaluation stopped at 1,408 of 2,415
+  prefix rows. The same list with the old behaviour switched back in fails 11 checks, as it must. The case list
+  stands at 121 checks, 0 failed, in its later run (section 3.19). A first run of the list with 1,024-row passes
+  failed four virtual-clock checks because the creator finished the prefix before the injected stall: a set-up
+  flaw of the test, recorded as failed and repeated with 128-row passes.
+* Creator evicted while waiters wait: cannot be forced deterministically; covered only indirectly by the pressure
+  case and the pause / cancel / release cases.
+* **Real agents, single flight on against off (Terminal-Bench pilot tasks; development measurements, not official
+  scores; 16 agents, three pairs, sampler seeds not controlled; server binary with the fixed 60 s bound):** solved
+  5.0 of 16 on average with it off (range 3-6) and 6.0 with it on (range 5-7); wall 2,670 s (2,418-3,042) against
+  2,399 s (2,289-2,478). The ranges overlap in every column: these runs do not separate on from off, and a small
+  sample showing no difference is not evidence that the arms are equal. That is the expected size: independent
+  agents share one level, the system prompt, which the parked snapshot already serves with the switch off.
 
 **Grid (MEASURED, one run per cell; `results/muse-int/singleflight/grid.csv` and `README.md` beside it, logs
 `3zzb3`, `3zzb4`, `3zzb5_int_singleflight_grid_{a,b,c}.sh.log`, `muse-int`).** n contexts submitted in the same
@@ -628,13 +702,14 @@ duplicated work between agents, largest first:
 |---|---|---|---|
 | 1 | rebuilds after a stall | 5-10 % of wall at budget 48,000 with 8-16 agents, 18-26 % of prompt rows (MEASURED) | remaining |
 | 2 | rebuilds at the context budget | 25 % of wall at 12,000 -> 2-4 % at 48,000 (MEASURED) | mostly removed by the larger budget |
-| 3 | common prefix at a synchronized start | 33 % of prompt rows synthetic, 0-1.9 % real (MEASURED); 28.7 GB of K/V at 256 x 8K (ARITHMETIC) | removed with `HOUSHO_PREFIX_WAIT=1` (default off) |
+| 3 | common prefix at a synchronized start | 33 % of prompt rows synthetic, 0-1.9 % real (MEASURED); 28.7 GB of K/V at 256 x 8K (ARITHMETIC) | removed by the single flight (`HOUSHO_PREFIX_WAIT`, the Muse default since 2026-12-25) |
 | 4 | the same task text in several agents, beyond the declared prefix | <= 0.7 % of prompt rows, 562 tokens per extra attempt, < 0.1 GB (ARITHMETIC) | remaining, small |
-| 4b | host-tier restores under rotation (more agents than fit) | 3,082 GB read back to the device in one 37-minute run of 512 agents x 8K (MEASURED); time share not separated | remaining |
+| 4b | host-tier restores under rotation (more agents than fit) | 3,082 GB read back to the device in one 37-minute run of 512 agents x 8K (MEASURED); in the tier A/B at 128 replayed sessions the transfer time was 1.38 s Global + 3.84 s Local of 566 s, about 1 % of the wall (MEASURED, one run) | remaining, small by GPU time; `HOUSHO_AGENT_TIERS=1` did not help (566.0 against 555.2 s, one run each, synthetic agent load) and stays off |
 | 5 | partial-page copy at a fork | <= 0.84 GB of device copies per run, < 1 s (ARITHMETIC) | left as it is |
 | 6 | identical requests | none found beyond #4 | to be counted |
 
 Tool results are not a duplicate of K/V but the largest block of prompt rows (65-70 % at budget 48,000).
+Section 3.19 extends the single flight to several shared levels.
 
 ### 3.14 Cooperative multi-agent workload: preload-and-fork and automatic prefix sharing
 
@@ -864,7 +939,9 @@ nothing: each worker's window is filled by its own private tokens.
 
 A gain in the left column does not transfer to the right one: independent tasks have little to share (0.11), and
 the bottleneck there is the prefill of each agent's own tool output and rebuilds (section 6). The left column is
-the upper end of what sharing can do when the workload is built to share.
+the upper end of what sharing can do when the workload is built to share. Section 3.19 continues this workload
+with several shared levels and repeated runs; its cells are different cells and are not compared with the ones
+above.
 
 ### 3.15 Old model: virtual context memory and state seats, and why they do not apply to Muse
 
@@ -1013,6 +1090,215 @@ prefixes; capacity of the third configuration by filling a pool; prompts longer 
 
 The full study (tracing, interaction of the error sources, K/V matrix, layer sensitivity, linear variants, all metrics) is `docs/muse-precision-study.md` on branch `muse-prec`. None of these arms is the default; the default is unchanged pending real-task results.
 
+### 3.19 Hierarchical prefix sharing and automatic sharing of common beginnings
+
+> **Cooperative workload, NOT Terminal-Bench.** Everything in this section is the cooperative workload of section
+> 3.14 extended to several shared levels: workers of one job that share material, synthetic agent load, no tools.
+> Its numbers are never pooled with Terminal-Bench numbers; the two real-agent results quoted below are marked as
+> such and stand apart. The cells are not the cells of section 3.14 (other prompts, 256 generated tokens per
+> worker) and are not compared with them.
+> **Marks.** A number is MEASURED on the A100 under sustained load (73-85 C; each run its own process, started at
+> <= 68 C) unless its row says "scripted engine (CPU)", which is a CPU run of the scheduler against a scripted
+> engine: exact for row counts, no timing. Ratios are ARITHMETIC on measured values. Three repetitions exist only
+> where stated; **single runs and single pairs do not rank configurations.**
+> **Speed is not intelligence.** Replies are equal in all arms of a cell; the section compares computation and
+> says nothing about solving ability.
+
+Sources (all on `muse-int`, `28ce1be`): `results/coop/README.md`, `results/coop/hier_runs.csv`,
+`results/coop/hier_main.csv`; protocol and the reading rules registered before the runs:
+`benchmarks/coop/PROTOCOL.md` addenda 3-10.
+
+**Problem.** Cooperating agents share more than one level of prompt: a system prompt, project material, group
+material. One shared level (a single fork as in section 3.14, or one declared prefix) evaluates the upper levels
+once per group.
+
+**Idea 1: the hierarchy is a fork of a fork of a fork.** No new manager was written: the existing copy-on-write
+fork (section 3.9) is applied once per level, and the ring pools (section 3.10) count the pages by reference.
+Centre cell: 2,048 system + 8,192 project + 2 groups x 4,096 group tokens, 32 workers (16 per group), 256
+generated tokens each, official sampling, three repetitions.
+
+![Figure 21](figures/engine-opt/fig21_hier_centre_wall.png)
+
+*Figure 21: wall time of the centre cell by arm, mean and range of three runs. Cooperative workload, not
+Terminal-Bench.*
+
+| arm | prompt rows | wall s (3 runs) | mean wall s | Global K/V in use, GB | Local K/V in use, GB | total K/V in use, GB | reserved VRAM: peak `memory.used`, MiB |
+|---|---:|---|---:|---:|---:|---:|---:|
+| uncached (every worker evaluates all levels) | 464,704 | 596.4 / 560.7 / 570.6 | 575.9 | 6.298 | 2.699 | 8.997 | 27,583 |
+| flat (level 1 only shared) | 396,287 | 536.2 / 502.9 / 499.4 | 512.8 | 5.401 | 2.783 | 8.184 | 27,583 |
+| automatic (one declared boundary, single flight) | 29,854 | 46.4 / 46.0 / 46.1 | 46.2 | 0.523 | 0.578 | 1.101 | 27,583 |
+| hierarchical (three levels) | 19,455 | 37.1 / 37.1 / 37.1 | 37.1 | 0.387 | 0.746 | 1.133 | 27,583 |
+
+Hierarchical against uncached: **23.9x fewer prompt rows and 15.5x less wall time** on the means (15.1-16.1 per
+repetition); against flat 13.8x, against automatic 1.24x (ARITHMETIC on the MEASURED means). Replies are equal in
+all arms (same hash; token-identical to uncached under greedy decoding in the earlier three-level cell). The long
+arms vary between repetitions with the clock the hot card allows (mean 946-1,022 MHz); the short arms do not.
+The peak `memory.used` was sampled in repetitions 2 and 3 only.
+
+**Two definitions of "flat" - do not compare them.** In an earlier single run of a three-level cell (protocol
+addendum 3; slightly different prompt, 20,600 rows in the hierarchical arm) the arm called `flat3` shared levels
+1+2 and kept only the group level private: 215.9 s, one run. In the repeated measurement above (addendum 4) `flat`
+shares level 1 only (2,048 tokens): 536.2 / 502.9 / 499.4 s. They are different arms. That earlier single run
+gave 598.4 s uncached against 37.9 s hierarchical (15.8x), which agrees with the repeated cell.
+
+**Four memory quantities - never substitute one for another.** (1) **Global K/V in use** and (2) **Local K/V in
+use** are the pages of the two ring pools that are referenced; (3) their sum is the **total K/V in use**; (4) the
+**reserved VRAM** of the process (`memory.used`) is weights + both pools as reserved at start + work space.
+Between uncached and hierarchical, Global K/V in use falls 16.3x and total K/V in use 7.9x (ARITHMETIC on the
+table). **Reserved VRAM does not fall at all: peak `memory.used` was 27,583 MiB in every arm of the centre cell.**
+The reduction is a reduction of pool pages in use, i.e. of capacity that other contexts can use; it is not a VRAM
+reduction and no memory is returned. Local K/V in use is larger with the hierarchy than with one boundary (0.746
+against 0.578 GB): every level boundary that is not a multiple of the 64-position page leaves a partly filled
+window page per fork.
+
+**Workers (star design around the centre cell; 32 and 128 workers are means of 3, every other row is ONE run).**
+
+| workers | hierarchical: rows; wall s | automatic: rows; wall s | flat (level 1 only): rows; wall s | uncached: rows; wall s | hierarchical Global / Local K/V in use, GB | peak `memory.used`, MiB |
+|---:|---|---|---|---|---|---:|
+| 8 | 18,807; 26.4 | 29,206; 34.9 | 100,727; 118.7 | 116,176; 130.2 | 0.284 / 0.439 | 20,799 |
+| 16 | 19,023; 30.2 | 29,422; 38.7 | 199,247; 245.9 | 232,352; 273.6 | 0.318 / 0.541 | 23,059 |
+| 32 (mean of 3) | 19,455; 37.1 | 29,854; 46.2 | 396,287; 512.8 | 464,704; 575.9 | 0.387 / 0.746 | 27,583 |
+| 64 | 20,319; 44.4 | 30,718; 53.8 | **NOT MEASURED** (the run hit its 1,000 s limit) | not run | 0.523 / 1.155 | 36,635 |
+| 128 (mean of 3) | 22,047; 68.5 | 32,446; 79.0 | not run | not run | 0.796 / 1.973 | 54,731 |
+| 256 | 25,503; 126.4 | 35,902; 137.0 | not run | not run | 1.341 / 3.608 | 64,479 |
+
+![Figure 22](figures/engine-opt/fig22_hier_workers_wall.png)
+
+*Figure 22: wall time against the number of workers (log scale). 32 and 128 workers: mean of 3 runs; the others
+one run. Flat at 64 workers hit its time limit and is not drawn; flat above 64 and uncached above 32 were not
+run.*
+
+The speed-up of the hierarchy against uncached **grows with the workers: 4.9x at 8, 9.1x at 16, 15.5x at 32**
+(against flat: 4.5x, 8.1x, 13.8x); the values at 8 and 16 are quotients of single runs. Above 32 workers no
+uncached run and no flat measurement exists, so no ratio exists there and none is extrapolated. From 8 to 256
+workers the hierarchy's rows rise by 36 % (one assignment each) and its wall from 26.4 to 126.4 s, which is
+generation. Peak `memory.used` differs between rows because the benchmark sizes the pools from the positions per
+sequence and the number of workers; within a row it is the same in every arm. Forking all levels takes 0.010 s
+for 32 workers, 0.045 s for 128 and 0.090 s for 256 (`fork_s` in `hier_runs.csv`); release takes below 0.001 s.
+
+Level lengths (single runs; hierarchical against flat only, no uncached run): system level of 8,192 tokens 49.2
+against 618.7 s (12.6x), of 16,384 tokens 69.1 against 775.8 s (11.2x); group level of 1,024 tokens 29.0 against
+358.3 s (12.4x). Group level of 16,384 tokens: hierarchical 81.9 s; **flat NOT MEASURED** - the slot ended two
+minutes into that run, there is no exit line and the cause was not determined.
+
+**Depth costs no time.** The same 14,336 common tokens as one chain of 1 / 2 / 3 / 4 / 8 levels: 15,359 rows
+each, wall 32.8 / 32.8 / 32.9 / 32.9 / 32.9 s (depth 1 and 8: mean of 3 runs; 2, 3, 4: one run), replies equal.
+Depth costs Local K/V in use (0.493 / 0.577 / 0.661 / 0.746 / 1.007 GB: one partly filled window page set per
+level) and, through the pool sizing of the benchmark, reserved VRAM (peak `memory.used` 26,737 MiB at depth 1,
+28,717 MiB at depth 8).
+
+![Figure 23](figures/engine-opt/fig23_hier_depth.png)
+
+*Figure 23: preload and wall time against depth, hierarchical arm, 32 workers. Depth 1 and 8: mean of 3 runs; 2,
+3, 4: one run.*
+
+**Dynamic groups.** Groups created while others generate, a worker cancelled, the root released while its
+descendants live, a group forked from a worker after its turn: all checks pass with and without the strict
+page-table check, 11 of 11 replies equal to uncached evaluation (greedy), no cell and no K/V page referenced at
+the end. That is the third run; the first two each reported one FAILED check, both in the benchmark's own checks
+(corrected; history in the README) and both with 11 of 11 replies equal.
+
+**Idea 2: the application need not declare the hierarchy** (`HOUSHO_PREFIX_AUTO_LCP`). Each worker declares one
+boundary, as in the automatic arm. A context whose prefix nobody is creating is held for a creator in the same
+sharing scope whose prefix begins with the same tokens (at least 512) and has not yet passed that point; the
+creator parks one more snapshot there. This uses the in-flight table of the single flight (section 3.13) and the
+existing snapshots - no new table. Every run of the next table was made with binaries in which the switch was
+default off and set by hand.
+
+![Figure 24](figures/engine-opt/fig24_hier_autolcp.png)
+
+*Figure 24: prompt rows and wall time of the explicit hierarchy, one declared boundary, and one declared boundary
+with the switch. 32 and 128 workers: mean and range of 3 runs; 64 and 256: one run.*
+
+| workers | explicit hierarchy: rows; wall s | one boundary: rows; wall s | one boundary + switch: rows; wall s |
+|---|---|---|---|
+| 32 (3 runs) | 19,455; 37.2 / 37.0 / 37.0 | 29,854; 46.8 / 46.1 / 45.8 | 19,455; 37.3 / 37.0 / 37.1 |
+| 64 (1 run) | 20,319; 44.3 | 30,718; 53.9 | 20,319; 44.3 |
+| 128 (3 runs) | 22,047; 70.3 / 67.8 / 68.3 | 32,446; 81.7 / 79.0 / 78.6 | 22,047; 70.7 / 67.9 / 68.3 |
+| 256 (1 run) | 25,503; 125.8 | 35,902; 137.1 | 25,503; 126.1 |
+| 64 in 16 groups under 4 (1 run) | 85,855; 114.6 | (scripted engine, CPU: 168,112 rows; no GPU run, no time) | 85,855; 114.2 |
+
+(These are other runs than the star design above; the single runs at 64 and 256 workers differ from it by 0.1-0.6
+s.) With the switch the rows equal the explicit hierarchy at every size, the replies are equal, and planning plus
+snapshot copies cost at most 0.13 s of a run. Without it, at 32 workers, one boundary evaluates 10,399 rows more
+than the hierarchy (cause counters: 1,024 "late" + 9,375 "concurrent").
+
+**Default.** The rule registered in advance for proposing the switch as a default (equal replies; rows within 1 %
+of the explicit hierarchy; mean wall not above the automatic arm and within the range of the explicit hierarchy
++ 5 %; first-token p95 not worse; no error, time-out or give-up; CPU and GPU case lists passing) is met in both
+main conditions (32 and 128 workers, means of 3; GPU case list 121 checks, 0 failed). On that evidence the owner
+decided the default: **`HOUSHO_PREFIX_AUTO_LCP` is ON for the Muse backend since 2026-12-27**;
+`HOUSHO_PREFIX_AUTO_LCP=0` restores the path before; the old model's default is unchanged. A regression on
+independent tasks was registered before its runs (protocol addendum 10):
+
+* Synthetic, GPU, sustained load 83 C: 32 independent tasks give the same replies (equal hash) and the same
+  186,176 prompt rows with the default and with `=0`; wall 199.1 / 198.7 s against 198.4 / 198.0 s (declared
+  prefixes, two runs each) and 200.4 against 198.7 s (nothing declared, one run each): 0.3-0.9 %, which these few
+  runs cannot separate from run-to-run variation. The three-level cell with one declared boundary: 19,455 rows
+  and 37.2 s with the default, 29,854 rows and 46.2 s with `=0`. GPU case list with the new default: 127 checks,
+  0 failed.
+* **Real agents, ONE pair** (Terminal-Bench pilot tasks, 16 agents; development measurements, not official
+  scores; kept apart from every cooperative table): `=0` solved 8 of 16 in 2,325 s, the default 7 of 16 in 2,487
+  s. The registered rule passes (no new error class; +162 s is inside the 624 s bound). **What one pair shows: no
+  gross regression, and nothing more.** The arms are not ranked: 7 against 8 and +162 s are inside what repeated
+  runs of one arm gave before (3-6 and 5-7 solved; 2,289-3,042 s). The default run evaluated 99,656 more prompt
+  rows (709,634 against 609,978), 64,057 of them compaction rebuilds, with 480 turns against 451 and the same
+  generated tokens. The counters do not point at the switch (snapshot misses 1 in both arms), but one pair cannot
+  exclude a contribution: **the cause is not established; repeated pairs are needed.**
+
+`HOUSHO_PREFIX_AUTO_FULL=1` (default off, not proposed as a default) extends the sharing to prompts that declare
+nothing: 19,335 rows and 37.0 / 36.9 s at 32 workers (two runs), 21,543 rows and 67.1 s at 128 (one run), same
+reply hashes as the explicit hierarchy; on 32 prompts with NO common beginning the wall is 165.2 / 166.3 s with
+it against 166.7 / 167.0 s without. Never shared: across sharing scopes, across different preceding tokens or
+positions (a snapshot is a token sequence from position 0 of one model). Not covered: contexts that are not
+fresh; a context that ran alone leaves no snapshot for a later one.
+
+**Ownership of a prefix in flight.** The single flight guarantees with its existing table (section 3.13): a
+creator that advances keeps the right; a cancelled creator's right moves to exactly one waiter; a creator that
+stands still is replaced exactly once; cancelling everybody stops the evaluation. A deterministic test on the
+scripted engine (CPU; virtual clock, injected stall) and the GPU case list (121 checks) pass; with the behaviour
+before the fix the same test fails. A first GPU run of the list with 1,024-row passes failed four of these checks
+because the creator finished before the injected stall; it is recorded as failed and was repeated with 128-row
+passes. Limit of the evidence: with `HOUSHO_PREFIX_AUTO_FULL=1` in the environment the ownership checks all pass
+and three other checks fail, exactly the three fixed in advance (they assert switch-off row counts).
+
+**Fit estimate and fairness** (`HOUSHO_MUSE_KV_FIT_CAP`, default on since 2026-12-26). 32 independent prompts,
+every 4th of 16,384 tokens, two runs per setting: 0 memory deferrals with the estimate against 4 without; the
+long prompts are admitted at mean rank 16.5-16.6 (they arrive at 17.0) against 18.6-20.1; wall 172.0 / 174.1 s
+against 170.3 / 171.3 s and replies unchanged.
+
+**Pool split: the Local pool binds.** The two pools are sized once, at start, from a reference context length;
+capacity is not moved between them at run time. Four quantities are kept apart here as well: pool capacity (pages
+reserved), pages in use, steps refused for one pool, and reserved VRAM. 128 workers on a 48 GiB budget:
+
+| workload | setting | Local capacity, pages (GB) | Global capacity, pages (GB) | completed of 128 | reserved VRAM: peak `memory.used`, MiB |
+|---|---|---|---|---:|---:|
+| 128 independent 2K prompts | reference 65,536 (two runs) | 1,916 (4.90) | 37,400 (31.86) | 57 (71 explicit "KV cache is full") | 50,273 |
+| | reference 65,536 + `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` | 4,640 (11.86) | 37,400 (31.86) | 128 | 56,913 |
+| | reference 16,384, or the benchmark default | 4,640 (11.86) | 37,400 (31.86) | 128 | not in the record |
+| 120 x 2K + 8 x 32K (Global pool not capped) | default reference, switch off | 3,301 (8.44) | 50,589 (43.10) | 99 (29 errors) | 64,365 |
+| | default reference, switch on | 3,301 (8.44) | 50,589 (43.10) | 99 (29 errors) | 64,365 |
+| | `HOUSHO_MUSE_KV_REF_CTX=16384` (one run) | 4,640 (11.86) | 46,572 (39.68) | 128 | 64,365 |
+
+* At the 64K reference the Local pool holds the windows of 57 contexts (57 x 33 pages) while 94 % of the Global
+  pool is free; no step was refused for the Global pool in any run. The other 71 contexts end with an explicit
+  error because the benchmark keeps finished contexts alive and nothing can make room.
+* The surplus switch (default off; sizes only) gives the Local pool the budget that a capped Global pool left
+  unallocated: **128 of 128 instead of 57**, replies equal to the complete switch-off run, **at 6,640 MiB (about
+  6.5 GiB) more reserved VRAM** (peak `memory.used` 50,273 -> 56,913 MiB). Pages in use do not change with the
+  switch; capacity and reserved VRAM do.
+* It does **not** help where the Global pool is not capped: with 8 contexts of 32K among 128 the split is the same
+  with and without it (99 of 128, while 87 % of the Global pool is free). There the lever is the existing
+  `HOUSHO_MUSE_KV_REF_CTX`: at 16,384, 128 of 128 complete, at the same reserved VRAM (64,365 MiB; the whole
+  budget was already allocated). One run; its replies are not comparable with the 99-context runs.
+* With shared prefixes (the three-level cell, hierarchical, 128 workers) neither pool is near its limit and the
+  setting makes no difference (68.0 / 67.8 s).
+
+**What this does not say.** These are synthetic cooperative jobs built to have shared levels. In the real-agent
+development runs (section 3.17) the common prefix is one system prompt and 0-1.9 % of the prompt rows, and single
+flight on against off there did not separate (section 3.13). The 15.5x belongs to this workload only; it is not a
+real-agent result, not a statement about solving ability, and no target of section 2.3 is met by it.
+
 ## 4. Verification methodology
 
 ![Figure 9](figures/engine-opt/fig9_validation.png)
@@ -1085,6 +1371,16 @@ The full study (tracing, interaction of the error sources, K/V matrix, layer sen
 | Tensor-Core tilings with more warps | 18 / 20 warps and two barriers: no gain; 21 warps refused by the launch | `results/muse-tc/79d_tc_probe4.sh.log` |
 | First 8-agent Muse attempt | reached a foreign program on port 8189 (the probe accepted HTTP 404) | fixed (`curl -f`); the run was repeated |
 | Old-model rotation with a 16-token quantum at 64 x 65,536 | 43 % of the throughput without rotation | not explained by transfer time; prefill per generated token tripled (`docs/scaling-next-steps.md`, `main`) |
+| Single flight with a fixed 60 s bound, 64K common prefix (GPU) | **FAIL**: 7 waiters gave up after 60 s and all 8 contexts evaluated the prefix in parallel | the creator needs 135 s for 64,000 tokens. Replaced by the progress bound (section 3.13) |
+| Single-flight take-over as tagged `muse-singleflight-default-20261225` | after a take-over the other 14 waiters all timed out at once (GPU: takeovers 1, time-outs 14) | they compared their wait with the new creator's submission time. Fixed in `25c9dad` (tag `muse-singleflight-ownership-20261226`); the first tag is not moved (section 3.13) |
+| Agent tiers (`HOUSHO_AGENT_TIERS=1`), 128 replayed sessions x 4 turns with the host tier (synthetic agent load, not Terminal-Bench; 83-85 C; one run each) | 566.0 s against 555.2 s without: **no help**; 180.9 against 184.4 generated tok/s, 334 against 247 memory deferrals, replies equal; stays default off | transfer time is about 1 % of the wall, so there is little to gain; 1.9 % slower is inside what one pair can show, so the pair shows no benefit and does not establish a cost (`docs/muse-duplication-census.md` 2(c), `muse-int`) |
+| Context budget sweep 16,000 / 32,000 / 48,000 / 61,000, real agents, 8 concurrent (development measurements, one run per budget) | re-prefill share of wall 25.9 / 8.8 / 8.2 / 8.4 % (DERIVED): **the 5 % target is not met by any budget**; by the registered rule 48,000 stays (lowest share); 32,000 and 61,000 are within 0.6 point, which single runs cannot separate | from 32,000 up the remaining compactions are stall compactions (8-10 per run; budget compactions 8 / 2 / 0), which a larger budget does not remove. Solved 3 / 4 / 5 / 5 of 8 are observations and did not enter the choice (`docs/muse-context-budget-protocol.md`, `muse-int`) |
+| Precision pilot on real agents (8 pilot tasks, 8 concurrent; arm A default, B high-precision arm, C third configuration of section 3.18; development measurements) | over nine complete runs A 12 of 24, B 11 of 24, C 11 of 24 solved: **no difference shown** in either direction; every run gives 3 or 4 of 8 | registered reading: a difference of 1-3 solved is not evidence; the pilot cannot show a small effect of either sign. B and C hold 12.1-12.4 GiB more process VRAM (71,112 / 71,390 against 58,704 MiB) at the same pool setting. Default unchanged. Runs of the two binaries are not pooled (`docs/muse-precision-ab-protocol.md`, `muse-int`) |
+| Precision pilot, tenth run (arm A, second binary) | **FAILED RUN**: stopped by the 3,240 s limit of the slot; no job-level record, not in any sum or mean | one trial (`mailman`) stayed in its verifier phase. Second occurrence in 50 trials of that task (14-58 s in 48, until the hard limit in 2); **cause not found**. A re-run with a passive capture is queued; the limit is not lengthened |
+| `HOUSHO_PREFIX_AUTO_LCP` default on, one real-agent pair of 16 (development measurements) | default 7 of 16 solved and 2,487 s, `=0` 8 of 16 and 2,325 s: passes the registered rule; **shows no gross regression only**, does not rank the settings | the default run evaluated 99,656 more prompt rows (64,057 of them compaction rebuilds); the counters do not point at the switch, but **the cause is not established**; repeated pairs are needed (section 3.19) |
+| Fixed Global / Local pool split at the 64K reference, 128 independent 2K contexts on 48 GiB | 57 of 128 completed, 71 explicit "KV cache is full" errors while 94 % of the Global pool was free | the Local pool binds (57 windows of 33 pages in 1,916 pages). `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` gives 128 of 128 at more reserved VRAM, but does not help where the Global pool is not capped (99 of 128); there `HOUSHO_MUSE_KV_REF_CTX=16384` gives 128 of 128 (section 3.19) |
+| Cooperative workload, flat arm at 64 workers; flat arm with a 16,384-token group level | **not measured**: the first hit its 1,000 s limit, the second was cut off two minutes into the run when its slot ended (no exit line, cause not determined) | no ratio against flat exists for those two cells and none is estimated (section 3.19) |
+| GPU case list of the single flight with 1,024-row passes | reported FAILED (4 virtual-clock ownership checks), kept on record as failed | a set-up flaw: the creator finishes the 2,415-token prefix in three passes, before the injected stall. Passes with 128-row passes (sections 3.13, 3.19) |
 
 ### 5.1 Decision: no CUDA graph for the Muse step
 
@@ -1149,10 +1445,32 @@ unless marked MEASURED.
   them. The fitted cost is 1.06-1.21 ms per prompt row hot against 1.0 ms per row on the cool bench at 8K.
 * **HYPOTHESIS:** the scheduler's prefill rate is the bench rate at the hot clock and at deeper contexts; chunking
   and mixing with decode rows delay the decoders but do not explain the rate. To be tested by step-budget replays.
-* **Shared prefix:** `HOUSHO_PREFIX_WAIT` has passed its GPU cases and the grid and has run 256 x 8K (section
-  3.13); it is still default-off. Open: the default, uncached counterparts of the large cells (not made), and a
-  scope field in the snapshot key before any multi-tenant use (census section 5).
-* **Cooperative workload (section 3.14):** every cell is one run on a hot GPU with the arms not thermally matched.
+* **Shared prefix:** the single flight is the Muse default since 2026-12-25, with the ownership hand-over since
+  2026-12-26 (section 3.13). Open: uncached counterparts of the large grid cells (not made); a creator evicted
+  while waiters wait (not forced deterministically); a scope field in the snapshot key before any multi-tenant
+  use (census section 5).
+* **Hierarchical and automatic sharing (section 3.19; cooperative workload, not Terminal-Bench):** MEASURED at 32
+  workers, means of 3: 575.9 s uncached, 512.8 s flat, 46.2 s automatic, 37.1 s hierarchical. Open:
+  `HOUSHO_PREFIX_AUTO_LCP` is default on for Muse on one real-agent pair that shows no gross regression only; the
+  99,656 additional prompt rows of the default run are unexplained and **repeated pairs are needed** before
+  anything is said about its effect on independent agents. Not measured: flat at 64 workers (time limit), flat
+  with a 16,384-token group level (run cut off, cause not determined), uncached and flat at 64-256 workers (not
+  run), contexts that are not fresh, real cooperative agents with tools. **HYPOTHESIS:** real agent prompts
+  measured so far have one common level, so the gain of several levels there is small; no run has tested a real
+  multi-level job.
+* **K/V pool split:** the Local pool is the binding one for many short contexts (MEASURED, section 3.19). Not
+  built: moving capacity between the pools at run time, or a split that does not assume every slot is as long as
+  the longest - by the numbers the next thing worth building for many short contexts beside a few long ones.
+  ARITHMETIC, not measured with real agents: the 48 GiB server split recorded earlier (Local 3.92 GiB) holds about
+  49 windows of 2,048 positions; the largest real-agent run so far had 16.
+* **Re-prefill:** the 5 % of wall target is not met by the context budget alone (8.2 % at best, section 5); what
+  remains from 32,000 up is stall compactions. The `stall_append` comparison registered for the chosen budget has
+  not been run as registered.
+* **Precision arms on real agents:** the pilot shows no difference between arms A, B and C and prepares no
+  decision (section 5); the default is unchanged. Open: the re-run of the failed arm-A run, and the verifier
+  stall of one task (seen twice in 50 trials, cause not found).
+* **Agent tiers:** no help in the one A/B at 128 sessions; default off (section 5).
+* **Cooperative workload, single level (section 3.14):** every cell is one run on a hot GPU with the arms not thermally matched.
   Open: repeated measurements (at least 3 per cell, arm order rotated; queued, not yet in the registered protocol);
   the independent arm at 8K x 64, 16K x 8 / 32 and 32K x 8 (scripts queued) and at the larger 16K / 32K cells (not
   planned, for GPU time: no ratio will exist there); automatic sharing in the remaining 7 of its 12 cells and at
@@ -1177,7 +1495,9 @@ unless marked MEASURED.
 
 ## 7. Reproducing the figures
 
-    python3 scripts/plot_engine_opt.py      # CPU only; writes docs/figures/engine-opt/*.png
+    python3 scripts/plot_engine_opt.py      # CPU only; writes docs/figures/engine-opt/fig1..fig20_*.png
+    python3 scripts/hier_scaling_report.py results/coop/raw/hierscale results/coop docs/figures/engine-opt
+                                            # on muse-int only; section 3.19: hier_*.png and the two csv files
 
 The script holds the plotted numbers in small tables with the source file of each beside it. Figures 1, 2 and the
 right half of Figure 6 are schematics and say so; no plotted point is simulated or interpolated. Figures 10-13
@@ -1186,3 +1506,12 @@ on `muse-int`); where the uncached run of a cell was not made, nothing is drawn 
 `results/coop/summary.csv` (`muse-int`, commit `932f90c`), copied into the table `COOP` of the script: the
 cooperative workload of section 3.14, never drawn together with Terminal-Bench runs; where the independent arm
 of a cell was not run, nothing is drawn or estimated for it.
+
+Figures 21-24 (section 3.19) are not drawn by `plot_engine_opt.py`. They are the files `hier_centre_wall.png`,
+`hier_workers_wall.png`, `hier_depth.png` and `hier_autolcp.png` that `scripts/hier_scaling_report.py` on
+`muse-int` writes from the per-run JSON files of `hier_bench` (`results/coop/raw` is not tracked; the tables
+`results/coop/hier_runs.csv` and `results/coop/hier_main.csv` are), copied from `muse-int` at `28ce1be` and
+renamed `fig21_hier_centre_wall.png`, `fig22_hier_workers_wall.png`, `fig23_hier_depth.png` and
+`fig24_hier_autolcp.png` to continue the numbering of this document. After regenerating them on `muse-int`, copy
+and rename them again. They show the cooperative workload only, never together with Terminal-Bench runs, and
+draw nothing for cells that were not measured.

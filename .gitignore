@@ -41,3 +41,13 @@ results/coop/raw/
 # Raw output of the test-time scaling GPU slots (Harbor job directories, server data): never committed.
 # Aggregates are copied to results/tts/pre/ by scripts/tts_pre_report.py.
 results/tts/gpu/
+results/muse-int/precision/*
+!results/muse-int/precision/*.md
+results/muse-int/singleflight_agents/*
+results/muse-int/lcp_default_agents/*
+results/muse-int/budget/*
+!results/muse-int/budget/*.md
+results/muse-int/defaults/*
+!results/muse-int/defaults/*.md
+results/muse-int/stall_append_48k/*
+!results/muse-int/stall_append_48k/*.md

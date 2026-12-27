@@ -1,0 +1,202 @@
+{
+ "job": "muse_ao_p16_A2",
+ "sessions": 16,
+ "turns": 475,
+ "generated": 188204,
+ "reasoning": 100640,
+ "visible_and_tool_calls": 87564,
+ "reasoning_share": 0.5347389003421819,
+ "reasoning_per_turn": {
+  "mean": 211.8736842105263,
+  "p50": 43,
+  "p90": 588,
+  "p99": 3220,
+  "max": 3742
+ },
+ "visible_per_turn": {
+  "mean": 184.34526315789475,
+  "p50": 144,
+  "p90": 333,
+  "max": 2166
+ },
+ "stops": {
+  "cancelled": 10,
+  "eog": 462,
+  "max_tokens": 3
+ },
+ "per_session": [
+  {
+   "session": "s1",
+   "turns": 35,
+   "generated": 12359,
+   "reasoning": 6319,
+   "prompt": 38200,
+   "stops": [
+    "eog"
+   ]
+  },
+  {
+   "session": "s10",
+   "turns": 14,
+   "generated": 13501,
+   "reasoning": 10649,
+   "prompt": 9044,
+   "stops": [
+    "cancelled",
+    "eog",
+    "max_tokens"
+   ]
+  },
+  {
+   "session": "s11",
+   "turns": 45,
+   "generated": 20000,
+   "reasoning": 11159,
+   "prompt": 39349,
+   "stops": [
+    "eog",
+    "max_tokens"
+   ]
+  },
+  {
+   "session": "s12",
+   "turns": 38,
+   "generated": 10943,
+   "reasoning": 6082,
+   "prompt": 44408,
+   "stops": [
+    "eog"
+   ]
+  },
+  {
+   "session": "s13",
+   "turns": 12,
+   "generated": 8067,
+   "reasoning": 5942,
+   "prompt": 10858,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s14",
+   "turns": 27,
+   "generated": 6212,
+   "reasoning": 1957,
+   "prompt": 13485,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s15",
+   "turns": 37,
+   "generated": 13322,
+   "reasoning": 7658,
+   "prompt": 54486,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s16",
+   "turns": 34,
+   "generated": 10180,
+   "reasoning": 3648,
+   "prompt": 31960,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s2",
+   "turns": 18,
+   "generated": 13046,
+   "reasoning": 7529,
+   "prompt": 12859,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s3",
+   "turns": 41,
+   "generated": 10159,
+   "reasoning": 5350,
+   "prompt": 48671,
+   "stops": [
+    "eog"
+   ]
+  },
+  {
+   "session": "s4",
+   "turns": 11,
+   "generated": 7987,
+   "reasoning": 6008,
+   "prompt": 7833,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s5",
+   "turns": 44,
+   "generated": 20000,
+   "reasoning": 9005,
+   "prompt": 54690,
+   "stops": [
+    "eog",
+    "max_tokens"
+   ]
+  },
+  {
+   "session": "s6",
+   "turns": 13,
+   "generated": 6300,
+   "reasoning": 1929,
+   "prompt": 9245,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s7",
+   "turns": 44,
+   "generated": 13347,
+   "reasoning": 6540,
+   "prompt": 65582,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  },
+  {
+   "session": "s8",
+   "turns": 25,
+   "generated": 9373,
+   "reasoning": 3815,
+   "prompt": 23961,
+   "stops": [
+    "eog"
+   ]
+  },
+  {
+   "session": "s9",
+   "turns": 37,
+   "generated": 13408,
+   "reasoning": 7050,
+   "prompt": 40094,
+   "stops": [
+    "cancelled",
+    "eog"
+   ]
+  }
+ ]
+}

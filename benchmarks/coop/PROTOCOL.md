@@ -140,3 +140,200 @@ differing worker reported otherwise). (ii) official sampling: rows, wall, comple
 use, one run per arm, each its own process at <= 68 C. Expected rows (arithmetic, before the run): uncached3
 32 x 14,336 + tails; flat3 10,240 + 32 x 4,096 + tails; hier 10,240 + 2 x 4,096 + tails; auto3 2 x 14,336 + tails
 (the single declared boundary cannot share levels 1+2 across the groups).
+
+## Addendum 4 (registered 2026-12-26, before any of these runs): hierarchical prefix scaling
+
+Driver `benchmarks/coop/hier_bench.cpp` (frozen as `hier_bench.v24`), mode `tree`. Cooperative workload, not
+Terminal-Bench. A level is a context; a deeper level is `Scheduler::create(parent)` followed by
+`generate(extra tokens, max_tokens = 0)`; a worker is `create(group context)`. Nothing else is used: no prefix
+manager exists or is added. These are the entry points other lanes may rely on (stable):
+
+    CtxId root  = sched.create();                 sched.generate(root,  level1_tokens, {max_tokens = 0}).get();
+    CtxId group = sched.create(root);             sched.generate(group, group_tokens,  {max_tokens = 0}).get();
+    CtxId w     = sched.create(group);            sched.generate(w, private_tokens + question, params);
+    sched.release(...) in any order: a context keeps the K/V pages it needs when its parent is released.
+
+Every arm gives each worker exactly the same token sequence (levels of its path, private tokens, question):
+`hier` (every level once per node), `flat` (level 1 shared only), `uncached` (nothing shared, no declared prefix),
+`auto` (one declared boundary at the end of the last level, single flight). Official sampling, default reasoning
+strength, `--max-tokens 256` (a reply that reaches 256 tokens counts as completed; the question has no scored answer:
+this cell measures cost, not success - success was measured in the three-level cell of addendum 3).
+
+STAR DESIGN around the centre cell (levels 2,048 + 8,192 + 4,096; branch 1,1,2; 32 workers; private 0). One factor
+at a time; a full grid is not run.
+
+| factor | values | arms |
+|---|---|---|
+| workers | 8, 16, 32, 64, 128, 256 | hier, auto at every N; flat at N <= 64; uncached at N <= 32 |
+| depth (same 14,336 tokens per path, one chain, 32 workers) | 1, 2, 3, 4, 8 levels of equal length | hier |
+| level-1 (common) length | 2,048, 8,192, 16,384 | hier, flat |
+| group length (last level) | 1,024, 4,096, 16,384 | hier, flat |
+| private length per worker | 0, 512, 2,048 | hier, flat |
+
+Recorded per run: prompt rows evaluated, logical prompt tokens, wall, preload time, fork time (creating all worker
+contexts, until the scheduler has applied them), release time (all contexts released and the pool counted back),
+K/V positions and bytes in use while everything is alive, bytes saved by sharing, share ratio, completion p50 / p95
+(from the start of the cell, and from the worker's own first pass), whether the pool is back at its start.
+
+MAIN CONDITIONS, 3 repetitions each, every run its own process started at <= 68 C, arm order rotated across the
+repetitions, temperature / clock / power / throttle reasons sampled every 5 s:
+ M1 centre cell: hier, flat, auto, uncached;  M2 128 workers: hier, auto;  M3 depth 8 against depth 1: hier.
+All other cells of the star are single runs (each its own process from <= 68 C) and are reported as such.
+NOT RUN (stated in advance): combinations of two varied factors; flat above 64 workers and uncached above 32 (1-4 M
+prompt rows each); depth above 8; more than 2 groups per level except where the depth series needs none; workers
+above 256.
+
+## Addendum 5 (registered 2026-12-26, before the runs): dynamic groups, fit estimate, progress bound
+
+- DYNAMIC HIERARCHY (`hier_bench --mode dynamic`, greedy): root; group A and 4 workers; group B created from the
+  root while A generates; one worker of A cancelled; the root released while its descendants live; group C forked
+  from the state of a worker of A after its turn; group A and its workers released (its private positions must come
+  back, what C needs must stay) and C's workers generate after that; a declared prefix parked and reused; everything
+  released. Checks: cells in use fall at the end of group A and are 0 at the end, the pool is back, no K/V page is
+  referenced, every reply (11) equals an uncached context evaluating the same tokens alone. CPU: scripted engine.
+  GPU: with `HOUSHO_MUSE_KV_CHECK=1` (strict page table: a step that reads a page its sequence does not hold is
+  refused) and once without. Existing API only; no switch was needed.
+- FIT ESTIMATE DEFAULT (`HOUSHO_MUSE_KV_FIT_CAP`, on by default for Muse from this commit): `hier_bench --mode
+  mixed`, 32 independent workers submitted together, every 4th with a long prompt (16,384 tokens; second cell: every
+  8th with 32,768), the others 512 tokens, official sampling, 128 generated tokens. On against off, order on, off,
+  off, on, each run its own process from <= 68 C. Reported per class (short, long): wait for the first pass, first
+  token, completion (mean, p50, p95, max), the admission order, memory deferrals, errors. Reading rule fixed in
+  advance: the default "worsens fairness" if the short class's p95 completion or wait grows by more than the on / on
+  and off / off spread, or the long class is admitted later on average; whatever is found is reported.
+- PROGRESS BOUND regression (`prefix_wait_test`, CPU cases added: creator cancelled, released, paused under the
+  short bound; advancing creator under the short bound): GPU re-run of the whole case list with the defaults, the
+  pressure cases, and 64K x 8 with nothing set.
+
+## Addendum 6 (registered 2026-12-26 08:05, before the runs): ownership regression, undeclared common beginnings, memory columns
+
+- OWNERSHIP of a prefix in flight (commit 25c9dad, `tests/prefix_wait_test.cpp` "ownership (virtual clock)" cases).
+  `HOUSHO_PREFIX_WAIT_VCLOCK=1` makes the bound count scheduler passes (one pass = one second) and
+  `Scheduler::test_stall()` keeps an admitted context from advancing, so the cases do not depend on machine speed.
+  `HOUSHO_PREFIX_WAIT_TEST_OLD=1` restores the behaviour before the fix and exists only to show that the cases catch
+  it. GPU slot `3zzbf2a`: case list with the defaults (prefill chunk 1,024 and 128), the same list with the old
+  behaviour (expected: the ownership checks FAIL), memory pressure, 64K x 8. A new tag is added only if the first,
+  third and fourth parts pass and the second fails as expected.
+- UNDECLARED COMMON BEGINNINGS (`HOUSHO_PREFIX_AUTO_LCP`, default off, commit 46f2b67). Arm `auto` declares one
+  boundary per worker (the end of its last level) and nothing about the levels. With the switch, a context whose
+  prefix nobody is creating is held for a creator IN THE SAME SCOPE whose prefix begins with the same tokens (at
+  least `HOUSHO_PREFIX_AUTO_MIN` = 512) and has not yet passed that point; the creator parks there as well. Slot
+  `3zzbf2b`: centre cell in the order autolcp, hier, auto, hier, autolcp; a tree of 16 groups under 4 (levels
+  2,048 / 4,096 / 4,096, 64 workers) hier, autolcp, auto. Question fixed in advance: does `auto` + switch evaluate
+  the same number of prompt rows as `hier` (19,455 in the centre cell), with equal replies, and what does it cost in
+  waiting (queue p95) and wall. Single runs except the centre cell (two each); no claim beyond these two shapes.
+- MEMORY COLUMNS (all tree runs from here on): Global K/V and Local K/V in use are separate columns; total VRAM is
+  its own column (peak `memory.used` of nvidia-smi, sampled every 5 s; runs before this addendum did not sample it).
+  The pools are allocated in full at start, so a smaller Global K/V does NOT show as a smaller total VRAM; a
+  reduction of Global K/V is never reported as a reduction of total VRAM. Also per run: wait of each worker for its
+  first pass (mean, p50, p95, max), generated tokens / wall, and generated tokens / time after the last worker
+  started (arithmetic, an approximation of the decode phase, not a measured decode speed).
+
+## Addendum 7 (registered 2026-12-26 08:22, before the runs; replaces the slot plan of addendum 6 for the switch)
+
+- `HOUSHO_PREFIX_AUTO_LCP` ON THE GPU (binary v29, commit of this addendum). Shape: the centre cell (levels
+  2,048 / 8,192 / 4,096, 2 groups), official sampling, 256 generated tokens. Arms `hier` (explicit fork-of-fork),
+  `auto` (one declared boundary), `autolcp` (`auto` + the switch). MAIN conditions 32 and 128 workers: 3 repetitions,
+  each run its own process from <= 68 C, arm order rotated (slots `3zzbf2b`, `3zzbf2e`, `3zzbf3c`). 64 and 256
+  workers: single runs. One tree of 16 groups under 4 (64 workers): hier and autolcp, single runs.
+  Recorded per run: prompt rows evaluated, wall, first token of every worker counted from the start of the run
+  (mean, p50, p95), wait for the first pass, Global K/V and Local K/V in use (separately), pool capacities, peak
+  `memory.used`, management cost (fork, release, preload, snapshot parking, pass planning time), reply hash.
+  Reading rule fixed in advance: the switch is PROPOSED as default (never switched here) only if in every main
+  condition (a) the reply hash equals `hier` and `auto` in all repetitions, (b) rows are within 1 % of `hier`,
+  (c) mean wall is not above `auto` and within the repetition range of `hier` + 5 %, (d) first-token p95 is not
+  worse than `auto`, (e) no error, time-out or give-up; and the CPU and GPU case lists pass. Anything else is
+  reported as measured with the switch left off.
+- CAUSES OF RE-EVALUATED PREFIX ROWS (`HOUSHO_PREFIX_AUTO_DIAG=1`, default off): one cause per starting context -
+  late (a creator was past the common point), concurrent (another context is evaluating the same rows and was not
+  waited for), overlap (a parked snapshot begins alike but is not a prefix), evicted, gave up, short (< minimum).
+  Diagnostic runs are separate from timed runs (tags `_diag`).
+
+## Addendum 8 (registered 2026-12-26 08:28, before the runs): no declared boundary
+
+`HOUSHO_PREFIX_AUTO_FULL=1` (default off, implies the switch of addendum 7): a fresh context whose job declares no
+boundary is searched as if its whole prompt but the last token were its prefix; nothing is parked there unless
+another context asks for exactly that. Same scope only; fresh contexts only (position 0, nothing before).
+CPU cases (`prefix_wait_test` "auto full"): together (ideal = the token trie of a scope), three waves (first alone,
+then the rest, then one added last), two scopes. GPU slot `3zzbf2f` (binary v30): that case list with the strict
+page table; centre cell, arm `uncached` + switch at 32 workers (twice) and 128 against `hier`; the mixed workload
+of addendum 5 (independent prompts, no common beginning above the minimum) switch on / off / off / on for the cost
+of looking: wall, pass-planning time, completion p95. Reading rule: "not worth it" for a workload if the wall or
+the short class's p95 with the switch is above the off / off spread. Not covered: contexts that are not fresh; a
+context that ran alone leaves no snapshot, so one arriving after it shares nothing with it.
+Added 2026-12-27 (before the run, after slot `3zzbf2f` reported four failed virtual-clock ownership checks with
+1,024-row passes): the case list is run again with 128-row passes (slot `3zzbf3za`, binary v30), (a) at defaults and
+(b) with `HOUSHO_PREFIX_AUTO_FULL=1` in the environment. Expected, from the CPU run of the same commands: (a) every
+check passes; (b) the ownership checks pass and exactly three checks asserting switch-off row counts fail. Until
+(a) and (b) come out so, the switch is described as not ownership-verified on the GPU. The failed result of
+`3zzbf2f` stays recorded.
+Which block answers which rule (noted 2026-12-27, before the run; the slot was renamed from `3zzh4` to run right
+after main repetition 3, contents unchanged): block (a), the case list at DEFAULTS, is the "GPU case list" of the
+reading rule of addendum 7 (`HOUSHO_PREFIX_AUTO_LCP`): it contains the "auto lcp" case, which sets the switch
+itself, and the ownership cases as they run with the switch off. Block (b) is about `HOUSHO_PREFIX_AUTO_FULL` only
+and does not enter the rule of addendum 7. Limit of (a), stated so that it is not read as more: the ownership cases
+are not run WITH `HOUSHO_PREFIX_AUTO_LCP` on in (a); on the GPU they run under it only in (b) (the full switch
+implies it), on the CPU also with `HOUSHO_PREFIX_AUTO_LCP=1` in the environment (ownership checks pass; two checks
+asserting switch-off row counts fail, as expected). The two blocks are reported separately.
+
+## Addendum 9 (registered 2026-12-26 08:30, before the runs): Global / Local K/V pool split
+
+The two pools are allocated at start from one budget, split so that the number of sequences of `ref` positions is
+largest (`ref` = positions per sequence, or `HOUSHO_MUSE_KV_REF_CTX`). Arithmetic for 48 GiB and `ref` 65,536:
+about 54 sequences, so the Local pool holds the windows of about 54 contexts whatever their length. Question: with
+more, shorter contexts, is Local exhausted while Global has room. New counting-only fields in the pool report:
+`fit_refused_this_pool_only` (steps refused because this pool had no room while the other had),
+`fit_refused_both_pools`, `pages_free_min_at_fit_checks`. Slot `3zzbf3d` (binary v31): 128 independent 2K
+prompts with `ref` 65,536 (twice), default (= the benchmark's positions per sequence), 16,384; the three-level
+cell at 128 workers with `ref` 65,536 and default; 128 mixed prompts (every 4th 16K) with both. Reported: wall,
+completion p50 / p95, memory deferrals, refusals per pool, fewest free pages per pool, pool capacities. A change of
+mechanism (moving capacity between the pools at run time) is NOT built: the pools are separate allocations with
+different page sizes; the existing variable is the lever, and the result is a table of the best `ref` per workload.
+Added 2026-12-27, after slot `3zzbf3d` and before the run: `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` (default off; pool sizes
+only): when the Global pool is capped at what the slots can reference, the unallocated rest of the budget goes to
+the Local pool (up to the window of every slot plus the step headroom). Slot `3zzbf4z` (binary v32): the three
+`ref` 65,536 workloads of `3zzbf3d` with the switch. Expected if it works: 128 of 128 complete in the two workloads
+that ended with 71 errors; the three-level cell's reply hash unchanged (40d13cabc1361b30). Reported as measured
+either way.
+Added 2026-12-27 after slot `3zzbf4z`, before the run: the workload the switch cannot help (120 x 2K + 8 x 32K; 99
+of 128 at the default reference) once with the existing `HOUSHO_MUSE_KV_REF_CTX=16384` (slot `3zzbf4zd`, binary
+v32, one run): completed, errors, refusals per pool, pool capacities, reply hash against the 99-context runs is
+not comparable (different set completed).
+
+## Addendum 10 (registered 2026-12-27, before the runs): regression for `HOUSHO_PREFIX_AUTO_LCP` default ON (Muse)
+
+The owner decided the default (relayed by the coordinator, 2026-12-27) on the evidence of addendum 7, with one
+condition: a regression pair on INDEPENDENT tasks. The switch is default on for the Muse family from the commit of
+this addendum; `HOUSHO_PREFIX_AUTO_LCP=0` gives the path before; the old model's default and
+`HOUSHO_PREFIX_AUTO_FULL` (off) are unchanged. Both parts use the binaries of that commit (`hier_bench.v33`,
+`prefix_wait_test.v33`, server `bin_serve16`) in both arms: only the variable differs.
+
+(a) Reply equality (synthetic, slot `3zzbf4za`). 32 independent tasks (8 x 16,384 + 24 x 2,048 tokens of
+different material, nothing in common above the system turn), official sampling, fixed seeds, 128 generated
+tokens: each task declaring ITS OWN prefix (`--declare`), order off / default / default / off; the same tasks
+declaring nothing, off / default. Reported: reply hash, prompt rows, wall, pass-planning time, snapshot-copy time,
+peak `memory.used`. Also: the three-level cell with one declared boundary at 32 workers with `=0` (must be the
+old path: 29,854 rows) and default (19,455 rows), reply hash 700a90b3ecca5a02 in both; and the `prefix_wait_test`
+case list with the new default (128-row passes, strict page table).
+
+(b) Real agents (development measurement, slots `3zzbf4zb` off, `3zzbf4zc` default): ONE pair, 16 agents, the
+tasks, options, wall limit and reporting of the single-flight pair design (`results/muse-int/singleflight/README.md`).
+Reported per run: solved, agent time-outs, wall, generated tokens, prompt rows and the share evaluated again, ms
+per step, peak `memory.used`, temperature and clock. One pair shows a gross regression or its absence only; the
+arms are NOT ranked on it, and solved counts are not read as ability.
+
+PASS RULE, fixed now: (1) in (a) the reply hash with the default equals the hash with `=0` in every pair of runs
+of the same workload, and all tasks complete without error in every run; (2) the three-level cell gives 29,854
+rows with `=0` and 19,455 with the default, hash equal; (3) the case list reports no failed check; (4) in (b) the
+default run shows no error class that the off run and the six earlier single-flight runs do not show (server
+errors, "KV cache is full", prefix-wait time-outs or give-ups, harness exceptions other than agent time-outs,
+anomaly flags of `agent_run_health.py`); (5) in (b) wall(default) - wall(off) <= 624 s, the largest range seen
+between three repeated runs of one arm in the earlier pairs (off arm: 2,418-3,042 s; the other arm's range was
+189 s and is reported beside it). (5) is wide: it can only show a gross slowdown. If any of (1)-(5) fails the
+result is reported as FAILED and a revert of the default is proposed; the default is not reverted here and the
+rule is not relaxed.
+
+Series started before the change keep the old setting: their slot scripts pin `HOUSHO_PREFIX_AUTO_LCP=0` (and
+their frozen binaries predate the change): precision `3zzbf5`-`3zzbf8` (`bin_prec2`), budget sweep `3zzc`-`3zzf`
+(`bin_serve13`), star design `3zzbf5y` (`hier_bench.v24`), tiers `3zzg` (`trace_replay.v11`), bare default `3zzh3`.
+The surplus slot `3zzbf4z` (`hier_bench.v32`, built before the change: switch off) was executing when this was
+written and was not edited. The old-model identity slots `3zzh1`, `3zzh2` are not affected (other family).

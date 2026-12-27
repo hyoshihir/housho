@@ -56,3 +56,53 @@ pages, recent activity), where the declared prefix ends (`cache_prefix`), how of
 system prompt, why not when not (snapshot evicted with 4 snapshots; token boundary), and the tokens a full hit rate
 would save. A change is made only behind a switch, and only if the audit shows at least 2 % of prompt rows to win;
 otherwise the numbers are recorded and nothing is built.
+
+## Step A result (2026-12-27, runs in the registered order B1, A1, B2, A2; slots `3zzbf2d5`-`3zzbf2d8`)
+
+DEVELOPMENT measurements on the 8 pilot tasks x 2, 16 agents, not official scores. One binary (`bin_serve13`),
+every run started at or below 70 C and was hot within minutes. Logs: `results/muse-int/slot_logs/`.
+
+| | B1 | A1 | B2 | A2 |
+|---|---:|---:|---:|---:|
+| solved of 16 | 10 | 4 | 6 | 7 |
+| agent time-outs | 8 | 9 | 10 | 10 |
+| wall s | 2,239 | 2,456 | 2,399 | 2,252 |
+| generated tokens; tokens/s over wall | 192,180; 85.8 | 180,714; 73.6 | 184,963; 77.1 | 188,204; 83.6 |
+| prompt rows evaluated | 513,686 | 739,769 | 590,178 | 645,858 |
+| rows evaluated again: share of rows; share of wall (DERIVED by row share) | 18.2 %; 5.5 % | 27.9 %; 11.4 % | 17.6 %; 6.0 % | 27.4 %; 10.3 % |
+| new prompt rows: share of wall (DERIVED) | 36.4 % | 39.6 % | 39.0 % | 38.3 % |
+| decode-only steps: share of wall (MEASURED) | 53.5 % | 46.4 % | 49.9 % | 48.9 % |
+| solved per GPU-hour | 23.41 | 9.06 | 13.71 | 16.70 |
+| stalls; appended; rebuilds stall + budget | 21; 21; 0 + 7 | 16; 0; 16 + 2 | 14; 13; 1 + 7 | 14; 0; 14 + 2 |
+| stalls directly followed by another stall | 14.3 % | 25.0 % | 14.3 % | 21.4 % |
+| ms per step | 93.0 | 104.5 | 100.0 | 103.0 |
+| K/V in use, peak: Global; Local (GiB) | 5.03; 1.34 | 3.92; 1.44 | 5.17; 1.34 | 4.27; 1.44 |
+| server errors / "KV cache is full" | 0 | 0 | 0 | 0 |
+
+The registered rule, applied as written:
+
+| condition | values | holds |
+|---|---|---|
+| 1. in every pair B's repeated-prefill share of wall <= 10 % and below A's | 5.5 % against 11.4 %; 6.0 % against 10.3 % | yes |
+| 2. solved summed over B not below A | 16 against 11 | yes |
+| 3. solved per GPU-hour and tokens/s over wall, B average not below A average | 18.56 against 12.88; 81.5 against 78.6 | yes |
+| 4. stalls per session at most 1.5 x A; stall-after-stall share at most 2 x A | 1.09 against 0.94 (1.17 x); 14.3 % against 23.3 % | yes |
+| 5. no harness error but time-outs, no server error; B's time-outs not above A's by more than 2 | none; 9.0 against 9.5 | yes |
+
+**All five hold: `stall_append` becomes part of the append-only configuration** (the configuration of steps B-D).
+By the protocol this changes no default. Not pooled with, and not a reinterpretation of, the 8-agent comparison
+at 48,000 that ended "not taken forward" (there B's share of rows was 17 %, as here; that rule put its limit on a
+different quantity). What it does: rows evaluated again fall from 27.4-27.9 % to 17.6-18.2 % of prompt rows and
+from 10.3-11.4 % to 5.5-6.0 % of the wall; the K/V held is larger (Global peak 5.0-5.2 against 3.9-4.3 GiB).
+What it does not show: the solved counts (10 and 6 against 4 and 7) overlap between the arms and vary as much
+inside an arm; with unseeded sampling and 16 trials per run they are observations, not a measured difference in
+solving ability. The rows still evaluated again are the budget rebuilds (7 per run) - above the < 5 % target of
+rows; of wall the share is at 5.5-6.0 %.
+
+Two effects in separate columns (rows, MEASURED):
+
+| | B1 | A1 | B2 | A2 |
+|---|---:|---:|---:|---:|
+| rows not evaluated: start from a parked prefix snapshot (initial prefix sharing, single flight on in all four; fewer rebuilds also mean fewer such starts) | 53,130 | 82,312 | 56,716 | 76,356 |
+| rows evaluated again after a rebuild (what the appended notice reduces) | 93,414 | 206,362 | 103,700 | 176,915 |
+| tool-output reduction (output by reference: dropped, not active) | 0 | 0 | 0 | 0 |

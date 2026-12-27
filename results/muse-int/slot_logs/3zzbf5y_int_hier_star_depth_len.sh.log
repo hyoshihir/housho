@@ -1,0 +1,43 @@
+start 2026-12-27T14:18:13+09:00 gpu 78, 1410 MHz, 427 MiB, 110.14 W
+3cf1430ec807490e06091c04721ac5131ce9e4d63e3b858af9b74e23b6ac783b  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/hier_bench.v24
+depth2_hier: cooled: 68, 1410 MHz, 427 MiB, 92.46 W
+HIER tree arm hier levels [7168,7168] branch [1] workers 32 private 0 | rows 15359 of 464704 logical (dedup 0.967) | preload 12.77 s, fork 0.0102 s, release 0.0001 s, all started 13.87 s, wall 32.8 s | generated 8192, completed 32 of 32, errors 0 | done p50 32.8 p95 32.8 s, own p50 20.0 p95 20.0 s | kv positions 24832 | replies hash 85dfded687cf4202 | released: cells 0, pool back yes | global 0.331 GB in use, 6.26 GB saved, share 0.950 | local 0.578 GB in use, 2.29 GB saved, share 0.799
+depth2_hier: exit 0 2026-12-27T14:20:08+09:00 gpu 80, 1410 MHz, 427 MiB, 121.32 W
+depth2_hier: GPU under load (6 samples of 5 s): temperature 74-83 C, clock min 1320 mean 1368 MHz, power mean 290 max 303 W, throttle reasons 0x0000000000000000 0x0000000000000004
+depth3_hier: cooled: 68, 1410 MHz, 427 MiB, 92.27 W
+HIER tree arm hier levels [4779,4779,4778] branch [1] workers 32 private 0 | rows 15359 of 464704 logical (dedup 0.967) | preload 12.84 s, fork 0.0102 s, release 0.0002 s, all started 13.94 s, wall 32.9 s | generated 8192, completed 32 of 32, errors 0 | done p50 32.9 p95 32.9 s, own p50 20.0 p95 20.0 s | kv positions 24896 | replies hash 85dfded687cf4202 | released: cells 0, pool back yes | global 0.331 GB in use, 6.36 GB saved, share 0.950 | local 0.662 GB in use, 2.29 GB saved, share 0.776
+depth3_hier: exit 0 2026-12-27T14:22:04+09:00 gpu 80, 1410 MHz, 427 MiB, 122.52 W
+depth3_hier: GPU under load (7 samples of 5 s): temperature 74-83 C, clock min 1305 mean 1371 MHz, power mean 274 max 319 W, throttle reasons 0x0000000000000000 0x0000000000000004
+depth4_hier: cooled: 68, 1410 MHz, 427 MiB, 92.17 W
+HIER tree arm hier levels [3584,3584,3584,3584] branch [1] workers 32 private 0 | rows 15359 of 464704 logical (dedup 0.967) | preload 12.83 s, fork 0.0104 s, release 0.0001 s, all started 13.93 s, wall 32.9 s | generated 8192, completed 32 of 32, errors 0 | done p50 32.9 p95 32.9 s, own p50 20.0 p95 20.0 s | kv positions 24960 | replies hash 85dfded687cf4202 | released: cells 0, pool back yes | global 0.332 GB in use, 6.45 GB saved, share 0.951 | local 0.746 GB in use, 2.29 GB saved, share 0.754
+depth4_hier: exit 0 2026-12-27T14:23:59+09:00 gpu 80, 1410 MHz, 427 MiB, 119.78 W
+depth4_hier: GPU under load (7 samples of 5 s): temperature 74-82 C, clock min 1320 mean 1376 MHz, power mean 278 max 326 W, throttle reasons 0x0000000000000000 0x0000000000000004
+common8192_hier: cooled: 68, 1410 MHz, 427 MiB, 92.88 W
+HIER tree arm hier levels [8192,8192,4096] branch [1,1,2] workers 32 private 0 | rows 25599 of 661312 logical (dedup 0.961) | preload 25.89 s, fork 0.0144 s, release 0.0002 s, all started 27.20 s, wall 49.2 s | generated 8192, completed 32 of 32, errors 0 | done p50 49.2 p95 49.2 s, own p50 23.2 p95 23.2 s | kv positions 35200 | replies hash 3595819c34628b8f | released: cells 0, pool back yes | global 0.469 GB in use, 9.33 GB saved, share 0.952 | local 0.746 GB in use, 2.29 GB saved, share 0.754
+common8192_hier: exit 0 2026-12-27T14:26:11+09:00 gpu 83, 1410 MHz, 427 MiB, 128.85 W
+common8192_hier: GPU under load (10 samples of 5 s): temperature 74-85 C, clock min 1275 mean 1344 MHz, power mean 276 max 323 W, throttle reasons 0x0000000000000000 0x0000000000000004 0x0000000000000020
+common8192_flat: cooled: 68, 1410 MHz, 427 MiB, 92.27 W
+HIER tree arm flat levels [8192,8192,4096] branch [1,1,2] workers 32 private 0 | rows 402431 of 661312 logical (dedup 0.391) | preload 6.38 s, fork 0.0060 s, release 0.0003 s, all started 595.79 s, wall 618.7 s | generated 8192, completed 32 of 32, errors 0 | done p50 616.4 p95 618.7 s, own p50 609.0 p95 611.3 s | kv positions 411840 | replies hash 3595819c34628b8f | released: cells 0, pool back yes | global 5.482 GB in use, 3.54 GB saved, share 0.393 | local 2.783 GB in use, 0.00 GB saved, share 0.000
+common8192_flat: exit 0 2026-12-27T14:38:12+09:00 gpu 83, 1410 MHz, 427 MiB, 126.15 W
+common8192_flat: GPU under load (123 samples of 5 s): temperature 74-84 C, clock min 855 mean 1038 MHz, power mean 189 max 316 W, throttle reasons 0x0000000000000004 0x0000000000000020
+common16384_hier: cooled: 68, 1410 MHz, 427 MiB, 92.88 W
+HIER tree arm hier levels [16384,8192,4096] branch [1,1,2] workers 32 private 0 | rows 33791 of 923456 logical (dedup 0.963) | preload 39.92 s, fork 0.0211 s, release 0.0002 s, all started 41.62 s, wall 69.1 s | generated 8192, completed 32 of 32, errors 0 | done p50 69.1 p95 69.1 s, own p50 29.1 p95 29.1 s | kv positions 43392 | replies hash d5755ae37848ba6d | released: cells 0, pool back yes | global 0.578 GB in use, 13.15 GB saved, share 0.958 | local 0.746 GB in use, 2.29 GB saved, share 0.754
+common16384_hier: exit 0 2026-12-27T14:41:24+09:00 gpu 83, 1410 MHz, 427 MiB, 125.55 W
+common16384_hier: GPU under load (14 samples of 5 s): temperature 74-84 C, clock min 1185 mean 1280 MHz, power mean 255 max 343 W, throttle reasons 0x0000000000000004 0x0000000000000020
+common16384_flat: cooled: 68, 1410 MHz, 427 MiB, 91.59 W
+HIER tree arm flat levels [16384,8192,4096] branch [1,1,2] workers 32 private 0 | rows 410623 of 923456 logical (dedup 0.555) | preload 15.22 s, fork 0.0117 s, release 0.0003 s, all started 749.60 s, wall 775.8 s | generated 8192, completed 32 of 32, errors 0 | done p50 773.1 p95 775.8 s, own p50 756.6 p95 759.3 s | kv positions 420032 | replies hash d5755ae37848ba6d | released: cells 0, pool back yes | global 5.591 GB in use, 7.03 GB saved, share 0.557 | local 2.783 GB in use, 0.00 GB saved, share 0.000
+common16384_flat: exit 0 2026-12-27T14:56:13+09:00 gpu 83, 1410 MHz, 427 MiB, 130.02 W
+common16384_flat: GPU under load (154 samples of 5 s): temperature 74-85 C, clock min 795 mean 1046 MHz, power mean 189 max 328 W, throttle reasons 0x0000000000000004 0x0000000000000020
+group1024_hier: cooled: 68, 1410 MHz, 427 MiB, 90.51 W
+HIER tree arm hier levels [2048,8192,1024] branch [1,1,2] workers 32 private 0 | rows 13311 of 366400 logical (dedup 0.964) | preload 10.47 s, fork 0.0081 s, release 0.0002 s, all started 11.46 s, wall 29.0 s | generated 8192, completed 32 of 32, errors 0 | done p50 29.0 p95 29.0 s, own p50 18.4 p95 18.4 s | kv positions 22912 | replies hash 17eea2e481b4784b | released: cells 0, pool back yes | global 0.305 GB in use, 5.16 GB saved, share 0.944 | local 0.665 GB in use, 2.37 GB saved, share 0.781
+group1024_hier: exit 0 2026-12-27T14:58:44+09:00 gpu 78, 1410 MHz, 427 MiB, 113.30 W
+group1024_hier: GPU under load (6 samples of 5 s): temperature 73-82 C, clock min 1320 mean 1380 MHz, power mean 290 max 295 W, throttle reasons 0x0000000000000000 0x0000000000000004
+group1024_flat: cooled: 68, 1410 MHz, 427 MiB, 91.69 W
+HIER tree arm flat levels [2048,8192,1024] branch [1,1,2] workers 32 private 0 | rows 297983 of 366400 logical (dedup 0.187) | preload 1.34 s, fork 0.0018 s, release 0.0003 s, all started 337.67 s, wall 358.3 s | generated 8192, completed 32 of 32, errors 0 | done p50 357.0 p95 358.3 s, own p50 354.9 p95 356.2 s | kv positions 307392 | replies hash 17eea2e481b4784b | released: cells 0, pool back yes | global 4.092 GB in use, 0.93 GB saved, share 0.185 | local 2.783 GB in use, 0.00 GB saved, share 0.000
+group1024_flat: exit 0 2026-12-27T15:05:55+09:00 gpu 83, 1410 MHz, 427 MiB, 129.09 W
+group1024_flat: GPU under load (71 samples of 5 s): temperature 74-85 C, clock min 855 mean 1024 MHz, power mean 200 max 310 W, throttle reasons 0x0000000000000004 0x0000000000000020
+group16384_hier: cooled: 68, 1410 MHz, 427 MiB, 91.69 W
+HIER tree arm hier levels [2048,8192,16384] branch [1,1,2] workers 32 private 0 | rows 44031 of 857920 logical (dedup 0.949) | preload 52.94 s, fork 0.0205 s, release 0.0002 s, all started 54.64 s, wall 81.9 s | generated 8192, completed 32 of 32, errors 0 | done p50 81.9 p95 81.9 s, own p50 28.8 p95 28.8 s | kv positions 53632 | replies hash fcfe640d962a5987 | released: cells 0, pool back yes | global 0.714 GB in use, 11.70 GB saved, share 0.942 | local 0.746 GB in use, 2.29 GB saved, share 0.754
+group16384_hier: exit 0 2026-12-27T15:09:20+09:00 gpu 83, 1410 MHz, 427 MiB, 128.60 W
+group16384_hier: GPU under load (16 samples of 5 s): temperature 74-84 C, clock min 1110 mean 1253 MHz, power mean 235 max 326 W, throttle reasons 0x0000000000000004 0x0000000000000020
+group16384_flat: cooled: 68, 1410 MHz, 427 MiB, 92.46 W

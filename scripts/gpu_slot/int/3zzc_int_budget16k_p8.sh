@@ -1,4 +1,5 @@
 #!/bin/bash
+export HOUSHO_PREFIX_AUTO_LCP=0   # series started before the default change of 2026-12-27: old setting pinned (PROTOCOL addendum 10)
 # muse-int, REAL AGENTS (development measurement, not an official score): context budget sweep, budget 16000, 8 concurrent
 # (8 pilot tasks x 1). Protocol: docs/muse-context-budget-protocol.md (registered before the runs). Ring on (default),
 # HOUSHO_PREFIX_WAIT=1, /v1/stats sampled every 30 s for KV in use, host load every 30 s. Hard timeout 3240 s (stated: longer than 20 min).

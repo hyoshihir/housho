@@ -22,7 +22,7 @@ Runs used: `muse_p8`, `muse_p16` (budget 12,000); `muse_b32k_p8` (32,000); `muse
 * **Fork / copy on write** (`KvManager`): a fork shares every page by reference count; the first write into a shared
   page copies that page only (global and local pool separately). With the ring a fork references local pages only
   inside its window; pages wholly behind the window are dropped per sequence (`trim`).
-* **Single flight** (`HOUSHO_PREFIX_WAIT`, default off): contexts submitted while the same prefix is being evaluated
+* **Single flight** (`HOUSHO_PREFIX_WAIT`, default on for Muse since 2026-12-25; off when this census was taken): contexts submitted while the same prefix is being evaluated
   wait for its snapshot instead of evaluating it too.
 
 ## 2. Census
@@ -67,6 +67,14 @@ Harbor starts trials seconds apart, so real load rarely collides; a synchronized
   stays valid, the device copy is given up and fetched again at each rotation. The largest transfer item found.
   Time share not separated in that log; the tier A/B (`3zzg`) and a restore-time counter are needed before ranking
   it by GPU time.
+  Tier A/B MEASURED 2026-12-27 (`3zzg`, replay of 128 sessions x 4 turns, `trace_replay.v11`, host tier, sustained
+  load 83-85 C; synthetic agent load, not Terminal-Bench): `HOUSHO_AGENT_TIERS=0` 555.2 s, 184.4 generated tok/s,
+  first token p50 16.3 s / p95 253.4 s, 247 memory deferrals, longest wait for memory 278 s; `=1` 566.0 s, 180.9
+  tok/s, p50 24.5 s / p95 253.5 s, 334 deferrals, longest wait 284 s, 285 Global evictions and 283 restores chosen
+  by the tiers (transfer time 1.38 s Global + 3.84 s Local of 566 s). 512 of 512 turns and 0 errors in both; reply
+  hash equal (df383e8b7b8ec103). One run each: the tiers do not help this workload (1.9 % slower, inside what one
+  pair can show), and the transfer time is about 1 % of the wall - by GPU time this item ranks low. The switch
+  stays default off.
 * Aligning the declared prefix to a page boundary would remove the copy and cost 47 more prompt rows per fork:
   not worth doing.
 
@@ -198,9 +206,10 @@ Missing, with the measurement that decides each:
 | gap | evidence | decision |
 |---|---|---|
 | scope / tenant in the key | none needed: a correctness boundary | BUILT (`Scheduler::set_scope`, `HOUSHO_SHARE_SCOPE` = client (default) / session / server; session option `share_scope`, else the Authorization header, else the common scope of anonymous clients; forks inherit). Test: `prefix_wait_test` case scope (one evaluation per scope, `scope_denied` counted) |
-| several declared boundaries per job (levels) | three-level cell on the scripted engine: one boundary evaluates 29,212 rows where fork-of-fork needs 18,972 (levels 1+2 built once per group); real-agent runs: every prompt has ONE common level (system prompt), 0-1.9 % of rows | measured in the three-level GPU cell; built only if a real workload has two levels |
+| several declared boundaries per job (levels) | three-level GPU cell (`results/coop/README.md`): one boundary evaluates 30,840 rows and takes 47.0 s where fork-of-fork needs 20,600 rows and 37.9 s (levels 1+2 built once per group); real-agent runs: every prompt has ONE common level (system prompt), 0-1.9 % of rows | measured in the three-level GPU cell; built only if a real workload has two levels |
 | undeclared boundaries / live contexts (b) | census `fresh_lcp - fresh_reused` in real-agent runs (tokens a fresh context shared with any live or parked sequence but did not reuse) | read from the queued real-agent runs; < 2 % of prompt rows = not built (rule of section 6) |
 | partial overlap with a snapshot | same counter | same rule |
+| common beginning of prefixes declared separately (the cooperative gap: `auto` 29,854 rows against fork-of-fork 19,455) | the gap is the levels above the declared boundary, built once per group: 2 x (2,048 + 8,192) - 10,240 = 10,240 rows + chat framing | BUILT behind `HOUSHO_PREFIX_AUTO_LCP` (46f2b67; default off until 2026-12-27, default ON for Muse since, GPU results in `results/coop/README.md`). No new table: the in-flight table is searched for a creator in the same scope whose prefix begins with the same tokens (>= `HOUSHO_PREFIX_AUTO_MIN`, 512) and has not passed that point; that creator parks one more snapshot there, the held context starts from it and stays the creator of its own prefix. Bounded by the creator's progress like every wait; never held for a creator past the point. Scripted engine (rows only, MEASURED on CPU): centre cell 19,455 = fork-of-fork; 16 groups under 4: 85,855 = fork-of-fork (plain auto 168,112); depth 8 binary 83,614 against 81,663; 32 groups under 4: 93,246 against 91,039 (plain auto 274,144); replies equal in all. The 2,207-row remainder in two shapes (one more evaluation of the first level) is not explained (hypothesis: snapshot eviction, 16 kept). GPU: slot `3zzbf2b`. Not covered: prompts with no declared boundary, live contexts past the common point. |
 
 Model, positions and K/V-affecting settings: one server holds one model with one K/V format and one window setting,
 and a snapshot is a token sequence from position 0, so those match by construction; sampling parameters do not affect

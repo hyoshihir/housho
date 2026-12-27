@@ -1,0 +1,17 @@
+{"unix_ms":1798306673215,"t":329.016,"agent":1,"turn":5,"event":"progress","kind":"test_outcome","turns_since_progress":4}
+{"unix_ms":1798306734093,"t":389.894,"agent":1,"turn":6,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798306754831,"t":410.632,"agent":1,"turn":7,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798306840618,"t":496.419,"agent":1,"turn":8,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798307119063,"t":774.864,"agent":1,"turn":12,"event":"progress","kind":"test_outcome","turns_since_progress":4}
+{"unix_ms":1798307163072,"t":818.873,"agent":1,"turn":13,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798307259209,"t":915.010,"agent":1,"turn":14,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798307292767,"t":948.568,"agent":1,"turn":15,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798307409823,"t":1065.624,"agent":1,"turn":16,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798307744961,"t":1400.762,"agent":1,"turn":20,"event":"progress","kind":"test_outcome","turns_since_progress":4}
+{"unix_ms":1798308025413,"t":1681.214,"agent":1,"turn":22,"event":"progress","kind":"test_outcome","turns_since_progress":2}
+{"unix_ms":1798308051101,"t":1706.902,"agent":1,"turn":22,"event":"compaction","reason":"budget","evaluated":17514,"reused":2415,"context_len_before":47931,"context_len_after":19929,"context_budget":48000}
+{"unix_ms":1798308102494,"t":1758.295,"agent":1,"turn":24,"event":"progress","kind":"test_outcome","turns_since_progress":2}
+{"unix_ms":1798308115691,"t":1771.492,"agent":1,"turn":25,"event":"progress","kind":"test_outcome","turns_since_progress":1}
+{"unix_ms":1798308490173,"t":2145.974,"agent":1,"turn":36,"event":"stall","answered":"rebuild","context_len":44716,"pending_chars":782,"notice_chars":893,"turns_since_progress":12,"context_budget":48000}
+{"unix_ms":1798308517225,"t":2173.026,"agent":1,"turn":36,"event":"compaction","reason":"stall","evaluated":17860,"reused":3578,"context_len_before":44716,"context_len_after":21438,"context_budget":48000}
+{"unix_ms":1798308766575,"t":2422.377,"agent":1,"turn":41,"event":"end","context_len_max":47931,"turns_since_progress":4}

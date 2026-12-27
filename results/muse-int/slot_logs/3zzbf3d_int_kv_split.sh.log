@@ -1,0 +1,56 @@
+start 2026-12-27T07:24:53+09:00 gpu 83, 1410 MHz, 427 MiB, 120.71 W
+be1b3854c017ece1ec6dc73ee5a0b1340bfe0b0faff0cf5ed3fe85bee2ed778a  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/hier_bench.v31
+s_ind128_ref64k: cooled: 68, 1410 MHz, 427 MiB, 90.05 W
+HIER mixed: ERROR of worker 57: KV cache is full
+HIER mixed workers 128 (every 0-th long: 16384 tokens, others 2048) | wall 100.2 s, completed 57, errors 71, memory deferrals 77 | admission order ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss | mean rank long 0.0 short 63.5
+  short n 128 | wait for the first pass mean 3.75 p50 0.00 p95 0.49 max 90.95 s | first token p50 0.00 p95 76.25 s | complete mean 99.30 p50 100.17 p95 100.17 max 100.17 s
+  long  n 0 | wait for the first pass mean 0.00 p50 0.00 p95 0.00 max 0.00 s | first token p50 0.00 p95 0.00 s | complete mean 0.00 p50 0.00 p95 0.00 max 0.00 s
+  replies hash 8485b78c4de592e9
+s_ind128_ref64k: exit 1 2026-12-27T07:28:26+09:00 gpu 83, 1410 MHz, 427 MiB, 128.21 W
+s_ind128_ref64k: GPU under load (20 samples of 5 s): temperature 73-84 C, clock min 945 mean 1127 MHz, power mean 236 max 303 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_ind128_refdefault: cooled: 68, 1410 MHz, 427 MiB, 92.37 W
+HIER mixed workers 128 (every 0-th long: 16384 tokens, others 2048) | wall 250.7 s, completed 128, errors 0, memory deferrals 3 | admission order ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss | mean rank long 0.0 short 63.5
+  short n 128 | wait for the first pass mean 4.79 p50 0.49 p95 0.49 max 211.88 s | first token p50 225.49 p95 225.49 s | complete mean 247.83 p50 250.47 p95 250.47 max 250.68 s
+  long  n 0 | wait for the first pass mean 0.00 p50 0.00 p95 0.00 max 0.00 s | first token p50 0.00 p95 0.00 s | complete mean 0.00 p50 0.00 p95 0.00 max 0.00 s
+  replies hash 362d7122b38c587a
+s_ind128_refdefault: exit 0 2026-12-27T07:34:29+09:00 gpu 83, 1410 MHz, 427 MiB, 127.23 W
+s_ind128_refdefault: GPU under load (50 samples of 5 s): temperature 74-84 C, clock min 855 mean 972 MHz, power mean 204 max 316 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_ind128_ref16k: cooled: 68, 1410 MHz, 427 MiB, 92.08 W
+HIER mixed workers 128 (every 0-th long: 16384 tokens, others 2048) | wall 251.0 s, completed 128, errors 0, memory deferrals 3 | admission order ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss | mean rank long 0.0 short 63.5
+  short n 128 | wait for the first pass mean 4.80 p50 0.49 p95 0.49 max 212.66 s | first token p50 226.31 p95 226.31 s | complete mean 248.24 p50 250.81 p95 250.81 max 251.01 s
+  long  n 0 | wait for the first pass mean 0.00 p50 0.00 p95 0.00 max 0.00 s | first token p50 0.00 p95 0.00 s | complete mean 0.00 p50 0.00 p95 0.00 max 0.00 s
+  replies hash 362d7122b38c587a
+s_ind128_ref16k: exit 0 2026-12-27T07:40:33+09:00 gpu 83, 1410 MHz, 427 MiB, 124.68 W
+s_ind128_ref16k: GPU under load (50 samples of 5 s): temperature 74-85 C, clock min 840 mean 971 MHz, power mean 205 max 316 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_ind128_ref64k_b: cooled: 68, 1410 MHz, 427 MiB, 91.59 W
+HIER mixed: ERROR of worker 57: KV cache is full
+HIER mixed workers 128 (every 0-th long: 16384 tokens, others 2048) | wall 101.6 s, completed 57, errors 71, memory deferrals 77 | admission order ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss | mean rank long 0.0 short 63.5
+  short n 128 | wait for the first pass mean 3.84 p50 0.00 p95 0.49 max 92.47 s | first token p50 0.00 p95 78.05 s | complete mean 100.68 p50 101.59 p95 101.59 max 101.59 s
+  long  n 0 | wait for the first pass mean 0.00 p50 0.00 p95 0.00 max 0.00 s | first token p50 0.00 p95 0.00 s | complete mean 0.00 p50 0.00 p95 0.00 max 0.00 s
+  replies hash 8485b78c4de592e9
+s_ind128_ref64k_b: exit 1 2026-12-27T07:44:07+09:00 gpu 83, 1410 MHz, 427 MiB, 127.61 W
+s_ind128_ref64k_b: GPU under load (20 samples of 5 s): temperature 74-85 C, clock min 825 mean 1094 MHz, power mean 237 max 304 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_hier128_ref64k: cooled: 68, 1410 MHz, 427 MiB, 91.43 W
+HIER tree arm hier levels [2048,8192,4096] branch [1,1,2] workers 128 private 0 | rows 22047 of 1858816 logical (dedup 0.988) | preload 17.20 s, fork 0.0451 s, release 0.0004 s, all started 21.32 s, wall 68.0 s | generated 32768, completed 128 of 128, errors 0 | done p50 68.0 p95 68.0 s, own p50 50.7 p95 50.7 s | kv positions 49408 | replies hash 40d13cabc1361b30 | released: cells 0, pool back yes | global 0.796 GB in use, 24.95 GB saved, share 0.969 | local 1.973 GB in use, 9.16 GB saved, share 0.823
+s_hier128_ref64k: exit 0 2026-12-27T07:47:08+09:00 gpu 83, 1410 MHz, 427 MiB, 128.30 W
+s_hier128_ref64k: GPU under load (13 samples of 5 s): temperature 74-85 C, clock min 1110 mean 1265 MHz, power mean 264 max 336 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_hier128_refdefault: cooled: 68, 1410 MHz, 427 MiB, 90.81 W
+HIER tree arm hier levels [2048,8192,4096] branch [1,1,2] workers 128 private 0 | rows 22047 of 1858816 logical (dedup 0.988) | preload 17.20 s, fork 0.0449 s, release 0.0004 s, all started 21.32 s, wall 67.8 s | generated 32768, completed 128 of 128, errors 0 | done p50 67.8 p95 67.8 s, own p50 50.5 p95 50.5 s | kv positions 59776 | replies hash 40d13cabc1361b30 | released: cells 0, pool back yes | global 0.796 GB in use, 24.95 GB saved, share 0.969 | local 1.973 GB in use, 9.16 GB saved, share 0.823
+s_hier128_refdefault: exit 0 2026-12-27T07:50:09+09:00 gpu 83, 1410 MHz, 427 MiB, 127.24 W
+s_hier128_refdefault: GPU under load (13 samples of 5 s): temperature 73-84 C, clock min 1110 mean 1272 MHz, power mean 266 max 324 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_mix128_ref64k: cooled: 68, 1410 MHz, 427 MiB, 91.12 W
+HIER mixed: ERROR of worker 52: KV cache is full
+HIER mixed workers 128 (every 4-th long: 16384 tokens, others 2048) | wall 345.1 s, completed 57, errors 71, memory deferrals 81 | admission order LLsLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLssssssLsssLLsssssLsssLsssLsssLsssLsssLsssLsssLsssLsLssssssss | mean rank long 58.0 short 65.3
+  short n 96 | wait for the first pass mean 23.08 p50 0.00 p95 304.37 max 333.95 s | first token p50 0.00 p95 332.81 s | complete mean 299.96 p50 345.09 p95 345.09 max 345.09 s
+  long  n 32 | wait for the first pass mean 2.44 p50 0.00 p95 0.50 max 73.62 s | first token p50 0.00 p95 324.67 s | complete mean 344.76 p50 345.09 p95 345.09 max 345.09 s
+  replies hash 47c80005a70035f2
+s_mix128_ref64k: exit 1 2026-12-27T07:57:46+09:00 gpu 83, 1410 MHz, 427 MiB, 123.94 W
+s_mix128_ref64k: GPU under load (69 samples of 5 s): temperature 73-85 C, clock min 810 mean 1021 MHz, power mean 198 max 304 W, throttle reasons 0x0000000000000004 0x0000000000000020
+s_mix128_refdefault: cooled: 68, 1410 MHz, 427 MiB, 91.79 W
+HIER mixed workers 128 (every 4-th long: 16384 tokens, others 2048) | wall 857.6 s, completed 128, errors 0, memory deferrals 13 | admission order sssLsssLLsssssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLsssLssLssLsssssLs | mean rank long 63.9 short 63.4
+  short n 96 | wait for the first pass mean 39.08 p50 0.50 p95 241.79 max 782.34 s | first token p50 225.68 p95 334.82 s | complete mean 386.53 p50 365.77 p95 492.68 max 857.08 s
+  long  n 32 | wait for the first pass mean 38.43 p50 0.50 p95 210.14 max 776.14 s | first token p50 818.16 p95 825.54 s | complete mean 832.11 p50 856.81 p95 857.04 max 857.58 s
+  replies hash 1b328ced7553cb6c
+s_mix128_refdefault: exit 0 2026-12-27T08:13:56+09:00 gpu 83, 1410 MHz, 427 MiB, 127.33 W
+s_mix128_refdefault: GPU under load (170 samples of 5 s): temperature 74-84 C, clock min 735 mean 976 MHz, power mean 189 max 308 W, throttle reasons 0x0000000000000004 0x0000000000000020
+end 2026-12-27T08:13:57+09:00 gpu 83, 1410 MHz, 427 MiB, 121.03 W

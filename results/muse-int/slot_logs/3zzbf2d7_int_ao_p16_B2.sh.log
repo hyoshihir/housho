@@ -1,0 +1,127 @@
+start 2026-12-27T03:13:22+09:00 gpu 77, 1410 MHz, 427 MiB; docker networks 5, containers 1; memory available 119.8 GB; inotify instances limit 128
+cooled: 70, 1410 MHz, 427 MiB
+d0d071218c8c4c4d89894725db2436c4430a697a2ecb96176cb8556d4f4542ca  /tmp/claude-1000/s/361883821474/scratchpad/int/bin_serve13/housho-serve
+harbor run: pilot, mode D, 16 concurrent tasks, 2 attempts -> results/muse-int/appendonly/muse_ao_p16_B2 (housho 1a4d848+local, 2026-12-27T03:14:17+09:00)
+harbor exit 0
+run script exit 0 2026-12-27T03:54:16+09:00 gpu 77, 1410 MHz, 59137 MiB
+server still up: stopping it
+docker after: networks 5, containers 1
+harbor run: pilot, mode D, 16 concurrent tasks, 2 attempts -> results/muse-int/appendonly/muse_ao_p16_B2 (housho 1a4d848+local, 2026-12-27T03:14:17+09:00)
+harbor exit 0
+model /home/shi3z/models/muse/gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf (architecture muse-glimmer); server args: seqs 48 ctx-per-seq 65536 HOUSHO_NATIVE_BATCH=1024 snapshots 4 --prefill-chunk 1024; session options: {"token_budget":20000,"context_budget":48000,"context_budget_max":48000,"compact_target":0.25,"stable_prefix":true,"stall_append":true}; env HOUSHO_GDN_CHUNK=unset HOUSHO_ATTN_KERNEL=default HOUSHO_MOE_GROUP=default HOUSHO_NATIVE_KV_GIB=48 HOUSHO_KV_HOST_GIB=0
+  reasoning tokens per turn: mean 199, p50 44, p90 549, p99 3417, max 4000; visible + tool-call tokens per turn: mean 186, p50 139, p90 323, max 2388
+  turn stops: {'cancelled': 9, 'eog': 467, 'max_tokens': 5}
+## muse_ao_p16_B2
+
+wall 2399.4 s, GPU busy 2296.1 s (idle 4.3 %), 184963 generated + 590178 prefill tokens, 77.1 tok/s wall, 80.6 tok/s busy
+
+| part of the wall time | s | % of wall | kind | how |
+|---|---:|---:|---|---|
+| decode: steps with decoding rows only | 1196.8 | 49.88 | MEASURED | pure_decode_step_s (22124 steps) |
+| decode: decoding rows of mixed steps | 19.4 | 0.81 | DERIVED | decode_row_share_s: mixed step time x decoding rows / rows (attribution by rows; mixed_step_s = 1077.0 s MEASURED, 821 steps) |
+| new prefill | 935.2 | 38.98 | DERIVED | prefill_new_row_share_s: step time x new prompt rows / rows (attribution by rows; prefill_only_step_s = 22.3 s MEASURED) |
+| re-prefill after compaction | 144.7 | 6.03 | DERIVED | prefill_again_row_share_s: step time x rows of compaction rebuilds / rows (103700 of 590178 prompt rows) |
+| scheduler: planning a step | 0.3 | 0.01 | MEASURED | step_plan_s (of it rotate_s 0.00, defrag_s 0.19) |
+| after decode: token choice (GPU calls, their readbacks, host sampling) | 6.3 | 0.26 | MEASURED | token_choice_s; inside it: Engine::argmax 0.000 s, Engine::candidates 3.275 s, whole-vocabulary reads 0.000 s, host sampling 1.362 s (the last three summed over sampling threads) |
+| after decode: whole-vocabulary readback and capture at delivery | 0.0 | 0.00 | MEASURED | deliver_logits_s 0.000 + capture_s 0.000 + deliver_sample_s 0.000 (capture_topk and unchosen tokens: tests and probes, not greedy production rows) |
+| after decode: on_token callbacks (agent code) | 0.0 | 0.00 | MEASURED | callback_s (184963 calls) |
+| after decode: scheduler's per-token work and finishing jobs | 0.0 | 0.00 | MEASURED | token_process_s 0.042 (stop conditions, latency records) + finish_s 0.003 (472 jobs ended) |
+| after decode: accounts, histories, snapshots | 0.1 | 0.00 | MEASURED | post_account_s 0.041 + post_history_s 0.040 (of it snapshot_copy_s 0.001) + post_rest_s 0.002; the five rows sum to post_step_s = 6.467 |
+| scheduler: queued commands | 0.0 | 0.00 | MEASURED | cmd_s |
+| GPU idle: jobs exist but none can run | 0.0 | 0.00 | MEASURED | idle_blocked_s: scheduler asleep while jobs exist that cannot run (no seat 0.0 s, KV memory 0.0 s, paused or not admitted 0.0 s) |
+| GPU idle, no job: every live agent waits for a tool | 57.1 | 2.38 | DERIVED | timeline of tool calls (session.json trace t, dur_s) over session lives, inside [first step, last step] (part of idle_no_job_s = 96.5 s MEASURED) |
+| GPU idle, no job: before the first step | 3.6 | 0.15 | DERIVED | first_step_unix_ms - time of stats_before.json (part of idle_no_job_s = 96.5 s MEASURED) |
+| GPU idle, no job: after the last step (verifier, teardown) | 36.3 | 1.51 | DERIVED | time of stats_after.json - last_step_unix_ms (part of idle_no_job_s = 96.5 s MEASURED) |
+| GPU idle, no job: no session alive between steps | 0.0 | 0.00 | DERIVED | timeline: no session between started and ended (part of idle_no_job_s = 96.5 s MEASURED) |
+| GPU idle, no job: an agent is alive and not in a tool, yet no job is queued | -0.5 | -0.02 | DERIVED | idle_no_job_s minus the timeline rows above: tokenising, HTTP, building prompts, tool relay outside the traced time |
+| scheduler loop time under no counter | 0.1 | 0.00 | DERIVED | wall - busy_s - step_plan_s - post_step_s - cmd_s - idle_s (taking the lock, the tail of refused passes, clock skew of the stats reads) |
+| **sum** | 2399.4 | 100.00 | | |
+
+Split source: scheduler counters; the model below is for comparison only (its decode time: 1147.1 s).
+
+Attribution (scheduler counters (step kinds MEASURED, rows inside a step by row share)): decode time by estimate {'E1 rebuild-calibrated': 1147.1, 'E2 pure-decode curve': 1176.8, 'E2 scaled by clock': 1465.6}; error +-159.3 s; rows rule (not used) 546.8 s; c = 1.947 ms per prompt token; telemetry check: 0.303 of samples work without emitting tokens (estimated prefill 45.0 % of wall).
+
+Not in the split (overlapping, per agent, MEASURED): tool wait 1886.0 s, model calls 24446.4 s, rebuilds 201.9 s, session queue 4.2 s. mem_waits 0, mem_defers 0.
+
+Decoding rows per step: 9.99 time-weighted (DERIVED), 8.04 per decode step (DERIVED); 100.0 ms per step; decode alone 53.0 ms per decode step and 152.1 tok/s (DERIVED). Histogram: below.
+
+| decoding rows in a step (MEASURED) | steps | share of steps | s | share of step time |
+|---|---:|---:|---:|---:|
+| 0 | 19 | 0.1 | 22.3 | 1.0 |
+| 1 | 4165 | 18.1 | 217.1 | 9.4 |
+| 2-4 | 5490 | 23.9 | 265.3 | 11.6 |
+| 5-8 | 2042 | 8.9 | 285.9 | 12.4 |
+| 9-16 | 11248 | 49.0 | 1505.6 | 65.6 |
+| 17-32 | 0 | 0.0 | 0.0 | 0.0 |
+| 33+ | 0 | 0.0 | 0.0 | 0.0 |
+
+| wait per job (MEASURED, log buckets) | n | mean s | p50 < s | p90 < s | p99 < s | max s (server life) |
+server log lines with error/exception/nan/KV cache is full: 0
+housho-serve: 48 sequences x 65536 tokens, 44 places for sessions, listening on 127.0.0.1:8191
+housho-serve: signal 15, ledger written for 0 session(s)
+## muse_ao_p16_B2
+
+Sessions: 16. Stall, progress and compaction events: recorded.
+Stalls per session: 0.9. Prompt tokens evaluated over the job (server counter): 590178.
+
+| Session / task | Stalls | Appended notices | Rebuilds: stall | Rebuilds: budget | Rebuilds: all | Repeated actions (of commands) | Consecutive repeats | Recovery turns: median | max | Stalls not recovered | Stall after stall | Largest context | Evaluated again, tokens | share | Solved |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **job** | 14 | 13 | 1 | 7 | 8 | 148 (749) | 45 | 6.5 | 17 | 2 | 14.3 % | 48513 | 103700 | 17.6 % | 6 of 16 |
+| s1 custom-memory-heap-crash | 1 | 1 | 0 | 1 | 1 | 22 (83) | 7 | missing | missing | 1 | 0.0 % | 47376 | 14475 | 22.9 % | no |
+| s2 dna-assembly | 0 | 0 | 0 | 0 | 0 | 0 (9) | 0 | missing | missing | 0 | missing | 24246 | 0 | 0.0 % | no |
+| s3 fix-ocaml-gc | 2 | 2 | 0 | 1 | 1 | 16 (64) | 6 | 11 | 17 | 0 | 50.0 % | 47848 | 10895 | 19.8 % | yes |
+| s4 install-windows-3.11 | 1 | 1 | 0 | 1 | 1 | 7 (50) | 0 | 1 | 1 | 0 | 0.0 % | 47807 | 14987 | 25.9 % | no |
+| s5 large-scale-text-editing | 0 | 0 | 0 | 0 | 0 | 0 (10) | 0 | missing | missing | 0 | missing | 19123 | 0 | 0.0 % | yes |
+| s6 mailman | 2 | 1 | 1 | 0 | 1 | 17 (91) | 4 | 9.5 | 10 | 0 | 0.0 % | 46711 | 10620 | 17.3 % | no |
+| s7 rstan-to-pystan | 1 | 1 | 0 | 0 | 0 | 6 (41) | 5 | 8 | 8 | 0 | 0.0 % | 34830 | 0 | 0.0 % | yes |
+| s8 qemu-startup | 0 | 0 | 0 | 0 | 0 | 4 (30) | 0 | missing | missing | 0 | missing | 33508 | 0 | 0.0 % | no |
+| s9 dna-assembly | 0 | 0 | 0 | 0 | 0 | 0 (11) | 0 | missing | missing | 0 | missing | 27561 | 0 | 0.0 % | no |
+| s10 custom-memory-heap-crash | 1 | 1 | 0 | 1 | 1 | 23 (78) | 5 | 1 | 1 | 0 | 0.0 % | 48513 | 12937 | 23.2 % | no |
+| s11 install-windows-3.11 | 1 | 1 | 0 | 1 | 1 | 9 (68) | 1 | 2 | 2 | 0 | 0.0 % | 48144 | 16232 | 24.9 % | no |
+| s12 fix-ocaml-gc | 2 | 2 | 0 | 1 | 1 | 16 (64) | 6 | 11 | 17 | 0 | 50.0 % | 47848 | 12066 | 21.5 % | yes |
+| s13 large-scale-text-editing | 0 | 0 | 0 | 0 | 0 | 0 (7) | 0 | missing | missing | 0 | missing | 14130 | 0 | 0.0 % | yes |
+| s14 qemu-startup | 1 | 1 | 0 | 0 | 0 | 0 (13) | 0 | missing | missing | 1 | 0.0 % | 15283 | 0 | 0.0 % | no |
+| s15 mailman | 1 | 1 | 0 | 1 | 1 | 13 (82) | 4 | 5 | 5 | 0 | 0.0 % | 46682 | 11488 | 20.1 % | no |
+| s16 rstan-to-pystan | 1 | 1 | 0 | 0 | 0 | 15 (48) | 7 | 8 | 8 | 0 | 0.0 % | 33103 | 0 | 0.0 % | yes |
+
+Repeated action: a command identical to one of the session's previous 12 commands. Recovery: turns from a stall to the next file change or new test outcome. Share of evaluated-again tokens: job row over the server's prefill_tokens, session rows over the session's prompt tokens by kind.
+
+muse_ao_p16_B2: solved 6 of 16 ['fix-ocaml-gc', 'large-scale-text-editing', 'rstan-to-pystan']; wall 2399 s, generated 184963, 77.1 tok/s wall (80.6 busy); prompt rows 590178, evaluated again 103700 = 17.6 % of prompt rows; rows/step 9.99, 100.0 ms/step; solved per GPU-hour 13.711 (per GPU-busy hour 9.407); stalls 14, appended 13, compactions by cause {'stall': 1, 'budget': 7}; reasoning share 0.516; idle 0.043
+KV in use (79 samples): global mean 2.88 GiB peak 5.17 GiB; local mean 1.01 GiB peak 1.34 GiB; saved by sharing mean 0.45 GiB; live contexts mean 11.0 max 16
+  prefix_waits 0
+  prefix_wait_hits 0
+  prefix_wait_takeovers 0
+  prefix_wait_timeouts 0
+  prefix_wait_max_s 0.0
+  mem_defers 0
+  mem_waits 0
+muse_ao_p16_B2_stats.jsonl: 22785 steps, 2288.0 s in steps; prompt rows 590176, decode rows 184305; time charged to prompt rows 1080.1 s = 546 rows/s (1.830 ms/row); reference 1.103 ms/row = 907 rows/s
+host time up to the last launch 114.3 s (5.0 % of step time), wait for the GPU after it 2173.7 s (95.0 %)
+gap to the reference: 429.2 s (40 % of the prompt-row time)
+| kind | rows/step | position | steps | rows mean | prompt rows % | prompt time % | ms/prompt row | x ref | excess s | % of gap | enqueue ms | wait ms |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| mixed | 513+ | <32768 | 216 | 931.9 | 33.7 | 37.2 | 2.022 | 1.83 | 182.8 | 42.6 | 46.56 | 1837.94 |
+| mixed | 513+ | <16384 | 169 | 968.5 | 27.4 | 22.4 | 1.498 | 1.36 | 63.9 | 14.9 | 50.61 | 1400.28 |
+| mixed | 513+ | >=32768 | 74 | 940.7 | 11.7 | 17.5 | 2.740 | 2.48 | 112.6 | 26.2 | 46.21 | 2530.94 |
+| mixed | 513+ | <8192 | 100 | 995.7 | 16.7 | 10.1 | 1.103 | 1.00 | -0.0 | -0.0 | 48.64 | 1049.52 |
+| mixed | 129-512 | <32768 | 75 | 312.2 | 3.8 | 4.7 | 2.232 | 2.02 | 25.5 | 5.9 | 17.23 | 679.59 |
+| mixed | 129-512 | >=32768 | 35 | 312.6 | 1.8 | 2.9 | 3.016 | 2.73 | 20.2 | 4.7 | 17.23 | 925.48 |
+| mixed | 33-128 | <32768 | 57 | 67.3 | 0.5 | 0.9 | 3.216 | 2.92 | 6.7 | 1.6 | 7.59 | 208.76 |
+| mixed | 129-512 | <16384 | 20 | 284.2 | 0.9 | 0.9 | 1.733 | 1.57 | 3.4 | 0.8 | 15.56 | 476.88 |
+| prefill | 513+ | >=32768 | 3 | 999.3 | 0.5 | 0.8 | 2.904 | 2.63 | 5.4 | 1.3 | 45.86 | 2856.11 |
+| prefill | 513+ | <32768 | 5 | 1024.0 | 0.9 | 0.8 | 1.637 | 1.48 | 2.7 | 0.6 | 38.59 | 1637.41 |
+| mixed | 129-512 | <8192 | 18 | 346.3 | 1.0 | 0.7 | 1.227 | 1.11 | 0.7 | 0.2 | 20.23 | 404.73 |
+| mixed | 33-128 | >=32768 | 24 | 60.5 | 0.2 | 0.4 | 3.846 | 3.49 | 3.3 | 0.8 | 7.76 | 224.93 |
+| prefill | 129-512 | >=32768 | 3 | 298.7 | 0.2 | 0.2 | 2.504 | 2.27 | 1.3 | 0.3 | 15.15 | 732.86 |
+| prefill | 513+ | <2048 | 2 | 1024.0 | 0.3 | 0.1 | 0.587 | 0.53 | -1.1 | -0.2 | 36.45 | 564.35 |
+| mixed | 33-128 | <16384 | 7 | 74.0 | 0.1 | 0.1 | 2.357 | 2.14 | 0.5 | 0.1 | 8.64 | 165.77 |
+| prefill | 129-512 | <32768 | 2 | 240.5 | 0.1 | 0.1 | 1.698 | 1.54 | 0.3 | 0.1 | 11.68 | 396.59 |
+| mixed | 33-128 | <8192 | 7 | 74.0 | 0.1 | 0.1 | 1.399 | 1.27 | 0.1 | 0.0 | 6.73 | 96.79 |
+| prefill | 129-512 | <8192 | 2 | 311.5 | 0.1 | 0.0 | 0.751 | 0.68 | -0.2 | -0.1 | 102.67 | 131.25 |
+| mixed | 9-32 | <32768 | 11 | 17.9 | 0.0 | 0.0 | 4.618 | 4.19 | 0.3 | 0.1 | 5.87 | 76.83 |
+trials 16, solved 6, exceptions {'AgentTimeoutError': 10}
+task completion time s: p50 1800 p95 2245 max 2360; per-agent generated tok/s: p50 7.08 p95 8.48 min 5.39 max 8.91; Jain index of the per-agent rate 0.980
+agent time-outs 10 of 16 (62 %)
+host (83 samples, 24 cores): loadavg(1m) mean 4.1 max 16.2; CPU idle mean 85 % min 34 %; memory available min 106.0 GB; containers max 17
+no anomaly by these checks
+end 2026-12-27T03:54:22+09:00 gpu 76, 1410 MHz, 427 MiB

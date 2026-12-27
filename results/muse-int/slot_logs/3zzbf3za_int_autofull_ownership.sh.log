@@ -1,0 +1,333 @@
+start 2026-12-27T08:50:34+09:00 gpu 80, 1410 MHz, 427 MiB
+358ba6a620a0c61f885e95ca139888a2e15b570c0976b8db115956ab7a4dc87c  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/prefix_wait_test.v30
+cooled: 68, 1410 MHz, 427 MiB
+=== (a) case list, defaults, 128 rows per pass
+  reference (switch off): prompt tokens evaluated 39694 of 39694 submitted, wall 32.122 s
+    ok   reference ends
+  share
+    evaluated 3469 (once: 3469), waits 15, from the snapshot 15, takeovers 0, wait mean 1.9434 s max 1.9438 s, wall 3.508 s
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   the prefix was evaluated exactly once
+    ok   n-1 started from the snapshot; every one that waited is among them
+    ok   n_prompt_cached = prefix for each of them
+    ok   the prefix is held n+1 times and stored once
+    ok   nothing is held after the last sharer and the snapshot are gone
+    ok   the backend's pool is back to where it started
+  cancel (the creator, inside the prefix)
+    evaluated 3661, waits 15, from the snapshot 14, takeovers 1, wait max 2.1358 s, creator: cancelled, 0 tokens
+    ok   every context ends
+    ok   every other reply equal to the reference
+    ok   the creator ended as cancelled
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  release (the creator, inside the prefix)
+    evaluated 3661, waits 15, from the snapshot 14, takeovers 1, wait max 2.2305 s, creator: cancelled, 0 tokens
+    ok   every context ends
+    ok   every other reply equal to the reference
+    ok   the creator ended as cancelled
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  pause (the creator, inside the prefix)
+    evaluated 5884, waits 15, from the snapshot 14, takeovers 1, wait max 2.3599 s, creator: max_tokens, 16 tokens
+    ok   every context ends
+    ok   every reply equal to the reference (the creator's too, after resume)
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  timeout (HOUSHO_PREFIX_WAIT_MAX_S shorter than the prefix takes)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   waiters went on alone
+    ok   every wait ended as a timeout, a hit or a takeover
+    ok   nothing is held at the end
+  timeout with HOUSHO_PREFIX_WAIT_PROGRESS=1 (the same short bound, but the creator keeps advancing)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   nobody gave up: every waiter started from the snapshot
+    ok   the prefix was evaluated exactly once
+    ok   nothing is held at the end
+  progress bound, creator cancelled (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    evaluated 3661, waits 15, hits 14, takeovers 1, timeouts 0, wait max 2.6578 s
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  progress bound, creator released (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    evaluated 3661, waits 15, hits 14, takeovers 1, timeouts 0, wait max 2.6583 s
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  progress bound, creator stalled (paused) (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    evaluated 5884, waits 15, hits 14, takeovers 1, timeouts 0, wait max 2.6679 s
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  ownership (virtual clock): creator advances, bound 5 pscheduler: row selection: decode batch 128, step budget 0 ms, max wait 10 s, cost 26 + 0.61 * rows + 0.036 * kpos
+    evaluated 3469 (prefix 2415, once = 3469), waits 15, hits 15, takeovers 0, handovers 0, timeouts 0, stale reports 0
+    ok   every reply equal to the reference
+    ok   nobody gives up on a creator that advances, and the right does not move
+    ok   the prefix was evaluated exactly once
+  ownership (virtual clock): creator cancelled after the waiters have waited longer than the bound
+    evaluated 4813 (prefix 2415, once = 3469), waits 15, hits 14, takeovers 1, handovers 0, timeouts 0, stale reports 0
+    ok   every other reply equal to the reference
+    ok   the creation right moved to exactly one waiter
+    ok   no waiter gave up behind the new creator (its progress counts from the takeover)
+    ok   the prefix was evaluated at most twice (the cancelled part and the takeover)
+    ok   nothing is held at the end
+  ownership (virtual clock): creator STANDS STILL (injected stall, stays admitted)
+    evaluated 5884 (prefix 2415, once = 3469), waits 15, hits 14, takeovers 1, handovers 1, timeouts 0, stale reports 0
+    ok   every reply equal to the reference (the stalled creator's too, once it goes on)
+    ok   the creation right was handed over exactly once
+    ok   no waiter went on alone: all but the new creator kept waiting
+    ok   every other waiter started from the new creator's snapshot
+    ok   the prefix was evaluated at most twice (the stalled creator and the new one)
+    ok   nothing is held at the end
+  ownership (virtual clock): every waiter cancelled; then creator and every waiter cancelled
+    evaluated 2479 (prefix 2415, once = 3469), waits 15, hits 0, takeovers 0, handovers 0, timeouts 0, stale reports 0
+    ok   the waiters end as cancelled, the creator finishes its own job with the reference reply
+    ok   nothing but the creator's own prompt was evaluated
+    evaluated 1408 (prefix 2415, once = 3469), waits 15, hits 0, takeovers 0, handovers 0, timeouts 0, stale reports 0
+    ok   all cancelled
+    ok   the evaluation of the prefix stopped (fewer rows than the prefix has)
+    ok   nothing is held at the end
+  nopark (no snapshot can be parked)
+    evaluated 39694, waits 15, park failed 16, went on unshared 14, takeovers 0, wall 41.724 s (switch off 40.965 s)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   the prefix was not evaluated one context after another (wall as with the switch off)
+    ok   the waiters went on together
+    ok   nothing is held at the end
+  tokens (same length, one token different)
+    ok   every reply equal to the same load with the switch off
+    ok   two creators: each prefix evaluated once, none shared across
+    ok   the first context of each group evaluated its own prefix
+  offset (the same tokens, not at position 0)
+    evaluated 20053 (switch off 20053), waits 0
+    ok   every reply equal to the same load with the switch off
+    ok   nobody waited, every context evaluated its tokens itself
+  nested (one group snapshots the prefix, the other its first half)
+    evaluated 14336 of 39690 submitted (switch off 39690), waits 14, from a snapshot 14, takeovers 0
+    ok   every reply equal to the same load with the switch off
+    ok   not more evaluated than with the switch off
+    ok   nothing is held at the end
+case scope: two scopes, the same prompts
+    ok   sequential: all replies equal
+    ok   the second context of each scope starts from its scope's snapshot, the first of each scope from nothing
+    ok   the prefix is evaluated once per scope (3 times)
+    ok   three snapshot hits
+    ok   the first context of scopes 2 and 3 matched another scope's snapshot and was refused
+    ok   single flight: all replies equal
+    ok   the second context of each scope starts from its scope's snapshot, the first of each scope from nothing
+    ok   the prefix is evaluated once per scope (3 times)
+    ok   three snapshot hits
+    ok   one waiter per scope, each served by its own scope's creator
+case auto lcp: two groups whose declared prefixes begin with the same tokens, two scopes
+    ok   reference: every prompt evaluated in full
+    ok   nothing is held at the end
+    switch off: evaluated 11378, auto waits 0, auto parks 0, waits 5, hits 5, scope denied 0 (common beginning 2415 of 3622)
+    ok   switch off: every reply equal to the reference
+    ok   switch off: each declared prefix once per scope (3 times), nothing automatic
+    ok   nothing is held at the end
+    switch on: evaluated 8963, auto waits 3, auto parks 1, waits 6, hits 5, scope denied 0 (common beginning 2415 of 3622)
+    ok   switch on: every reply equal to the reference
+    ok   switch on: the common beginning is evaluated once in scope 0 and once in scope 11, the rest as before
+    ok   one undeclared snapshot; the three contexts of the other group were held for it
+    ok   nobody gave up
+    ok   nothing is held at the end
+case auto full: no boundary declared (same prompts as above)
+    together: evaluated 8963 (trie 8963, in full 29488), undeclared 8, auto waits 6, auto parks 4, snapshot hits 6, last context 0 rows
+    ok   every reply equal to the reference
+    ok   every distinct beginning of a scope evaluated once (the token trie), the scopes apart
+    ok   nobody gave up
+    ok   nothing is held at the end
+    arriving in three waves: evaluated 12585 (trie 12585, in full 29488), undeclared 8, auto waits 4, auto parks 4, snapshot hits 5, last context 64 rows
+    ok   every reply equal to the reference
+    ok   the first context alone in full, the second wave as one trie, the scopes apart
+    ok   the context added last started from a snapshot parked for its group in the second wave (beyond the common beginning of the groups)
+    ok   nobody gave up
+    ok   nothing is held at the end
+PREFIX_WAIT_TEST ALL PASS
+(a) exit 0 gpu 83, 1410 MHz, 427 MiB
+cooled: 68, 1410 MHz, 427 MiB
+=== (b) the same with HOUSHO_PREFIX_AUTO_FULL=1 in the environment (three switch-off row-count checks expected to FAIL, see the header)
+  reference (switch off): prompt tokens evaluated 39694 of 39694 submitted, wall 32.143 s
+    ok   reference ends
+  share
+    evaluated 3469 (once: 3469), waits 15, from the snapshot 15, takeovers 0, wait mean 1.9437 s max 1.9441 s, wall 3.510 s
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   the prefix was evaluated exactly once
+    ok   n-1 started from the snapshot; every one that waited is among them
+    ok   n_prompt_cached = prefix for each of them
+    ok   the prefix is held n+1 times and stored once
+    ok   nothing is held after the last sharer and the snapshot are gone
+    ok   the backend's pool is back to where it started
+  cancel (the creator, inside the prefix)
+    evaluated 3661, waits 15, from the snapshot 14, takeovers 1, wait max 2.2064 s, creator: cancelled, 0 tokens
+    ok   every context ends
+    ok   every other reply equal to the reference
+    ok   the creator ended as cancelled
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  release (the creator, inside the prefix)
+    evaluated 3661, waits 15, from the snapshot 14, takeovers 1, wait max 2.3158 s, creator: cancelled, 0 tokens
+    ok   every context ends
+    ok   every other reply equal to the reference
+    ok   the creator ended as cancelled
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  pause (the creator, inside the prefix)
+    evaluated 5884, waits 15, from the snapshot 14, takeovers 1, wait max 2.3785 s, creator: max_tokens, 16 tokens
+    ok   every context ends
+    ok   every reply equal to the reference (the creator's too, after resume)
+    ok   a waiter took over
+    ok   the others started from the second creator's snapshot
+    ok   the prefix was evaluated at most twice (once in part)
+    ok   nothing is held at the end
+  timeout (HOUSHO_PREFIX_WAIT_MAX_S shorter than the prefix takes)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   waiters went on alone
+    ok   every wait ended as a timeout, a hit or a takeover
+    ok   nothing is held at the end
+  timeout with HOUSHO_PREFIX_WAIT_PROGRESS=1 (the same short bound, but the creator keeps advancing)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   nobody gave up: every waiter started from the snapshot
+    ok   the prefix was evaluated exactly once
+    ok   nothing is held at the end
+  progress bound, creator cancelled (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    evaluated 3661, waits 15, hits 14, takeovers 1, timeouts 0, wait max 2.7182 s
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  progress bound, creator released (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    evaluated 3661, waits 15, hits 14, takeovers 1, timeouts 0, wait max 2.7131 s
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  progress bound, creator stalled (paused) (HOUSHO_PREFIX_WAIT_PROGRESS=1, the short bound)
+    evaluated 5884, waits 15, hits 14, takeovers 1, timeouts 0, wait max 2.7176 s
+    ok   every context ends
+    ok   every reply that was produced equals the reference
+    ok   a waiter took over from the creator that left or stood still
+    ok   nobody gave up behind the new creator (it advances; its progress counts from the takeover)
+    ok   the prefix was evaluated at most three times (the creator's part, the takeover, the resumed creator)
+    ok   every wait ended
+    ok   nothing is held at the end
+  ownership (virtual clock): creator advances, bound 5 pscheduler: row selection: decode batch 128, step budget 0 ms, max wait 10 s, cost 26 + 0.61 * rows + 0.036 * kpos
+    evaluated 3469 (prefix 2415, once = 3469), waits 15, hits 15, takeovers 0, handovers 0, timeouts 0, stale reports 0
+    ok   every reply equal to the reference
+    ok   nobody gives up on a creator that advances, and the right does not move
+    ok   the prefix was evaluated exactly once
+  ownership (virtual clock): creator cancelled after the waiters have waited longer than the bound
+    evaluated 4813 (prefix 2415, once = 3469), waits 15, hits 14, takeovers 1, handovers 0, timeouts 0, stale reports 0
+    ok   every other reply equal to the reference
+    ok   the creation right moved to exactly one waiter
+    ok   no waiter gave up behind the new creator (its progress counts from the takeover)
+    ok   the prefix was evaluated at most twice (the cancelled part and the takeover)
+    ok   nothing is held at the end
+  ownership (virtual clock): creator STANDS STILL (injected stall, stays admitted)
+    evaluated 5884 (prefix 2415, once = 3469), waits 15, hits 14, takeovers 1, handovers 1, timeouts 0, stale reports 0
+    ok   every reply equal to the reference (the stalled creator's too, once it goes on)
+    ok   the creation right was handed over exactly once
+    ok   no waiter went on alone: all but the new creator kept waiting
+    ok   every other waiter started from the new creator's snapshot
+    ok   the prefix was evaluated at most twice (the stalled creator and the new one)
+    ok   nothing is held at the end
+  ownership (virtual clock): every waiter cancelled; then creator and every waiter cancelled
+    evaluated 2479 (prefix 2415, once = 3469), waits 15, hits 0, takeovers 0, handovers 0, timeouts 0, stale reports 0
+    ok   the waiters end as cancelled, the creator finishes its own job with the reference reply
+    ok   nothing but the creator's own prompt was evaluated
+    evaluated 1408 (prefix 2415, once = 3469), waits 15, hits 0, takeovers 0, handovers 0, timeouts 0, stale reports 0
+    ok   all cancelled
+    ok   the evaluation of the prefix stopped (fewer rows than the prefix has)
+    ok   nothing is held at the end
+  nopark (no snapshot can be parked)
+    evaluated 39694, waits 15, park failed 16, went on unshared 14, takeovers 0, wall 41.239 s (switch off 41.458 s)
+    ok   every context ends
+    ok   every reply equal to the reference
+    ok   the prefix was not evaluated one context after another (wall as with the switch off)
+    ok   the waiters went on together
+    ok   nothing is held at the end
+  tokens (same length, one token different)
+    ok   every reply equal to the same load with the switch off
+    FAIL two creators: each prefix evaluated once, none shared across
+    FAIL the first context of each group evaluated its own prefix
+  offset (the same tokens, not at position 0)
+    evaluated 20053 (switch off 20053), waits 0
+    ok   every reply equal to the same load with the switch off
+    ok   nobody waited, every context evaluated its tokens itself
+  nested (one group snapshots the prefix, the other its first half)
+    evaluated 14336 of 39690 submitted (switch off 39690), waits 14, from a snapshot 14, takeovers 0
+    ok   every reply equal to the same load with the switch off
+    ok   not more evaluated than with the switch off
+    ok   nothing is held at the end
+case scope: two scopes, the same prompts
+    ok   sequential: all replies equal
+    ok   the second context of each scope starts from its scope's snapshot, the first of each scope from nothing
+    ok   the prefix is evaluated once per scope (3 times)
+    ok   three snapshot hits
+    ok   the first context of scopes 2 and 3 matched another scope's snapshot and was refused
+    ok   single flight: all replies equal
+    ok   the second context of each scope starts from its scope's snapshot, the first of each scope from nothing
+    ok   the prefix is evaluated once per scope (3 times)
+    ok   three snapshot hits
+    ok   one waiter per scope, each served by its own scope's creator
+case auto lcp: two groups whose declared prefixes begin with the same tokens, two scopes
+    ok   reference: every prompt evaluated in full
+    ok   nothing is held at the end
+    switch off: evaluated 8963, auto waits 3, auto parks 1, waits 6, hits 5, scope denied 0 (common beginning 2415 of 3622)
+    ok   switch off: every reply equal to the reference
+    FAIL switch off: each declared prefix once per scope (3 times), nothing automatic
+    ok   nothing is held at the end
+    switch on: evaluated 8963, auto waits 3, auto parks 1, waits 6, hits 5, scope denied 0 (common beginning 2415 of 3622)
+    ok   switch on: every reply equal to the reference
+    ok   switch on: the common beginning is evaluated once in scope 0 and once in scope 11, the rest as before
+    ok   one undeclared snapshot; the three contexts of the other group were held for it
+    ok   nobody gave up
+    ok   nothing is held at the end
+case auto full: no boundary declared (same prompts as above)
+    together: evaluated 8963 (trie 8963, in full 29488), undeclared 8, auto waits 6, auto parks 4, snapshot hits 6, last context 0 rows
+    ok   every reply equal to the reference
+    ok   every distinct beginning of a scope evaluated once (the token trie), the scopes apart
+    ok   nobody gave up
+    ok   nothing is held at the end
+    arriving in three waves: evaluated 12585 (trie 12585, in full 29488), undeclared 8, auto waits 4, auto parks 4, snapshot hits 5, last context 64 rows
+    ok   every reply equal to the reference
+    ok   the first context alone in full, the second wave as one trie, the scopes apart
+    ok   the context added last started from a snapshot parked for its group in the second wave (beyond the common beginning of the groups)
+    ok   nobody gave up
+    ok   nothing is held at the end
+PREFIX_WAIT_TEST FAILED (3)
+(b) exit 1 gpu 83, 1410 MHz, 427 MiB
+end 2026-12-27T09:09:22+09:00 gpu 83, 1410 MHz, 427 MiB

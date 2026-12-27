@@ -26,11 +26,11 @@ HOT. ONE run each unless stated. Logs `results/muse-int/`, slot scripts `scripts
 | `HOUSHO_DECODE_BATCH` (alias `HOUSHO_DECODE_ROWS_MAX`) | 0 | cap on decoding rows per step; other policies: `docs/muse-scheduler.md` |
 
 tc + fast is the default because it passed section 3. The ring became the default on 2026-12-25 after every identity
-check of section 3 passed (validation re-run on that default, `3r0`: passed, logits byte-identical to ring off). `HOUSHO_PREFIX_WAIT=1` (default 0): agents
+check of section 3 passed (validation re-run on that default, `3r0`: passed, logits byte-identical to ring off). `HOUSHO_PREFIX_WAIT` (default 1 for Muse since 12-25; `HOUSHO_PREFIX_AUTO_LCP` default 1 since 12-27): agents
 submitted together wait for the shared-prefix snapshot. `HOUSHO_MUSE_ATTN_WS_MB=auto`: workspace from the configuration.
 Step-graph capture (`HOUSHO_GRAPH`) is NOT wired for `MuseGpu`; nothing was built: not verified.
 
-## 3. Numerical status against reference B (limits unchanged; run `30_int_core`, tc + fast, FP16 K/V)
+## 3. Numerical status against reference B (limits unchanged; run `30_int_core`, tc + fast, FP16 K/V) - reference B computes RoPE in float32 (up to 0.32 logit off on long prompts: maxima < 0.4 there are not engine error)
 
 | prompt | mean abs dlogit (limit 0.015) | max abs dlogit (limit) | top-1 (limit 99.5 %) | verdict |
 |---|---:|---:|---:|---|
@@ -183,7 +183,7 @@ once (first prompt 6,214 tokens, then 8 turns of 200 generated + 50 tool tokens)
 - **Logical and physical rates are separate columns** (`scripts/throughput_columns.py`, `/v1/stats` `sharing`).
   16 agents at 48,000 (`3u`): physical prefill 267 rows/s, logical prefill 301 tok/s, decode 74.0 tok/s (logical =
   physical: no forward sharing exists), dedup ratio 0.11, 1 prefix construction, 35 reuses.
-- **Single flight (`HOUSHO_PREFIX_WAIT=1`, still default off), GPU-verified** (`results/muse-int/singleflight/`):
+- **Single flight (`HOUSHO_PREFIX_WAIT`, default on since 12-25), GPU-verified** (`results/muse-int/singleflight/`):
   cases pass (creator cancelled / released / paused, time-out, no snapshot, one token different, offset, nested);
   grid 2K / 3,160 / 8K / 16K / 32K x 1-256 contexts: the prefix evaluated once in every cell, replies equal to
   uncached where an uncached run exists (column `uncached_run`). 32K x 256: 49,662 of 8.4 M rows evaluated. One
@@ -195,6 +195,6 @@ once (first prompt 6,214 tokens, then 8 turns of 200 generated + 50 tool tokens)
   positions past 2,048 (0.21 -> 0.54-1.04 ms per row). Launch latency and gaps: 3.0-3.5 % of a small decode step.
 - **Duplication census** (`docs/muse-duplication-census.md`): stall rebuilds are the largest remaining duplicate
   (70-91 % of rows again at 48,000); tool output is 60 % of prompt rows. Startup precomputation: not built (2 s).
-- **Cooperative workload** (`results/coop/`, apart from Terminal-Bench): 42 single-run cells, all PROVISIONAL;
-  3 x repeats with identical prompts running (PROTOCOL addendum 2). Queued: single-flight checks, three-level cell,
-  real-agent on / off, budget sweep, append-only, output by reference, tiers A/B. Not started: agents above 16.
+- **Cooperative workload** (`results/coop/README.md`, apart from Terminal-Bench): 54 repeat runs, independent / fork
+  wall 1.6-7.2 x at equal replies; three-level cell 15.8 x. **Single flight is the Muse default** (tag
+  `muse-singleflight-default-20261225`). Running: on / off in real agents, precision pilot; then budget sweep.

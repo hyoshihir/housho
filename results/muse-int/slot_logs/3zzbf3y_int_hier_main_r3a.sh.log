@@ -1,0 +1,19 @@
+start 2026-12-27T08:13:57+09:00 gpu 83, 1410 MHz, 427 MiB, 121.03 W
+3cf1430ec807490e06091c04721ac5131ce9e4d63e3b858af9b74e23b6ac783b  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/hier_bench.v24
+r3_centre_auto: cooled: 68, 1410 MHz, 427 MiB, 92.27 W
+HIER tree arm auto levels [2048,8192,4096] branch [1,1,2] workers 32 private 0 | rows 29854 of 464704 logical (dedup 0.936) | preload 0.00 s, fork 0.0002 s, release 0.0001 s, all started 26.75 s, wall 46.1 s | generated 8192, completed 32 of 32, errors 0 | done p50 46.1 p95 46.1 s, own p50 20.8 p95 20.8 s | kv positions 39296 | replies hash 700a90b3ecca5a02 | released: cells 0, pool back yes | global 0.523 GB in use, 6.16 GB saved, share 0.922 | local 0.578 GB in use, 2.29 GB saved, share 0.799
+r3_centre_auto: exit 0 2026-12-27T08:16:35+09:00 gpu 82, 1410 MHz, 427 MiB, 126.73 W
+r3_centre_auto: GPU under load (9 samples of 5 s): temperature 74-85 C, clock min 1305 mean 1343 MHz, power mean 291 max 316 W, throttle reasons 0x0000000000000000 0x0000000000000004 0x0000000000000020
+r3_centre_uncached: cooled: 68, 1410 MHz, 427 MiB, 91.59 W
+HIER tree arm uncached levels [2048,8192,4096] branch [1,1,2] workers 32 private 0 | rows 464704 of 464704 logical (dedup 0.000) | preload 0.00 s, fork 0.0001 s, release 0.0002 s, all started 548.61 s, wall 570.6 s | generated 8192, completed 32 of 32, errors 0 | done p50 569.7 p95 569.7 s, own p50 569.1 p95 569.1 s | kv positions 473088 | replies hash 700a90b3ecca5a02 | released: cells 0, pool back yes | global 6.298 GB in use, 0.00 GB saved, share 0.000 | local 2.699 GB in use, 0.00 GB saved, share 0.000
+r3_centre_uncached: exit 0 2026-12-27T08:27:49+09:00 gpu 83, 1410 MHz, 427 MiB, 124.88 W
+r3_centre_uncached: GPU under load (113 samples of 5 s): temperature 74-85 C, clock min 810 mean 992 MHz, power mean 192 max 305 W, throttle reasons 0x0000000000000004 0x0000000000000020
+r3_centre_hier: cooled: 68, 1410 MHz, 427 MiB, 92.56 W
+HIER tree arm hier levels [2048,8192,4096] branch [1,1,2] workers 32 private 0 | rows 19455 of 464704 logical (dedup 0.958) | preload 17.20 s, fork 0.0104 s, release 0.0002 s, all started 18.30 s, wall 37.1 s | generated 8192, completed 32 of 32, errors 0 | done p50 37.1 p95 37.1 s, own p50 19.8 p95 19.8 s | kv positions 29056 | replies hash 700a90b3ecca5a02 | released: cells 0, pool back yes | global 0.387 GB in use, 6.47 GB saved, share 0.944 | local 0.746 GB in use, 2.29 GB saved, share 0.754
+r3_centre_hier: exit 0 2026-12-27T08:30:18+09:00 gpu 81, 1410 MHz, 427 MiB, 121.64 W
+r3_centre_hier: GPU under load (7 samples of 5 s): temperature 74-84 C, clock min 1305 mean 1361 MHz, power mean 294 max 325 W, throttle reasons 0x0000000000000000 0x0000000000000004
+r3_centre_flat: cooled: 68, 1410 MHz, 427 MiB, 92.57 W
+HIER tree arm flat levels [2048,8192,4096] branch [1,1,2] workers 32 private 0 | rows 396287 of 464704 logical (dedup 0.147) | preload 1.34 s, fork 0.0018 s, release 0.0002 s, all started 478.88 s, wall 499.4 s | generated 8192, completed 32 of 32, errors 0 | done p50 497.3 p95 499.4 s, own p50 495.2 p95 497.3 s | kv positions 405696 | replies hash 700a90b3ecca5a02 | released: cells 0, pool back yes | global 5.401 GB in use, 0.93 GB saved, share 0.146 | local 2.783 GB in use, 0.00 GB saved, share 0.000
+r3_centre_flat: exit 0 2026-12-27T08:40:10+09:00 gpu 83, 1410 MHz, 427 MiB, 128.80 W
+r3_centre_flat: GPU under load (99 samples of 5 s): temperature 74-85 C, clock min 855 mean 1022 MHz, power mean 198 max 316 W, throttle reasons 0x0000000000000004 0x0000000000000020
+end 2026-12-27T08:40:10+09:00 gpu 83, 1410 MHz, 427 MiB, 122.14 W

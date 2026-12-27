@@ -2739,10 +2739,12 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     // and only what follows is evaluated. A log that has grown past a fifth of the budget starts again from its
     // newer half: one full evaluation, then append-only again.
     std::string stable;
+    bool log_restarted = false;                                  // (event log only)
     if (cfg_.stable_prefix) {
         log_ += log_new_;
         log_new_.clear();
         if ((long) log_.size() > (long) cfg_.context_budget * 3 / 5) {
+            log_restarted = true;
             size_t h = log_.find('\n', log_.size() / 2);
             log_ = "- (older steps are in memory)\n" + (h == std::string::npos ? std::string() : log_.substr(h + 1));
         }
@@ -2781,6 +2783,7 @@ void Agent::compact(const std::string & task, const std::string & notice) {
         if (!b.empty()) body += "\n\n# Your workers (the runtime tracks them and delivers their results to you)\n" + b;
     }
     if (!notice.empty()) body += "\n\n# Runtime notice\n" + notice;
+    const size_t state_chars = body.size();                      // requests, notes, pins, files, workers, notice (event log only)
     if (cfg_.file_pages || cfg_.working_memory) {
         const auto tp = Clock::now();
         // Thrashing: most reads since the last compaction fetched again what that compaction had paged out. The
@@ -2855,7 +2858,13 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     res_.compactions++;
     emit_event("compaction", std::string("\"reason\":\"") + (notice.empty() ? "budget" : "stall") + "\",\"evaluated\":" + std::to_string(r.n_prompt - r.n_prompt_cached) +
                ",\"reused\":" + std::to_string(r.n_prompt_cached) + ",\"context_len_before\":" + std::to_string(ev_len_) +
-               ",\"context_len_after\":" + std::to_string(n_sys + (int) rest.size()) + ",\"context_budget\":" + std::to_string(cfg_.context_budget));
+               ",\"context_len_after\":" + std::to_string(n_sys + (int) rest.size()) + ",\"context_budget\":" + std::to_string(cfg_.context_budget) +
+               // parts of the rebuilt prompt (logging only): tokens of the system prompt, of the declared stable part and of
+               // what follows it; characters of the stable text, of the runtime state, of working memory + pages, of the digest
+               ",\"n_sys\":" + std::to_string(n_sys) + ",\"n_stable\":" + std::to_string(n_stable) + ",\"n_volatile\":" + std::to_string((int) rest.size() - n_stable) +
+               ",\"stable_chars\":" + std::to_string(stable.size()) + ",\"state_chars\":" + std::to_string(state_chars) +
+               ",\"notice_chars\":" + std::to_string(notice.size()) + ",\"memory_chars\":" + std::to_string(wm_chars - state_chars) +
+               ",\"digest_chars\":" + std::to_string(body.size() - wm_chars) + ",\"log_restarted\":" + (log_restarted ? "true" : "false"));
     ev_len_ = n_sys + (int) rest.size();
     ev_len_max_ = std::max(ev_len_max_, ev_len_);
     pc_tool_ = pc_mem_ = pc_fork_ = pc_init_ = 0;                // what was pending is part of the rebuilt context now

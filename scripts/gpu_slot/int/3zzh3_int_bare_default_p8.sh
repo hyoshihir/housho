@@ -1,4 +1,5 @@
 #!/bin/bash
+export HOUSHO_PREFIX_AUTO_LCP=0   # series started before the default change of 2026-12-27: old setting pinned (PROTOCOL addendum 10)
 # muse-int with origin/main merged (Muse is the default model), REAL AGENTS (development measurement, not an official
 # score): the BARE DEFAULTS. housho-serve is started WITHOUT --model and without --ctx-per-seq; the sessions name no
 # context budget, compact_target or stable_prefix (the server's defaults: Muse 48,000). Only token_budget 20,000 is set,

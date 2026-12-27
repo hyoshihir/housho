@@ -1,0 +1,61 @@
+start 2026-12-27T05:59:15+09:00 gpu 81, 1410 MHz, 427 MiB, 118.09 W
+86d2243ce423874834b8cdcd3c3c5d50ba6fd8ea0ee1a0ec6f8fdc38ab1685e5  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/hier_bench.v26
+dynamic3_check: cooled: 68, 1410 MHz, 427 MiB, 92.27 W
+HIER dynamic
+  step 1: root, group A, 4 workers
+    ok   root evaluated
+    ok   group A evaluated on a fork of the root
+  step 2: group B created while A generates
+    ok   group B evaluated on a fork of the root while group A runs
+  step 3: A3 cancelled
+    ok   the cancelled worker ended (cancelled)
+  step 4: the root is released while its descendants live
+    ok   releasing the root frees nothing that a descendant holds (cells in use not fewer, the groups keep their histories)
+  step 5: group C forked from the state of worker A0; then group A ends
+    ok   group C evaluated on a fork of worker A0 after its turn
+    cells in use 8439 -> 8097 after group A ended (C still holds A0's 4410 positions)
+    ok   the end of group A frees the positions only its other workers held
+    ok   group C still has its whole history after its parent chain is gone
+  step 6: declared prefix, snapshot reuse
+    ok   the second context with the declared prefix started from the parked snapshot
+  step 7: everything ends
+    ok   no cell is held after the last release
+    ok   the backend's pool is back to where it started
+    ok   no K/V page is referenced in either pool
+    ok   GPU bytes in use fell when group A ended
+  identity against uncached evaluation (greedy)
+    ok   replies equal to uncached evaluation: 11 of 11
+    ok   nothing is held after the reference runs either (no cell, no referenced K/V page)
+HIER dynamic: ALL PASS (0 checks failed), 11 of 11 replies equal to uncached, cells 8439 -> 8097 at the end of group A, wall 19.1 s
+dynamic3_check: exit 0 2026-12-27T06:02:28+09:00 gpu 83, 1410 MHz, 427 MiB, 124.88 W
+dynamic3_check: GPU under load (20 samples of 5 s): temperature 73-85 C, clock min 735 mean 1174 MHz, power mean 231 max 305 W, throttle reasons 0x0000000000000000 0x0000000000000004 0x0000000000000020
+dynamic3_plain: cooled: 68, 1410 MHz, 427 MiB, 92.46 W
+HIER dynamic
+  step 1: root, group A, 4 workers
+    ok   root evaluated
+    ok   group A evaluated on a fork of the root
+  step 2: group B created while A generates
+    ok   group B evaluated on a fork of the root while group A runs
+  step 3: A3 cancelled
+    ok   the cancelled worker ended (cancelled)
+  step 4: the root is released while its descendants live
+    ok   releasing the root frees nothing that a descendant holds (cells in use not fewer, the groups keep their histories)
+  step 5: group C forked from the state of worker A0; then group A ends
+    ok   group C evaluated on a fork of worker A0 after its turn
+    cells in use 8439 -> 8097 after group A ended (C still holds A0's 4410 positions)
+    ok   the end of group A frees the positions only its other workers held
+    ok   group C still has its whole history after its parent chain is gone
+  step 6: declared prefix, snapshot reuse
+    ok   the second context with the declared prefix started from the parked snapshot
+  step 7: everything ends
+    ok   no cell is held after the last release
+    ok   the backend's pool is back to where it started
+    ok   no K/V page is referenced in either pool
+    ok   GPU bytes in use fell when group A ended
+  identity against uncached evaluation (greedy)
+    ok   replies equal to uncached evaluation: 11 of 11
+    ok   nothing is held after the reference runs either (no cell, no referenced K/V page)
+HIER dynamic: ALL PASS (0 checks failed), 11 of 11 replies equal to uncached, cells 8439 -> 8097 at the end of group A, wall 19.1 s
+dynamic3_plain: exit 0 2026-12-27T06:05:58+09:00 gpu 83, 1410 MHz, 427 MiB, 127.14 W
+dynamic3_plain: GPU under load (19 samples of 5 s): temperature 73-85 C, clock min 810 mean 1228 MHz, power mean 239 max 303 W, throttle reasons 0x0000000000000000 0x0000000000000004 0x0000000000000020
+end 2026-12-27T06:05:58+09:00 gpu 83, 1410 MHz, 427 MiB, 124.09 W

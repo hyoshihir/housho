@@ -193,6 +193,11 @@ def survey(job, dump):
         tot['rows'] += sum(int(t.get('prompt', 0)) - int(t.get('prompt_cached', 0)) for t in turns)
         tot['calls'] += len(calls)
         in_stall = set()
+        first_cmd = {}                                   # first time a command text was issued in the session
+        for c in calls:
+            first_cmd.setdefault(norm(c['command']), float(c['t']))
+        rebuild_rows = {int(e.get('turn', -1)): int(e.get('evaluated', 0)) for e in events if e.get('event') == 'compaction' and e.get('reason') == 'stall'}
+        chain_T, chain_turns = -1, 0                     # consecutive stall windows without hard progress (wider rule)
         for e in events:
             if e.get('event') != 'stall':
                 continue
@@ -216,6 +221,15 @@ def survey(job, dump):
             s = dict(job=os.path.basename(job.rstrip('/')), cat=cat, flags=flags, turns=len(win), gen=gen, rows=rows, gpu=gpu, calls=len(wc),
                      tool_s=sum(float(c.get('dur_s') or 0) for c in wc), wall=t_hi - t_lo, answered=e.get('answered', ''), context_len=e.get('context_len'),
                      new_share=new_share, shell_change=shell_change, first=lo == 0, think=sum(int(t.get('thinking', 0)) for t in win))
+            # wider progress rule, replayed on the recorded window (ARITHMETIC: what follows an avoided verdict is unknown)
+            hard = any(c.get('exit_code') == 0 and (shell_effects(c['command'])[0] or shell_effects(c['command'])[2]) and first_cmd[norm(c['command'])] == float(c['t']) for c in wc)
+            novel = any(c.get('exit_code') == 0 and not seen_before[id(c)] for c in wc)
+            chain_turns = (chain_turns if chain_T == lo else 0) + len(win)
+            chain_T = T
+            if hard:
+                chain_turns = 0
+            s['w_first'], s['w_hard'], s['w_novel'], s['w_chain'] = lo == 0, hard, novel, chain_turns
+            s['rebuild_rows'] = rebuild_rows.get(int(e.get('turn', 0)), 0) if e.get('answered', 'rebuild') != 'append' else 0
             stalls.append(s)
             if dump is not None:
                 dump.append((s, [(norm(c['command'])[:160], c.get('exit_code'), c.get('output_bytes'), round(float(c.get('dur_s') or 0), 1),
@@ -287,6 +301,25 @@ def main():
     w('| stalls with a shell write outside /tmp or a build / installation | %d | %d |' % (sum(1 for s in allst if s['shell_change'][0] or s['shell_change'][2]), n))
     w('| stalls with >= 70 %% never-seen outputs and no repetition flag | %d | %d |' % (sum(1 for s in allst if s['new_share'] >= 0.7 and not s['flags']), n))
     w('| 12-turn stretches counted as progressing with a write and one failure returning >= 3 times | %d | %d jobs |' % (sum(r['missed'] for r in res), len(res)))
+    w('')
+    w('| wider progress rule replayed on the recorded stalls (ARITHMETIC) | still a stall | not a stall | rebuild rows of the avoided stalls | generated tokens in their windows |')
+    w('|---|---:|---:|---:|---:|')
+    variants = [('fair start only: no verdict in the first window of a session', lambda s: not s['w_first']),
+                ('+ a new successful shell write outside /tmp or build / installation is progress', lambda s: not s['w_first'] and not s['w_hard']),
+                ('+ output never seen before is progress for at most 24 turns without other progress', lambda s: not s['w_first'] and not s['w_hard'] and (not s['w_novel'] or s['w_chain'] >= 24)),
+                ('the same, but a window with a repetition flag (same command, same file read, command not returning) stays a stall (the full rule)',
+                 lambda s: not s['w_first'] and not s['w_hard'] and (not s['w_novel'] or s['w_chain'] >= 24 or bool(s['flags'] & {'same_command', 'same_file_read', 'verify_stopped'})))]
+    for name, keep in variants:
+        k = [s for s in allst if keep(s)]
+        a = [s for s in allst if not keep(s)]
+        w('| %s | %d | %d (%.1f %%) | %d of %d | %d |' % (name, len(k), len(a), 100.0 * len(a) / max(1, n), sum(s['rebuild_rows'] for s in a), sum(s['rebuild_rows'] for s in allst), sum(s['gen'] for s in a)))
+    full = variants[-1][1]
+    w('')
+    w('| under the full rule, by mechanical category | still a stall | not a stall |')
+    w('|---|---:|---:|')
+    for c in CATS:
+        x = [s for s in allst if s['cat'] == c]
+        w('| %s | %d | %d |' % (c, sum(1 for s in x if full(s)), sum(1 for s in x if not full(s))))
     w('')
     w('| run family | jobs | sessions | stalls | stalls per session | generated in stall windows | prompt rows | GPU s (attributed) | share of GPU busy |')
     w('|---|---:|---:|---:|---:|---:|---:|---:|---:|')

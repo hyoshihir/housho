@@ -471,6 +471,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.file_prefetch = o.value("file_prefetch", false);
     ac.stall_turns = o.value("stall_turns", 0);
     ac.stall_append = o.value("stall_append", false);
+    ac.progress_wide = o.value("progress_wide", false);
     ac.thought_branches = o.value("thought_branches", 0);
     ac.branch_share_state = o.value("branch_share_state", true);
     ac.verifier_search = o.value("verifier_search", false);

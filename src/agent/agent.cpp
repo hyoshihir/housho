@@ -2481,6 +2481,39 @@ void Agent::emit_event(const char * event, const std::string & members) {
     if (rt_.config().on_event) rt_.config().on_event(id_, res_.turns, event, members);
 }
 
+// progress_wide: does a shell command write or edit a file outside /tmp, or build / install? Text rules only (the
+// same as scripts/stall_survey.py): a redirect into a file, sed -i, tee, patch, git apply; make, a compiler, a
+// package installation.
+static bool shell_changes_state(const std::string & cmd) {
+    for (const char * k : {"sed -i", "patch ", "git apply", "pip install", "pip3 install", "apt-get install", "apt install", "npm install", "cargo install",
+                           "conda install", "make", "gcc ", "g++ ", "clang", "rustc ", "javac ", "cmake ", "go build"})
+        if (cmd.find(k) != std::string::npos) return true;
+    for (size_t i = cmd.find("tee "); i != std::string::npos; i = cmd.find("tee ", i + 1))
+        if (cmd.compare(i + 4, 5, "/dev/") != 0 && cmd.compare(i + 4, 5, "/tmp/") != 0) return true;
+    for (size_t i = cmd.find('>'); i != std::string::npos; i = cmd.find('>', i + 1)) {
+        if (i > 0 && (std::isdigit((unsigned char) cmd[i - 1]) || cmd[i - 1] == '&' || cmd[i - 1] == '>')) continue;   // 2>, &>, the second of >>
+        size_t j = i + 1;
+        if (j < cmd.size() && cmd[j] == '>') ++j;
+        while (j < cmd.size() && (cmd[j] == ' ' || cmd[j] == '\'' || cmd[j] == '"')) ++j;
+        if (j >= cmd.size() || cmd[j] == '&' || cmd[j] == '$' || cmd[j] == '(') continue;
+        if (cmd.compare(j, 5, "/dev/") == 0 || cmd.compare(j, 5, "/tmp/") == 0) continue;
+        return true;
+    }
+    return false;
+}
+
+// Is the stall verdict due? Without progress_wide: stall_turns turns without a file change or a new test outcome.
+bool Agent::stall_due() const {
+    if (turns_since_progress_ < cfg_.stall_turns) return false;
+    if (!cfg_.progress_wide) return true;
+    if (res_.turns < 2 * cfg_.stall_turns) return false;                          // a fair start
+    if (turns_since_progress_ >= 2 * cfg_.stall_turns) return true;               // new output alone defers the verdict only this long
+    if (turns_since_novel_ >= cfg_.stall_turns) return true;                      // nothing new was seen either
+    int total = 0, top = 0;
+    for (const auto & kv : window_calls_) total += kv.second, top = std::max(top, kv.second);
+    return top >= 3 && top * 4 >= total;                                          // repetition
+}
+
 void Agent::note_progress(const char * kind) {
     if (kind) emit_event("progress", std::string("\"kind\":\"") + kind + "\",\"turns_since_progress\":" + std::to_string(turns_since_progress_));
     turns_since_progress_ = 0;
@@ -3587,6 +3620,13 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             } else if (!failed) {
                 recent_calls_[key] = a_res;
             }
+            if (cfg_.progress_wide && cfg_.stall_turns > 0 && !repeat && !failed && !is_sys && !is_mem) {
+                if (out_seen_.insert(std::hash<std::string>()(out)).second) novel_turn_ = true;
+                if (c.name == "run") {
+                    const std::string cmd = arg(c.args, "command");
+                    if (out.rfind("exit status 0", 0) == 0 && shell_changes_state(cmd) && shell_seen_.insert(cmd).second) note_progress("shell_change");
+                }
+            }
             if (cfg_.file_pages || cfg_.working_memory || cfg_.stall_turns > 0) {
                 const bool file_tool = c.name == "read_file" || is_write;
                 if (file_tool) window_calls_[c.name + " " + arg(c.args, "path")]++;
@@ -3703,7 +3743,9 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         publish(len);
         turns_since_progress_++;
         live_stall_ = turns_since_progress_;
-        if (cfg_.stall_turns > 0 && cfg_.context_budget > 0 && turns_since_progress_ >= cfg_.stall_turns && rt_.workers_running() == 0) {
+        turns_since_novel_ = novel_turn_ || turns_since_progress_ <= 1 ? 0 : turns_since_novel_ + 1;
+        novel_turn_ = false;
+        if (cfg_.stall_turns > 0 && cfg_.context_budget > 0 && stall_due() && rt_.workers_running() == 0) {
             // No file changed and no test outcome changed for a while: the turns since then are not worth their
             // place in the context. Rebuild it from the runtime's state and say what was observed.
             std::vector<std::pair<int, std::string>> top;

@@ -73,6 +73,13 @@ struct AgentConfig {
     bool  file_prefetch  = false;        // which files stay in view is predicted from the access history, not recency
     bool  stall_append   = false;        // a stall (see stall_turns) appends its notice to the context instead of rebuilding it;
                                          // the context is rebuilt only when it passes the budget (docs/compaction-without-rebuild.md)
+    bool  progress_wide  = false;        // wider progress signal for the stall rule (default off, docs/muse-stall-survey.md):
+                                         //   progress also is a successful shell command, not issued before, that writes or
+                                         //   edits a file outside /tmp or builds / installs; a turn whose tool output was never
+                                         //   seen in the session defers the verdict, for at most 2 x stall_turns turns without
+                                         //   other progress; repetition (one call >= 3 times and >= a quarter of the window's
+                                         //   calls) is a stall at stall_turns as before; no verdict in the first 2 x stall_turns
+                                         //   turns of a session
     int   stall_turns    = 0;            // > 0: after this many turns without a file change or a new test outcome the
                                          // context is rebuilt from the runtime's state with a notice (0: off)
     // Thought fork. When the agent is about to change a file for the first time in a request, the runtime drops
@@ -581,6 +588,10 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
+    // progress_wide. out_seen_ is the signal branch tts-eval uses for branch scoring (hash of every tool output seen;
+    // same name and same expression there, so that a merge keeps one detector).
+    std::set<size_t> out_seen_; std::set<std::string> shell_seen_; int turns_since_novel_ = 0; bool novel_turn_ = false;
+    bool stall_due() const;
     bool branched_ = false;
     int air_stage_ = 0;
     bool last_fail_ = false, last_simple_ = false;               // what the previous turn's tool calls were like

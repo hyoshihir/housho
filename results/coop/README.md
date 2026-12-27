@@ -308,6 +308,12 @@ rest to the Local pool, up to the window of every slot. Capacity, in use, refusa
 | 120 x 2K + 8 x 32K (Global NOT capped: no surplus) | default | off | 3,301 (8.44) | 50,589 (43.10) | 99 | 29 | 19,021 / 34 | 0 / 44,046 | 64,365 | e219d9269a194a88 |
 | | default | ON | 3,301 | 50,589 | 99 | 29 | 19,021 / 34 | 0 / 44,046 | 64,365 | e219d9269a194a88 (equal) |
 
+- The two switch-off rows at the 64K reference are two different runs of slot `3zzbf3d`, not one repeated: the 2K
+  workload (`s_ind128_ref64k`: wall 100.2 s, 77 deferrals, 25,226 Local-only refusals, hash 8485b78c4de592e9) and
+  the 2K / 16K mix (`s_mix128_ref64k`: wall 345.1 s, 81 deferrals, 35,901 Local-only refusals, hash
+  47c80005a70035f2). Completed (57), errors (71) and peak `memory.used` (50,273 MiB) coincide because the same
+  thing binds in both: the Local pool of 1,916 pages holds 57 windows of 33 pages whatever the context length, and
+  the reserved pools are the same size.
 - The owner's question: with the 64K reference on 48 GiB, the 128 independent 2K contexts that gave 57 completed /
   71 "KV cache is full" now ALL complete (128 / 128, 252.4 s; 250.7 s for the switch-off run at the default
   `ref`), with Local 4,640 pages (11.86 GB) instead of 1,916 and Global unchanged at 37,400 pages. Replies are
@@ -317,7 +323,8 @@ rest to the Local pool, up to the window of every slot. Capacity, in use, refusa
   not allocated before). Pages IN USE do not change with the switch; capacity does.
 - It does NOT help where the Global pool is not capped. With 8 contexts of 32K among 128 the split is the same
   with and without it, and Local runs out again: 99 completed, 29 errors, while 87 % of the Global pool is free.
-  There the lever is `HOUSHO_MUSE_KV_REF_CTX` (not run for this workload), or a split that does not assume every
+  There the lever is `HOUSHO_MUSE_KV_REF_CTX` (one run with 16,384 queued as slot `3zzbf4zd`, behind the regression
+  pair; expected by ARITHMETIC from the split formula: Local 4,640 pages, Global about 46,500; not measured yet), or a split that does not assume every
   slot is as long as the longest - not built, and by the numbers the next thing worth building for many short
   contexts beside a few long ones.
 - ARITHMETIC for the 48 GiB server split recorded earlier (Local 3.92 GiB = 1,647 pages): about 49 windows of

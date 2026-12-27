@@ -294,6 +294,10 @@ the Local pool (up to the window of every slot plus the step headroom). Slot `3z
 `ref` 65,536 workloads of `3zzbf3d` with the switch. Expected if it works: 128 of 128 complete in the two workloads
 that ended with 71 errors; the three-level cell's reply hash unchanged (40d13cabc1361b30). Reported as measured
 either way.
+Added 2026-12-27 after slot `3zzbf4z`, before the run: the workload the switch cannot help (120 x 2K + 8 x 32K; 99
+of 128 at the default reference) once with the existing `HOUSHO_MUSE_KV_REF_CTX=16384` (slot `3zzbf4zd`, binary
+v32, one run): completed, errors, refusals per pool, pool capacities, reply hash against the 99-context runs is
+not comparable (different set completed).
 
 ## Addendum 10 (registered 2026-12-27, before the runs): regression for `HOUSHO_PREFIX_AUTO_LCP` default ON (Muse)
 

@@ -588,6 +588,7 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
+    std::map<std::string, std::pair<long, uint64_t>> env_seen_; uint64_t env_epoch_ = 1;   // environment fingerprint for the detector
     ProgressDetector prog_; TurnObs prog_turn_; ProgressVerdict prog_verdict_ = ProgressVerdict::Warmup;   // progress_info / progress_log
     bool stall_due() const;
     bool branched_ = false;

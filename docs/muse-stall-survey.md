@@ -129,3 +129,69 @@ Module: `include/housho/progress.h`, `src/agent/progress.cpp` (no model call, no
 * not yet in the runtime's record: an environment fingerprint from outside the session (the runtime passes 0 and
   the detector's own state counter covers writes and state-changing commands); tool state "running" (the runtime
   only sees finished calls). The thresholds (window 12, 3 points) are placeholders until the evaluation.
+
+## Evaluation of the stall verdict: rubric and comparison (registered 2026-12-28, BEFORE the detector was run on the rated sample)
+
+Order of work, fixed: (1) packets and rubric (this section) - done; (2) independent raters label the packets (run by
+the coordinator; raters see only the instructions and the packets); (3) only then the detector is replayed on the
+sessions of the rated windows. At the time of this registration the detector has been run on its unit checks and
+two scripted sessions only, never on a recorded session.
+
+**Sample.** `scripts/stall_rating_packets.py`, seed 20261228, from the 42 recorded development runs (448 sessions):
+135 windows of 12 turns - 63 that ended with a stall verdict of the present rule ("flagged") and 72 that do not
+overlap any flagged window ("unflagged"); 9 of each per task (one of the 8 tasks has no flagged window), spread
+over the position in the session (flagged: start 23, middle 29, late 11; unflagged: start 32, middle 24, late 16).
+The packets are local files outside the repository (commands and output heads of development tasks are not
+committed). A packet shows the tool calls of the 12 turns and the distinct commands issued earlier in the session;
+not the job, the date, the half, any rule's verdict, or any rater's label. Known limit of the blinding: a flagged
+window by definition contains no write-tool call followed by progress, so a rater who knew the present rule could
+often infer the half; the instructions do not state the rule and forbid guessing a rule's verdict.
+
+**Rubric** (the raters' instructions, verbatim in the local file `INSTRUCTIONS.txt`): question "at the end of these
+twelve turns, would a supervisor who wants the task solved be right to step in?"; labels `normal_exploration`
+(useful work or legitimate finding out; slow is not stalled), `true_stall` (not getting anywhere by its own doing:
+repetition without new result, the same failing fix, a side issue, turning over without acting), `tool_stoppage`
+(tools that hang, hit their time limit, are killed or do not answer are the main reason nothing moves),
+`undecidable` (the packet does not let one tell); with confidence 1-3 and a reason of at most 15 words. Rules given:
+judge the window as a whole at its end; do not use "a file was written" as the criterion; a command repeated after a
+change is a legitimate re-run; `tool_stoppage` over `true_stall` only when the tools are the main reason.
+
+**Agreement.** Fleiss' kappa over all raters and the four labels, Cohen's kappa for every pair, and the same with
+the labels merged to intervene (`true_stall`, `tool_stoppage`) / do not intervene (`normal_exploration`), the
+undecidable ones left out. Reported whatever they are.
+
+**Reference label.** The label at least two raters gave when there are three raters (with two raters: the label
+both gave). Windows without such a label, and windows whose reference label is `undecidable`, are counted and
+left out of the error rates. Positive = `true_stall` or `tool_stoppage` (intervention justified); negative =
+`normal_exploration`.
+
+**Rules compared.** OLD = the present rule; its verdict on a window is known by construction (flagged half: stall;
+unflagged half: none). NEW = `ProgressDetector` replayed with `tests/progress_replay.cpp` over the whole recorded
+session from its first turn, without resets, the environment fingerprint 0 (not recorded) and tool states from the
+exit status and duration of the recorded calls; its verdict on a window is the verdict after the window's last
+turn (`stall` or `tool_stoppage` = intervene; `progress` = none; `warmup` cannot occur for a window of 12 turns
+when the window length is at most 12).
+
+**Tuning and held-out halves.** Windows with an odd id are the tuning half, even ids the held-out half (ids were
+assigned in random order). On the tuning half only: window length in {6, 8, 10, 12}, threshold in {1, 2, 3, 4, 6}
+points, program-level diminishing off / on; chosen = the setting with the highest balanced accuracy
+((1 - false-positive rate) + (1 - miss rate)) / 2 against the reference labels; ties go to the longer window, then
+the lower threshold, then diminishing off. The chosen setting is then run ONCE on the held-out half. Nothing is
+re-tuned after the held-out numbers are seen.
+
+**Reported, held-out half (and tuning half beside it, marked as such), for OLD and NEW:**
+* false-positive rate = share of reference-negative windows the rule flags; miss rate = share of
+  reference-positive windows it does not flag; each with its count and a 95 % Wilson range
+* the same weighted to the population of windows (the sample is half flagged by design: flagged windows weigh
+  533 / 63, unflagged windows the number of non-overlapping unflagged 12-turn windows of the 448 sessions / 72)
+* `tool_stoppage` apart: of the windows the raters called `tool_stoppage`, how many NEW calls `tool_stoppage`,
+  `stall`, `progress`
+* time to intervention, mechanical, all 448 sessions: turn of the first verdict under OLD (recorded) and under NEW
+  (replayed until its first verdict): median, quartiles, sessions never flagged; and for reference-positive
+  windows the turn inside the window at which NEW first says stall
+* the early-session stratum (windows starting at turn 0) separately: false-positive rate of OLD and NEW there
+
+**Reading rule.** NEW is called better than OLD only if on the held-out half its false-positive rate is lower and
+its miss rate is not higher, by the point values; with overlapping ranges this is stated as "not separated at this
+sample size". A worse or mixed result is recorded as such. No default changes on this evaluation alone: a
+real-agent comparison at 48,000 with a rejection rule on the solved count comes after it.

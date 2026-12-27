@@ -65,16 +65,20 @@ counters; rows inside a mixed step split by row share).
 | repeated fixes for the same error | mechanical (`same_error_fix`) | 0 |
 | reasoning that gains no new information | mechanical (`no_new_info`; 24 with the flag, none as first category) | 0 |
 | verification stopped (a command not returning) | mechanical (`verify_stopped`) | 27 (5.1 %) |
-| fixation on a wrong hypothesis | JUDGED by reading: 4 of a sample of 24 | about 17 % of the rest (sample) |
-| normal long exploration | JUDGED by reading: 20 of a sample of 24 | about 83 % of the rest (sample) |
+| fixation on a wrong hypothesis | JUDGED by one reader on a sample: 4 of 24 | 16.7 % of the rest (95 % range 4.7-37.4 %) |
+| normal long exploration | JUDGED by one reader on a sample: 20 of 24 | 83.3 % of the rest (95 % range 62.6-95.3 %) |
 
-The rest (`exploring`) is 349 stalls (65.5 %). The sample of 24 was drawn at random (fixed seed) from the 257 stalls
-that were in this class before the runtime's own probes and duplicate reads were taken out of the counts (all 257
-are still in it); it was read as command lines and first output lines only, by one reader (the agent). Of the 24:
-4 fixation (all the same pattern: inspecting the memory of a running guest instruction by instruction instead of
-the task), 20 exploration, of which 5 were changing the system through the shell (configuration edited with
-`sed -i`, a source file rewritten with a here-document, services created and started) and 7 were the first 12 turns
-of a session. A sample of 24 gives a rough share only (4 of 24: 5-37 % at 95 %).
+The rest (`exploring`) is 349 stalls (65.5 %). Its split into the last two categories is NOT a measurement: it is
+ONE reader's judgement (the agent's) of a SAMPLE of 24 windows, read as command lines and first output lines only,
+without the model's reasoning text. Result: 4 of 24 fixation, 20 of 24 normal exploration. Exact binomial 95 %
+range for the fixation share: 4.7 % to 37.4 % (4 of 24 = 16.7 %), i.e. between about 17 and 130 of the 349 stalls;
+the share of normal exploration is correspondingly 62.6 % to 95.3 %. A second reader or a larger sample could move
+individual judgements. The sample was drawn at random (fixed seed) from the 257 stalls that were in this class before
+the runtime's own probes and duplicate reads were taken out of the counts (all 257 are still in it; the 92 that
+joined the class afterwards were not sampled). Of the 24: the 4 fixation cases share one pattern (inspecting the
+memory of a running guest instruction by instruction instead of the task); of the 20, 5 were changing the system
+through the shell (configuration edited with `sed -i`, a source file rewritten with a here-document, services
+created and started) and 7 were the first 12 turns of a session.
 
 ## What the rule gets wrong
 
@@ -93,6 +97,48 @@ of a session. A sample of 24 gives a rough share only (4 of 24: 5-37 % at 95 %).
   most of it is exploration. The compaction that follows a stall costs additional rows (the rebuild), reported in
   `docs/muse-reprefill-study.md`.
 
-Not done here: no change of the rule, no new progress signal. Candidates that follow from the counts (HYPOTHESIS,
-to be registered before any run): do not count the first window of a session; count shell writes outside /tmp and
-successful builds as progress; trigger on repetition flags instead of on the absence of writes.
+## A wider progress signal: option `progress_wide` (default off)
+
+Rule of the option (`include/housho/agent.h`, `Agent::stall_due`): progress is, besides a file written by the write
+tool and a new test outcome, a successful shell command not issued before that writes or edits a file outside /tmp
+or builds / installs (text rules, the same as in the survey script). A turn whose tool output was never seen in
+the session defers the verdict, for at most 24 turns without other progress. Repetition (one call at least 3 times
+and at least a quarter of the window's calls) is a stall at 12 turns as before. No verdict in the first 24 turns
+of a session. The set of seen outputs is `out_seen_`, the signal branch `tts-eval` uses for branch scoring (same
+name, same expression: one detector after a merge). CPU check: `tests/progress_wide_mock.py` (first stall after
+turn 12 without the option, 24 with it).
+
+Replayed on the 533 recorded stalls (ARITHMETIC on recorded windows: what a session does after a verdict that is
+not given is unknown, and a stall avoided at one point can still come later):
+
+| rule | still a stall | not a stall | rebuild rows of the avoided stalls (of 4,492,473) |
+|---|---:|---:|---:|
+| fair start only | 341 | 192 (36.0 %) | 1,193,019 |
+| + new successful shell write outside /tmp or build / installation | 113 | 420 (78.8 %) | 3,436,642 |
+| + never-seen output defers for at most 24 turns | 42 | 491 (92.1 %) | 4,115,132 |
+| + a window with a repetition flag stays a stall | 77 | 456 (85.6 %) | 3,806,775 |
+
+The last row is the option, except that the survey's "command not returning" flag is not tested by the runtime.
+Of the 77 that remain: 30 same command, 15 same file read, 5 command not returning, 27 of the unclassified rest
+(24 or more turns with no progress other than new output). Generated tokens in the windows of the 456: 1,835,112.
+
+### Real-agent comparison (registered 2026-12-28, before the run)
+
+Terminal-Bench development measurement, 8 pilot tasks x 1, 8 concurrent, `context_budget` 48,000,
+`compact_target` 0.25, `stable_prefix`, `--snapshots 4`, official sampling, `HOUSHO_PREFIX_AUTO_LCP` unset (default
+on). A = the current rule: job `muse_sa48k_A_p8` (slot `3zzi8`, server `bin_serve17`), which is also the A of the
+`stall_append` comparison. W = the same options plus `"progress_wide": true` (slot `3zzi8w`, job
+`muse_pw48k_W_p8`, server `bin_serve18` = `bin_serve17` plus this default-off option; the two binaries differ in
+nothing an A run executes). Earlier current-rule runs of this configuration solved 4, 4, 4, 5, 5 of 8 (precision
+fast arm x 4, budget sweep at 48,000; before the AUTO_LCP default; listed for the range only, not pooled).
+
+* REJECTED, whatever its re-prefill share: solved(W) < 4 (below the range of the current rule) or
+  solved(W) < solved(A) - 1.
+* Taken forward as a candidate only if not rejected AND re-prefill share of wall(W) < that of A AND solved per
+  GPU-hour(W) >= that of A. A candidate changes no default: a second W run confirming it is required first.
+* Otherwise: recorded as "no benefit shown".
+* Reported besides: stalls and compactions by cause, rows evaluated again, generated tokens, turns, GPU time in
+  stall windows, progress events by kind (`shell_change`), agent time-outs, wall. A failed run stays on record as
+  failed; blanks, not zeros.
+
+No default is changed: the current rule stays in force until the comparison above is run and read by its rule.

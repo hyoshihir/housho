@@ -987,7 +987,9 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
         const ChatFormat & fmt = eng.chat();
         const std::string lead_in = why == "same_failure" ? "the same failure has now come several times in a row; repeating the step will not change it" :
                                     why == "unknown_cause" ? "your checks keep failing and the cause is not identified" :
-                                    why == "approaches" ? "you asked for a fork over several approaches" : "the work is not moving";
+                                    why == "approaches" ? "you asked for a fork over several approaches" :
+                                    why == "stall" ? "for several turns no file was written and no test result changed; repeating those steps will not change that. "
+                                                     "The work is now split into attempts that each follow a different strategy" : "the work is not moving";
         const std::string ask = history_tail + fmt.user_message(parts ?
                                 "[Runtime: you asked to split the problem. Name " + std::to_string(n) + " parts that can be done independently of each other (no part "
                                 "needs another's result, no two parts change the same file), and for each one a concrete check (a command to run or an observation to "
@@ -1122,6 +1124,7 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
         std::lock_guard<std::recursive_mutex> lk(mu_);
         Agent & a = *agents_[br[k].id];
         br[k].acct = a.led_ ? a.led_->main : nullptr;
+        if (lead.ev_track_) { a.out_seen_ = lead.out_seen_; a.clear_cmd_ = lead.last_fail_cmd_; a.ev_track_ = true; }   // read by the branch's thread only after its first turn
     }
     {
         std::lock_guard<std::recursive_mutex> lk(mu_);
@@ -1154,12 +1157,20 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
             e.changes = (int) a.changes_.size();
             e.files_seen = (int) a.views_.size();
             e.same_error = a.live_same_error_.load();
+            e.new_outputs = a.new_outputs_; e.err_cleared = a.err_cleared_ ? 1 : 0;
             ctx = a.ctx_; tail = a.gate_tail_;
             probe_acct = a.led_ ? a.led_->probe : nullptr;
         }
         // the fixed rule: what its checks showed, whether it changed anything, what it looked at; never the amount of text
         e.rule_score = (e.checks > 0 && e.last_check_exit == 0 ? 4.0 : 0.0) + (e.changes > 0 ? 2.0 : 0.0) + std::min(e.checks, 2) * 1.0 + std::min(e.files_seen, 4) * 0.25 - std::min(e.same_error, 3) * 1.0;
         e.score = e.rule_score;
+        if (lc.btf_eval == "evidence") {
+            // in the order of trust: the branch's own last check passes; the command that failed for the lead now passes;
+            // tool output not seen before; a change made. A repeated identical failure counts against. Nothing the branch
+            // says about itself is used (ties: fewer generated tokens).
+            e.method = "evidence";
+            e.score = (e.checks > 0 && e.last_check_exit == 0 ? 100.0 : 0.0) + (e.err_cleared ? 30.0 : 0.0) + std::min(e.new_outputs, 8) * 2.0 + (e.changes > 0 ? 3.0 : 0.0) - std::min(e.same_error, 3) * 4.0;
+        }
         if (semantic && ctx >= 0) {
             // An evaluation generated from the branch's own state (a copy that shares its pages and recurrent state, as
             // the thinking probe does; the branch's context is not touched). Its tokens, prompt included, are the fork's.
@@ -1240,7 +1251,7 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
                     b.res = f.get(); b.done = true;
                     // adaptive fork: an attempt that finished with its own check passing ends the search at once; the
                     // others state their findings at their next turn boundary instead of running on to a checkpoint
-                    if (lc.adaptive_fork && !parts && !early_stop && b.res.status.rfind("done", 0) == 0 && own_check_passed(b.res)) {
+                    if ((lc.adaptive_fork || lc.stall_action == "fork") && !parts && !early_stop && b.res.status.rfind("done", 0) == 0 && own_check_passed(b.res)) {
                         early_stop = true;
                         for (Branch & o : br) if (!o.done && o.alive) { stop_branch(o, reserve); lead.res_.af_early_stops++; }
                     }
@@ -1264,6 +1275,15 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
                 e.fork = fork_no; e.rung = rung + 1; e.branch = k; e.generated = b.res.generated_tokens;
                 e.last_check_exit = own_check_passed(b.res) ? 0 : (b.res.last_test.empty() ? -1 : 1);
                 e.changes = (int) b.res.files_changed.size();
+                {
+                    std::lock_guard<std::recursive_mutex> lk(mu_);
+                    const Agent & a = *agents_[b.id];
+                    e.new_outputs = a.new_outputs_; e.err_cleared = a.err_cleared_ ? 1 : 0; e.checks = (int) a.tests_.size();
+                }
+                if (lc.btf_eval == "evidence") {
+                    e.method = "evidence";
+                    e.score = (e.last_check_exit == 0 ? 100.0 : 0.0) + (e.err_cleared ? 30.0 : 0.0) + std::min(e.new_outputs, 8) * 2.0 + (e.changes > 0 ? 3.0 : 0.0);
+                }
                 e.decision = "ended: " + b.res.status;
                 if (b.res.status.rfind("done", 0) == 0 && own_check_passed(b.res) && winner < 0) { winner = k; e.decision = "ended done with its own test passing"; }
                 b.last = e; b.rungs = rung + 1; b.alive = false;
@@ -2570,6 +2590,13 @@ void Agent::emit_event(const char * event, const std::string & members) {
 
 void Agent::note_progress(const char * kind) {
     if (kind) emit_event("progress", std::string("\"kind\":\"") + kind + "\",\"turns_since_progress\":" + std::to_string(turns_since_progress_));
+    if (kind && (!strcmp(kind, "file_change") || !strcmp(kind, "test_outcome"))) {
+        if (sa_await_) { res_.stall_recovered++; res_.stall_recover_turns += res_.turns - sa_await_turn_; sa_await_ = false; }
+        progressed_ = true;
+    }
+    // the next stretch starts here
+    sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
+    sa_mark_gen_ = res_.generated_tokens; sa_mark_prompt_ = res_.prompt_tokens;
     turns_since_progress_ = 0;
     live_stall_ = 0;
     window_calls_.clear();
@@ -2849,7 +2876,12 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     p.prefill_again = true;                                      // measurement tag: these rows are the compaction rebuild (Stats::prefill_again_*)
     p.on_scheduled = [this] { set_state(AgentState::Running); };
     set_state(AgentState::Ready);
+    const uint64_t ns0 = led_ ? led_->main->gpu_row_share_ns.load() : 0;
     const GenResult r = rt_.sched().generate(ctx_, prompt, p).get();
+    const double cg = led_ ? (led_->main->gpu_row_share_ns.load() - ns0) / 1e9 : 0;
+    res_.compact_gpu_s += cg;
+    if (!notice.empty()) res_.compact_stall_gpu_s += cg;
+    if (good_ctx_ >= 0) { rt_.sched().release(good_ctx_); good_ctx_ = -1; }      // the parked state belongs to the context that was just replaced
     res_.prompt_tokens += r.n_prompt;
     res_.cached_tokens += r.n_prompt_cached;
     res_.compact_reused += r.n_prompt_cached;
@@ -2961,6 +2993,8 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         pages_.push_back({"prefix", n_sys, 0, 0, true});
     }
     if (led_) sch.set_account(ctx_, led_->main);                 // also a context received by fork: this agent pays from here on
+    if (cfg_.btf_eval == "evidence") ev_track_ = true;
+    sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
     Addr last = mem.write(Kind::User, id_, cfg_.task, parent_ > 0 ? mem.last_of(parent_) : 0, task);
     turns_.push_back(last);
     requests_.push_back(last);
@@ -3766,6 +3800,17 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 recent_calls_[key] = a_res;
             }
             if (cfg_.adaptive_fork && !repeat && !failed && (c.name == "run" || is_write)) af_acted_ = true;   // there is work an independent check could look at
+            if (ev_track_ && !repeat) {
+                // evidence for branch selection: tool output not seen before in this history, and whether the command that
+                // failed last for the agent the branch came from now passes
+                const bool ran_bad = c.name == "run" && (failed || (out.rfind("exit status ", 0) == 0 && atoi(out.c_str() + 12) != 0));
+                if (!failed && out_seen_.insert(std::hash<std::string>()(out)).second && cfg_.branch_of != 0) new_outputs_++;
+                if (c.name == "run") {
+                    const std::string cmd = cut(trim(arg(c.args, "command")), 120);
+                    if (ran_bad) last_fail_cmd_ = cmd;
+                    else { if (cmd == last_fail_cmd_) last_fail_cmd_.clear(); if (!clear_cmd_.empty() && cmd == clear_cmd_) err_cleared_ = true; }
+                }
+            }
             if (cfg_.adaptive_fork && cfg_.branch_of == 0 && c.name == "run" && !repeat) {
                 // adaptive fork: the signature of a failing command is its exit status and its last line of output; a
                 // passing check of the agent's own ends the streak
@@ -3896,6 +3941,13 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         ev_len_ = len;
         ev_len_max_ = std::max(ev_len_max_, len);
         publish(len);
+        if (cfg_.stall_action == "rewind" && cfg_.branch_of == 0 && progressed_) {
+            // the state right after progress, kept as a parked fork (shared pages): where a later stall returns to
+            if (good_ctx_ >= 0) sch.release(good_ctx_);
+            good_ctx_ = sch.create(ctx_);
+            good_tail_ = sep_ + pending; good_turn_ = res_.turns; good_len_ = len;
+        }
+        progressed_ = false;
         turns_since_progress_++;
         live_stall_ = turns_since_progress_;
         if (cfg_.stall_turns > 0 && cfg_.context_budget > 0 && turns_since_progress_ >= cfg_.stall_turns && rt_.workers_running() == 0) {
@@ -3910,6 +3962,131 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             notice += "\nEverything those calls returned is kept for you below and in memory; fetching it again does not help. Take the next concrete "
                       "step now: write or edit a file, or run a test. If the approach is blocked, write down why (set_notes) and take another one.";
             res_.stalls++;
+            // what the stretch that ended in this stall cost (this agent's conversation), and what became of the stall before
+            res_.stall_turns_sum += turns_since_progress_;
+            res_.stall_generated += res_.generated_tokens - sa_mark_gen_;
+            res_.stall_prompt += res_.prompt_tokens - sa_mark_prompt_;
+            if (led_) res_.stall_gpu_s += (led_->main->gpu_row_share_ns.load() - sa_mark_ns_) / 1e9;
+            if (sa_await_) res_.stall_not_recovered++;
+            sa_await_ = true; sa_await_turn_ = res_.turns;
+            std::string calls_list;
+            for (size_t i = 0; i < top.size() && i < 5; ++i) calls_list += "\n- " + top[i].second + " (" + std::to_string(top[i].first) + "x)";
+            const int stalled_turns = turns_since_progress_;
+            bool sa_done = false;
+            if (cfg_.stall_action == "fork" && cfg_.branch_of == 0 && !is_worker) {
+                // Fork the inference state at the stall instead of rebuilding the context. A fork costs: it is not made when
+                // its budget, the free contexts or the K/V pool do not carry two branches, when the environment cannot be
+                // given to each branch, or when the fork before gave neither an adopted branch nor a passing check.
+                std::string no;
+                int nb = 0;
+                if (!cfg_.btf || !cfg_.branch_share_state) no = "not_configured";
+                else if (res_.sa_forks >= cfg_.stall_max_forks) no = "max_forks";
+                else if (!sa_last_fork_gave_) no = "last_fork_gave_nothing";
+                else {
+                    const long room = rt_.btf_cap(cfg_) - rt_.btf_used_.load();
+                    const long per = std::max(500L, cfg_.btf_rung_tokens) + std::max(60, std::min(cfg_.btf_report_reserve, cfg_.btf_report_max)) + 90;
+                    const Stats st = sch.stats();
+                    const long by_kv = st.kv_free > 0 ? (long) (st.kv_free / 2 / (per + 2000)) : 4;        // branches share the pages they inherit; half of what is free
+                    const int want = cfg_.stall_branches > 0 ? std::max(2, std::min(4, cfg_.stall_branches))
+                                                             : (res_.sa_forks == 0 ? 4 : 2);                // chosen here: wide first, narrow after a fork has been paid for
+                    nb = (int) std::min<long>(std::min<long>(want, room / per), std::min<long>(rt_.free_contexts(cfg_) - 1, by_kv));
+                    if (room / per < 2) no = "no_budget";
+                    else if (nb < 2) no = "no_room";
+                    else if (rt_.remote()) {
+                        const int live = rt_.fork_isolation(cfg_);
+                        if (live < 0) no = "no_isolation"; else if (live > 0) no = "live_state";
+                    }
+                }
+                if (no.empty()) {
+                    const CtxId pre = sch.create(ctx_);
+                    const std::string tail = sep_ + pending;
+                    const int forks0 = res_.btf_forks;
+                    const size_t ev0 = res_.btf_evals.size();
+                    emit_event("stall", std::string("\"answered\":\"fork\",\"context_len\":") + std::to_string(len) + ",\"branches\":" + std::to_string(nb) +
+                               ",\"turns_since_progress\":" + std::to_string(stalled_turns));
+                    set_state(AgentState::WaitChild);
+                    CtxId won = -1;
+                    std::string won_sep;
+                    const std::string outcome = rt_.budgeted_fork(*this, pre, tail, nb, &won, &won_sep, "stall", nullptr);
+                    set_state(AgentState::WaitIo);
+                    if (res_.btf_forks > forks0) {
+                        res_.sa_forks++;
+                        std::set<int> passed, all;
+                        for (size_t i = ev0; i < res_.btf_evals.size(); ++i) { all.insert(res_.btf_evals[i].branch); if (res_.btf_evals[i].last_check_exit == 0) passed.insert(res_.btf_evals[i].branch); }
+                        res_.sa_fork_branches += (int) all.size();
+                        res_.sa_fork_passed += (int) passed.size();
+                        sa_last_fork_gave_ = won >= 0 || !passed.empty();
+                        note_progress();
+                        if (won >= 0) {                          // go on in the adopted branch's own state: nothing is evaluated again
+                            sch.release(ctx_);
+                            sch.release(pre);
+                            ctx_ = won;
+                            if (led_) sch.set_account(ctx_, led_->main, false);
+                            sep_ = won_sep;
+                            res_.branch_state_adopted++;
+                            res_.sa_fork_adopted++;
+                            res_.stall_recovered++; sa_await_ = false;       // an adopted branch changed files and its own check passed
+                            pending = fmt.user_message("[Runtime: your attempt was the one kept; its files are now the workspace at " + rt_.config().workspace +
+                                                       " (your copy is gone: use the workspace from now on). You are the only agent again. Go on from here.]");
+                        } else {                                 // this agent's own state goes on; the attempts' findings follow the tool results
+                            sch.release(pre);
+                            pending = tail + fmt.user_message(outcome);
+                            sep_.clear();
+                            pc_fork_ = (long) outcome.size();
+                        }
+                        const Addr a_o = mem.write(Kind::AgentMessage, id_, cfg_.task, last, outcome);
+                        turns_.push_back(a_o);
+                        if (good_ctx_ >= 0) { sch.release(good_ctx_); good_ctx_ = -1; }
+                        sa_done = true;
+                    } else {                                     // no plan or no sandbox after all: nothing was forked
+                        sch.release(pre);
+                        no = "no_plan_or_sandbox";
+                    }
+                }
+                if (!sa_done) { res_.sa_fork_refused++; res_.sa_refused_why += (res_.sa_refused_why.empty() ? "" : ",") + no; }
+            }
+            if (!sa_done && cfg_.stall_action == "rewind" && cfg_.branch_of == 0) {
+                // Back to the state right after the last progress: a parked fork of it (shared pages, no evaluation). No file
+                // was written in the turns that are left behind, so the workspace is the one that state knew.
+                if (good_ctx_ >= 0 && good_turn_ < res_.turns) {
+                    rewind_tried_.push_back("return " + std::to_string(res_.sa_rewinds + 1) + " (" + std::to_string(stalled_turns) + " turns):" + calls_list);
+                    std::string tried;
+                    for (size_t i = rewind_tried_.size() > 3 ? rewind_tried_.size() - 3 : 0; i < rewind_tried_.size(); ++i) tried += "\n" + rewind_tried_[i];
+                    const std::string back = "[Runtime: after this point you went on for " + std::to_string(stalled_turns) + " turns that changed nothing: no file was written "
+                                             "and no test result changed. Those turns have been taken out of your context; you are back at the state right after your "
+                                             "last progress, and the files are as they were then. What was tried from here and did not move the work (most frequent calls):" +
+                                             tried + "\nDo not go that way again. State in one line a materially different strategy, then take its first concrete step.]";
+                    emit_event("stall", std::string("\"answered\":\"rewind\",\"context_len\":") + std::to_string(len) + ",\"back_to_len\":" + std::to_string(good_len_) +
+                               ",\"turns_since_progress\":" + std::to_string(stalled_turns));
+                    res_.sa_rewind_dropped += std::max(0, len - good_len_);
+                    sch.release(ctx_);
+                    ctx_ = good_ctx_;
+                    good_ctx_ = sch.create(ctx_);                // parked again: a later stall may return here once more
+                    if (led_) sch.set_account(ctx_, led_->main, false);
+                    sep_.clear();
+                    pending = good_tail_ + fmt.user_message(back);
+                    res_.sa_rewinds++;
+                    note_progress();
+                    recent_calls_.clear();
+                    sa_done = true;
+                } else res_.sa_rewind_no_snapshot++;
+            }
+            if (!sa_done && (cfg_.stall_action == "strategy" || cfg_.stall_action == "fork" || cfg_.stall_action == "rewind")) {
+                // The same agent, told to change its strategy (also what a fork or a return that could not be made falls back to).
+                notice = "The last " + std::to_string(stalled_turns) + " turns changed nothing: no file was written and no test result changed. Most frequent calls in that time:" +
+                         calls_list + "\nGoing on the same way will not move the work. Before your next tool call write, in at most four lines: what you were trying; why "
+                         "it is not moving; two materially different strategies; which one you take now and its first concrete step. Then take that step.";
+                res_.sa_strategy++;
+                if (len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget) {
+                    emit_event("stall", std::string("\"answered\":\"strategy\",\"context_len\":") + std::to_string(len) + ",\"turns_since_progress\":" + std::to_string(stalled_turns));
+                    note_progress();
+                    pending = fmt.append_notice(pending, notice);
+                    sa_done = true;
+                }
+            }
+            if (sa_done) {
+                // answered without a rebuild
+            } else {
             if (cfg_.context_budget_max > cfg_.context_budget) {
                 cfg_.context_budget = std::min(cfg_.context_budget_max, cfg_.context_budget * 3 / 2);
                 res_.budget_grows++;
@@ -3927,6 +4104,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 compact(task, notice);
                 pending.clear();
                 sep_.clear();
+            }
             }
         } else if (cfg_.context_budget > 0 && len + (int) (pending.size() / 3) > cfg_.context_budget) {
             // what is pending is already archived: the compacted context shows it as recent activity
@@ -3953,6 +4131,8 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         }
     }
     for (size_t i = failed_.size() > 40 ? failed_.size() - 40 : 0; i < failed_.size(); ++i) res_.errors.push_back(failed_[i].error);
+    if (good_ctx_ >= 0) { sch.release(good_ctx_); good_ctx_ = -1; }
+    if (sa_await_) { res_.stall_open++; sa_await_ = false; }
     if (cfg_.keep_ctx && ctx_ >= 0) {
         kept_ctx_ = ctx_;                                        // the runtime takes it or releases it
         kept_sep_ = sep_;

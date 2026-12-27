@@ -211,6 +211,14 @@ struct AgentConfig {
     int   af_verify = 0;                 // independent checks of the finished work the runtime starts by itself (per session)
     long  af_verify_tokens = 5000;       // generated tokens one independent check may spend
     bool  af_net_shared = false;         // the harness gives branch sandboxes the environment's network (said so to a branch)
+    // What a stall (stall_turns turns without a file change or a new test outcome) is answered with. "": the context is
+    // rebuilt with a notice (or the notice appended, stall_append). "strategy": the same agent is told to name and take a
+    // different strategy (appended; no fork). "fork": the inference state is forked at the stall into stall_branches
+    // branches with different hypotheses (the budgeted fork: needs btf and branch isolation). "rewind": the agent goes
+    // back to its state right after its last progress (a parked fork of it) and is told what the turns since tried.
+    std::string stall_action;
+    int   stall_branches = 2;            // "fork": branches (2..4); 0: chosen at the stall from the fork budget left, free contexts and what earlier forks gave
+    int   stall_max_forks = 2;           // "fork": at most this many per session; a later one only when the one before gave an adopted branch or a passing check
     std::string role_label;              // set by the runtime: the role of a spawned agent in the ledger (empty: by its kind)
     // Test-time scaling (docs/test-time-scaling.md): several sessions of one task that start from the same request.
     // Both off by default; with both off not a byte of any prompt and no snapshot boundary changes.
@@ -318,7 +326,7 @@ struct AgentResult {
     long compact_reused = 0, compact_evaluated = 0;              // prompt tokens served from a snapshot / evaluated at compactions
     int branches_pruned = 0, branches_restarted = 0;             // verifier search: ended for lack of progress, started in their place
     // budgeted thought fork
-    struct BtfEval { int fork = 0, rung = 0, branch = 0; long generated = 0; int checks = 0, checks_passed = 0, last_check_exit = -1, changes = 0, files_seen = 0, same_error = 0;
+    struct BtfEval { int fork = 0, rung = 0, branch = 0; long generated = 0; int checks = 0, checks_passed = 0, last_check_exit = -1, changes = 0, files_seen = 0, same_error = 0, new_outputs = 0, err_cleared = 0;
                      double score = 0, rule_score = 0; std::string decision;
                      // semantic evaluation (empty / -1 when the rule was used or the evaluation could not be read)
                      std::string method = "rule", status, evidence, remaining, text; int facts = -1, refuted = -1, more = -1; long eval_generated = 0, eval_prefill = 0;
@@ -358,6 +366,18 @@ struct AgentResult {
     int branch_adopted = -1;             // index of the branch adopted by the last fork
     int stalls = 0;                      // rebuilds after a stretch without progress
     int stall_appends = 0;               // stalls answered by an appended notice (stall_append), no rebuild
+    // Stalls, measured for every way of answering them. A stretch is the turns from the last progress (or the last
+    // answered stall) to a stall. stall_gpu_s / stall_generated / stall_prompt: attributed GPU seconds, generated and
+    // prompt tokens of this agent's conversation in those stretches. After an answered stall: progress (a file change or
+    // a new test outcome) before the next stall = recovered; another stall first = not recovered; neither yet at the
+    // end = open (unknown).
+    double stall_gpu_s = 0, compact_gpu_s = 0, compact_stall_gpu_s = 0;      // compact_*: attributed GPU seconds of the rebuilds (all / those after a stall)
+    long stall_generated = 0, stall_prompt = 0;
+    int stall_turns_sum = 0, stall_recovered = 0, stall_not_recovered = 0, stall_open = 0, stall_recover_turns = 0;
+    int sa_strategy = 0;                 // stalls answered by the strategy-change instruction
+    int sa_forks = 0, sa_fork_branches = 0, sa_fork_adopted = 0, sa_fork_passed = 0, sa_fork_refused = 0;   // forks at a stall; branches whose own check passed; due but not made
+    std::string sa_refused_why;          // reasons of the refusals, comma separated
+    int sa_rewinds = 0, sa_rewind_no_snapshot = 0; long sa_rewind_dropped = 0;  // returns to the last progress; tokens of context left behind
     long avoided_read_chars = 0;         // text of file pages that were used without a read_file call
     int  out_refs = 0;                   // output_ref: results shown as a stub with a handle
     long out_ref_hidden_chars = 0;       //   bytes of them that were not shown
@@ -628,6 +648,15 @@ private:
     bool af_acted_ = false;              // the agent ran a command or changed a file in this session
     bool af_verify_wanted_ = false;      // the agent asked for an independent check (FORK: verify)
     bool af_fork_after_turn_ = false;    // the fork being made was asked for by the agent's message (made from the state after it)
+    // answering stalls
+    bool sa_await_ = false; int sa_await_turn_ = 0;                // a stall was answered and no progress has come since
+    uint64_t sa_mark_ns_ = 0; long sa_mark_gen_ = 0, sa_mark_prompt_ = 0;   // the conversation's account at the start of the current stretch
+    bool sa_last_fork_gave_ = true;      // the fork before gave an adopted branch or a passing check
+    CtxId good_ctx_ = -1; std::string good_tail_; int good_turn_ = -1, good_len_ = 0; bool progressed_ = false;   // "rewind": parked state after the last progress
+    std::vector<std::string> rewind_tried_;
+    std::string last_fail_cmd_;          // the agent's last failing command that has not passed since
+    // branch selection by evidence (budgeted fork, btf_eval "evidence")
+    std::atomic<bool> ev_track_{false}; std::set<size_t> out_seen_; int new_outputs_ = 0; std::string clear_cmd_; bool err_cleared_ = false;
     std::string af_fork_why_;            // the reason of the fork being made
     std::vector<std::pair<std::string, std::string>> af_fork_preset_;   // alternatives the agent named itself (may be empty)
     bool last_fail_ = false, last_simple_ = false;               // what the previous turn's tool calls were like

@@ -562,8 +562,16 @@ class Tts:
                    "cached_tokens": int(res.get("lead_cached_tokens", 0) or 0), "rows": 0, "gpu_row_share_s": 0.0, "gpu_step_s": 0.0,
                    "turns": int(res.get("turns", 0) or 0), "tool_calls": int(res.get("tool_calls", 0) or 0), "stalls": int(res.get("stalls", 0) or 0)}
         rec.update(num)
-        if opts.get("btf") or opts.get("adaptive_fork"):       # forks inside the session: counts and costs, no text
-            rec["fork"] = fork_numbers(res, led)
+        # counters of the session's own result: final unless the session was stopped and did not end within the grace
+        # time (then they are MISSING: None below, never 0)
+        rec["counters"] = res.get("counters") or ("final" if res.get("status") and not str(res.get("status")).startswith("error") else "missing")
+        rec["stop_grace_s"] = res.get("stop_grace_s")
+        final = rec["counters"] == "final"
+        rec["stall_cost"] = res.get("stall_cost") if final else None
+        rec["rebuilds"] = {k: res.get(k) for k in ("compactions", "compact_evaluated", "compact_reused") if k in res} if final else None
+        if opts.get("btf") or opts.get("adaptive_fork") or opts.get("stall_action"):       # forks inside the session: counts and costs, no text
+            rec["fork"] = fork_numbers(res if final else {}, led)
+            rec["fork"]["counters"] = rec["counters"]
         rec.update(sid=sid, status=res.get("status") or "unknown", wall_s=round(b.clock() - t0, 3), result=res, trace=trace)
         if rec["status"] in ("timeout", "gpu_budget", "stalled", "budget"):
             # the server's own stop ("budget") is the token grant when that was reached, otherwise the time it was given
@@ -1036,6 +1044,8 @@ class Tts:
             raise RuntimeError("this housho-serve does not report the session option attempt_note (/v1/stats session_features): arms B, C and D need it")
         if self.cfg["arm"] in ("F", "H") and "shared_notes" not in feats:
             raise RuntimeError("this housho-serve does not report the session option shared_notes (/v1/stats session_features): arms F and H need it")
+        if self.options.get("stall_action") and "stall_action" not in feats:
+            raise RuntimeError("this housho-serve does not report the session option stall_action (/v1/stats session_features): stalls would be answered by a rebuild")
         if self.options.get("adaptive_fork") and "adaptive_fork" not in feats:
             raise RuntimeError("this housho-serve does not report the session option adaptive_fork (/v1/stats session_features): it would run as the plain single agent")
         if "task_snapshot" not in feats:

@@ -93,22 +93,42 @@ async def run_session_async(base, instruction, execute, deadline_s=None, progres
             code, out = -1, f"environment error: {e}"
         await call("POST", f"/v1/sessions/{sid}/result", {"call_id": ev["call_id"], "exit_code": code, "output": out})
 
+    async def stopped(why):
+        """The session is stopped from outside. Its counters exist only in the result it gives when it has ended, so it is
+        told to stop (POST .../stop: generation ends at once, the session stays) and its "done" event is awaited for
+        HOUSHO_STOP_GRACE_S seconds (a command already running in the environment has to return first). If it does not
+        come, the result read from the running session is returned and marked: its counters are MISSING, not zero."""
+        t_stop = time.time()
+        grace = float(os.environ.get("HOUSHO_STOP_GRACE_S", "90"))
+        try:
+            await call("POST", f"/v1/sessions/{sid}/stop", {})
+            while time.time() - t_stop < grace:
+                ev = await call("GET", f"/v1/sessions/{sid}/next?wait=5")
+                if ev["type"] == "exec":
+                    t = asyncio.create_task(one(ev))
+                    running.add(t)
+                    t.add_done_callback(running.discard)
+                elif ev["type"] == "done":
+                    res = ev["result"]
+                    res.update(status_at_end=res.get("status"), status=why, counters="final", stop_grace_s=round(time.time() - t_stop, 3))
+                    return res, (await call("GET", f"/v1/sessions/{sid}")).get("trace", [])
+        except (urllib.error.URLError, OSError, KeyError):
+            pass
+        info = await call("GET", f"/v1/sessions/{sid}")
+        res = info.get("result", {})
+        res.update(status=why, counters="missing", stop_grace_s=round(time.time() - t_stop, 3))
+        return res, info.get("trace", [])
+
     try:
         while True:
             if deadline_s is not None and time.time() - t0 > deadline_s:
-                info = await call("GET", f"/v1/sessions/{sid}")
-                res = info.get("result", {})
-                res["status"] = "timeout"
-                return res, info.get("trace", [])
+                return await stopped("timeout")
             if progress is not None and time.time() - last_progress > 60:
                 last_progress = time.time()
                 progress((await call("GET", f"/v1/sessions/{sid}")).get("result", {}))
             why = (await watch(sid)) if watch is not None else None
             if why:
-                info = await call("GET", f"/v1/sessions/{sid}")
-                res = info.get("result", {})
-                res["status"] = why
-                return res, info.get("trace", [])
+                return await stopped(why)
             wait = poll_wait if deadline_s is None else max(1, min(poll_wait, int(deadline_s - (time.time() - t0)) + 1))
             ev = await call("GET", f"/v1/sessions/{sid}/next?wait={wait}")
             if ev["type"] == "exec":

@@ -1,0 +1,112 @@
+[
+ {
+  "match": "wrote out.txt",
+  "text": " to=self<|message|>Check it.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">sh /app/check.sh # test</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "CHECK-OK",
+  "text": " to=user<|message|>Done: the check passes.",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "materially different hypotheses",
+  "text": "1. the file must hold beta || CHECK: sh /app/check.sh # test\n2. the file must hold gamma || CHECK: sh /app/check.sh # test\n3. the file must hold delta || CHECK: sh /app/check.sh # test",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "Your hypothesis: the file must hold beta",
+  "text": " to=self<|message|>Try beta.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">beta</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "Your hypothesis: the file must hold gamma",
+  "text": " to=self<|message|>Try gamma.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">gamma</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "Your hypothesis: the file must hold delta",
+  "text": " to=self<|message|>Try delta.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">delta</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "State your findings for the main agent",
+  "text": "VERDICT: refuted\nFACTS:\n- the check still fails with this value [evidence: sh /app/check.sh # test]\nREFUTED:\n- this value is not the wanted one\nFAILED:\n- none\nFILES:\n- out.txt\nREPRODUCE:\n- sh /app/check.sh # test\nNEXT:\n- none",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "your attempt was the one kept",
+  "text": " to=user<|message|>Done after the fork: the kept attempt's check passes.",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "No attempt was adopted",
+  "text": " to=user<|message|>Stopping: no attempt passed.",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "SA-MOCK-STALL:",
+  "text": " to=self<|message|>Look.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-1</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "LOOK-1",
+  "text": " to=self<|message|>Look again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-1</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "SA-MOCK-REWIND:",
+  "text": " to=self<|message|>Start.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">r.txt</atem:parameter>\n<atem:parameter name=\"content\">one</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "wrote r.txt",
+  "text": " to=self<|message|>Look.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-2</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "LOOK-2",
+  "text": " to=self<|message|>Look again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-2</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "SA-MOCK-LOOP:",
+  "text": " to=self<|message|>Look.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-3</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "LOOK-3",
+  "text": " to=self<|message|>Look again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo LOOK-3</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "Take the next concrete step now",
+  "text": " to=self<|message|>Act.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">beta</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "two materially different strategies",
+  "text": " to=self<|message|>I was only looking; a different way is to write the value.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">beta</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "Do not go that way again",
+  "text": " to=self<|message|>A different way: write the value.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">beta</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "numbered 1 to 4",
+  "text": "1. the file must hold gamma || CHECK: sh /app/check.sh # test\n2. the file must hold delta || CHECK: sh /app/check.sh # test\n3. the file must hold epsilon || CHECK: sh /app/check.sh # test\n4. the file must hold beta || CHECK: sh /app/check.sh # test",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "Your hypothesis: the file must hold epsilon",
+  "text": " to=self<|message|>Try epsilon.<|eom|><|start|>assistant to=write_file<|message|><atem:function_calls>\n<atem:invoke name=\"write_file\">\n<atem:parameter name=\"path\">out.txt</atem:parameter>\n<atem:parameter name=\"content\">epsilon</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
+  "end": "<|eot|>"
+ },
+ {
+  "match": "CHECK-BAD",
+  "text": " to=user<|message|>The check fails with this value: the hypothesis is refuted.",
+  "end": "<|eot|>"
+ }
+]

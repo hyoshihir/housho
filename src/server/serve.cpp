@@ -169,6 +169,11 @@ json result_json(Server & S, Session & s) {
         {"tasks_failed", m.tasks_failed}, {"workers_peak", m.workers_peak}, {"compactions", r.compactions}, {"rereads", r.rereads},
         {"budget_grows", r.budget_grows}, {"stalls", r.stalls}, {"stall_appends", r.stall_appends}, {"pages_used", r.pages_used}, {"pages_unused", r.pages_unused},
         {"files_kept", r.files_kept}, {"avoided_read_chars", r.avoided_read_chars}, {"out_refs", r.out_refs}, {"out_ref_hidden_chars", r.out_ref_hidden_chars}, {"out_ref_reads", r.out_ref_reads}, {"page_build_s", r.page_build_s}, {"rebuild_s", r.rebuild_s},
+        {"stall_cost", {{"stalls", r.stalls}, {"appends", r.stall_appends}, {"rebuilds_stall", r.compactions_stall}, {"turns", r.stall_turns_sum}, {"gpu_s", r.stall_gpu_s}, {"generated", r.stall_generated}, {"prompt", r.stall_prompt},
+                        {"recovered", r.stall_recovered}, {"not_recovered", r.stall_not_recovered}, {"open", r.stall_open}, {"recover_turns", r.stall_recover_turns},
+                        {"rebuild_gpu_s", r.compact_gpu_s}, {"rebuild_stall_gpu_s", r.compact_stall_gpu_s}, {"rebuild_evaluated", r.compact_evaluated}, {"rebuild_stall_evaluated", r.compact_evaluated_stall},
+                        {"strategy", r.sa_strategy}, {"forks", r.sa_forks}, {"fork_branches", r.sa_fork_branches}, {"fork_adopted", r.sa_fork_adopted}, {"fork_passed", r.sa_fork_passed},
+                        {"fork_refused", r.sa_fork_refused}, {"refused_why", r.sa_refused_why}, {"rewinds", r.sa_rewinds}, {"rewind_no_snapshot", r.sa_rewind_no_snapshot}, {"rewind_dropped", r.sa_rewind_dropped}}},
         {"af", {{"same_failure", r.af_same_failure}, {"unknown_cause", r.af_unknown_cause}, {"requested", r.af_requested}, {"decompose", r.af_decompose},
                 {"verify_requested", r.af_verify_requested}, {"due_not_forked", r.af_due_not_forked}, {"plans_from_agent", r.af_plans_from_agent}, {"forks_why", r.af_forks_why}, {"early_stops", r.af_early_stops}, {"fail_seen", r.af_fail_seen}, {"max_same", r.af_max_same}, {"max_streak", r.af_max_streak},
                 {"checks", r.af_checks}, {"check_pass", r.af_check_pass}, {"check_fail", r.af_check_fail}, {"check_unknown", r.af_check_unknown}, {"check_skipped", r.af_check_skipped},
@@ -487,6 +492,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.af_same_error = o.value("af_same_error", 3); ac.af_fail_streak = o.value("af_fail_streak", 5); ac.af_stall = o.value("af_stall", 8);
     ac.af_max_forks = o.value("af_max_forks", 2); ac.af_gap_turns = o.value("af_gap_turns", 6); ac.af_marker = o.value("af_marker", true);
     ac.af_verify = o.value("af_verify", 0); ac.af_verify_tokens = o.value("af_verify_tokens", 5000L); ac.af_net_shared = o.value("af_net_shared", false);
+    ac.stall_action = o.value("stall_action", std::string()); ac.stall_branches = o.value("stall_branches", 2); ac.stall_max_forks = o.value("stall_max_forks", 2);
     ac.btf_rung_tokens = o.value("btf_rung_tokens", 3000L);
     ac.btf_think_budget = o.value("btf_think_budget", 0);
     ac.btf_report_max = o.value("btf_report_max", 1200);
@@ -1138,7 +1144,7 @@ int main(int argc, char ** argv) {
         out["chat_format"] = eng.chat().family();
         out["default_sampling"] = {{"temperature", eng.default_sampling().temperature}, {"top_p", eng.default_sampling().top_p}, {"top_k", eng.default_sampling().top_k}};
         out["default_context_budget"] = default_context_budget(eng.chat().family(), eng.n_ctx_seq());   // agent sessions that name none
-        out["session_features"] = {"attempt_note", "task_snapshot", "shared_notes", "adaptive_fork"};   // session options a harness must not send to a server that would ignore them
+        out["session_features"] = {"attempt_note", "task_snapshot", "shared_notes", "adaptive_fork", "stall_action"};   // session options a harness must not send to a server that would ignore them
         out["default_reasoning"] = std::string(eng.chat().family()) == "chatml" ? "low" : "xhigh";
         out["state_seats"] = eng.state_seats();                  // 0: no recurrent state is moved between GPU and host
         out["seat_state_evictions"] = st.seat_state_evictions;
@@ -1283,7 +1289,7 @@ static json btf_evals_json(const AgentResult & r) {
     json a = json::array();
     for (const auto & e : r.btf_evals)
         a.push_back({{"fork", e.fork}, {"rung", e.rung}, {"branch", e.branch}, {"generated", e.generated}, {"checks", e.checks}, {"checks_passed", e.checks_passed},
-                     {"last_check_exit", e.last_check_exit}, {"changes", e.changes}, {"files_seen", e.files_seen}, {"same_error", e.same_error}, {"score", e.score}, {"rule_score", e.rule_score}, {"decision", e.decision},
+                     {"last_check_exit", e.last_check_exit}, {"changes", e.changes}, {"files_seen", e.files_seen}, {"same_error", e.same_error}, {"new_outputs", e.new_outputs}, {"err_cleared", e.err_cleared}, {"score", e.score}, {"rule_score", e.rule_score}, {"decision", e.decision},
                      {"method", e.method}, {"status", e.status}, {"evidence", e.evidence}, {"remaining", e.remaining}, {"facts", e.facts}, {"refuted", e.refuted}, {"more", e.more},
                      {"eval_generated", e.eval_generated}, {"eval_prefill", e.eval_prefill}, {"eval_queue_s", e.eval_queue_s}, {"eval_first_token_s", e.eval_first_token_s}, {"eval_decode_s", e.eval_decode_s},
                      {"kept", e.kept}, {"rule_kept", e.rule_kept}, {"text", json::parse(clean(e.text))}});

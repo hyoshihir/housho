@@ -2481,37 +2481,11 @@ void Agent::emit_event(const char * event, const std::string & members) {
     if (rt_.config().on_event) rt_.config().on_event(id_, res_.turns, event, members);
 }
 
-// progress_wide: does a shell command write or edit a file outside /tmp, or build / install? Text rules only (the
-// same as scripts/stall_survey.py): a redirect into a file, sed -i, tee, patch, git apply; make, a compiler, a
-// package installation.
-static bool shell_changes_state(const std::string & cmd) {
-    for (const char * k : {"sed -i", "patch ", "git apply", "pip install", "pip3 install", "apt-get install", "apt install", "npm install", "cargo install",
-                           "conda install", "make", "gcc ", "g++ ", "clang", "rustc ", "javac ", "cmake ", "go build"})
-        if (cmd.find(k) != std::string::npos) return true;
-    for (size_t i = cmd.find("tee "); i != std::string::npos; i = cmd.find("tee ", i + 1))
-        if (cmd.compare(i + 4, 5, "/dev/") != 0 && cmd.compare(i + 4, 5, "/tmp/") != 0) return true;
-    for (size_t i = cmd.find('>'); i != std::string::npos; i = cmd.find('>', i + 1)) {
-        if (i > 0 && (std::isdigit((unsigned char) cmd[i - 1]) || cmd[i - 1] == '&' || cmd[i - 1] == '>')) continue;   // 2>, &>, the second of >>
-        size_t j = i + 1;
-        if (j < cmd.size() && cmd[j] == '>') ++j;
-        while (j < cmd.size() && (cmd[j] == ' ' || cmd[j] == '\'' || cmd[j] == '"')) ++j;
-        if (j >= cmd.size() || cmd[j] == '&' || cmd[j] == '$' || cmd[j] == '(') continue;
-        if (cmd.compare(j, 5, "/dev/") == 0 || cmd.compare(j, 5, "/tmp/") == 0) continue;
-        return true;
-    }
-    return false;
-}
-
-// Is the stall verdict due? Without progress_wide: stall_turns turns without a file change or a new test outcome.
+// Is the stall verdict due? Default: stall_turns turns without a file change or a new test outcome. progress_info: the
+// information-gain detector's verdict over the last stall_turns turns (housho/progress.h).
 bool Agent::stall_due() const {
-    if (turns_since_progress_ < cfg_.stall_turns) return false;
-    if (!cfg_.progress_wide) return true;
-    if (res_.turns < 2 * cfg_.stall_turns) return false;                          // a fair start
-    if (turns_since_progress_ >= 2 * cfg_.stall_turns) return true;               // new output alone defers the verdict only this long
-    if (turns_since_novel_ >= cfg_.stall_turns) return true;                      // nothing new was seen either
-    int total = 0, top = 0;
-    for (const auto & kv : window_calls_) total += kv.second, top = std::max(top, kv.second);
-    return top >= 3 && top * 4 >= total;                                          // repetition
+    if (cfg_.progress_info) return prog_verdict_ == ProgressVerdict::Stall;
+    return turns_since_progress_ >= cfg_.stall_turns;
 }
 
 void Agent::note_progress(const char * kind) {
@@ -3620,12 +3594,20 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             } else if (!failed) {
                 recent_calls_[key] = a_res;
             }
-            if (cfg_.progress_wide && cfg_.stall_turns > 0 && !repeat && !failed && !is_sys && !is_mem) {
-                if (out_seen_.insert(std::hash<std::string>()(out)).second) novel_turn_ = true;
-                if (c.name == "run") {
-                    const std::string cmd = arg(c.args, "command");
-                    if (out.rfind("exit status 0", 0) == 0 && shell_changes_state(cmd) && shell_seen_.insert(cmd).second) note_progress("shell_change");
-                }
+            if ((cfg_.progress_info || cfg_.progress_log) && !is_sys && !is_mem) {   // the turn's record for the progress detector
+                ToolObs o;
+                o.tool = c.name == "replace_in_file" || c.name == "edit_file" ? "edit_file" : c.name;
+                o.path = arg(c.args, "path");
+                o.command = arg(c.args, "command");
+                o.offset = std::atol(arg(c.args, "offset").c_str());
+                o.limit = c.args.count("limit") ? std::atol(arg(c.args, "limit").c_str()) : -1;
+                o.output = out;
+                o.refused = repeat || (failed && c.name != "run");
+                if (c.name == "run" && out.rfind("exit status ", 0) == 0) o.exit = std::atoi(out.c_str() + 12);
+                if (o.exit == 124 || o.exit == 137) o.state = ToolState::TimedOut;
+                o.content = c.args.count("content") ? arg(c.args, "content") : arg(c.args, "new_text");
+                o.old_content = arg(c.args, "old_text");
+                prog_turn_.tools.push_back(std::move(o));
             }
             if (cfg_.file_pages || cfg_.working_memory || cfg_.stall_turns > 0) {
                 const bool file_tool = c.name == "read_file" || is_write;
@@ -3743,8 +3725,27 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         publish(len);
         turns_since_progress_++;
         live_stall_ = turns_since_progress_;
-        turns_since_novel_ = novel_turn_ || turns_since_progress_ <= 1 ? 0 : turns_since_novel_ + 1;
-        novel_turn_ = false;
+        if (cfg_.progress_info || cfg_.progress_log) {
+            if (prog_.total().calls == 0 && cfg_.stall_turns > 0 && prog_.config().window != cfg_.stall_turns) {
+                ProgressConfig pc;
+                pc.window = cfg_.stall_turns;
+                prog_ = ProgressDetector(pc);
+            }
+            prog_turn_.turn = res_.turns;
+            const TurnVerdict pv = prog_.observe(prog_turn_);
+            prog_turn_ = TurnObs();
+            prog_verdict_ = pv.verdict;
+            {
+                const std::string j = pv.json();                 // {"turn":N,"verdict":...}: the event has its own turn field
+                const size_t at = j.find(",\"verdict\"");
+                emit_event("gain", j.substr(at + 1, j.size() - at - 2));
+            }
+            if (cfg_.progress_info && pv.verdict == ProgressVerdict::ToolStoppage) {
+                // a tool that does not return is not a reasoning stall: reported, not answered by a compaction
+                emit_event("tool_stoppage", "\"timeouts\":" + std::to_string(pv.window.tool_timeouts) + ",\"stopped\":" + std::to_string(pv.window.tool_stopped));
+                prog_.reset_window();
+            }
+        }
         if (cfg_.stall_turns > 0 && cfg_.context_budget > 0 && stall_due() && rt_.workers_running() == 0) {
             // No file changed and no test outcome changed for a while: the turns since then are not worth their
             // place in the context. Rebuild it from the runtime's state and say what was observed.
@@ -3766,6 +3767,8 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                        ",\"pending_chars\":" + std::to_string(pending.size()) + ",\"notice_chars\":" + std::to_string(notice.size()) +
                        ",\"turns_since_progress\":" + std::to_string(turns_since_progress_) + ",\"context_budget\":" + std::to_string(cfg_.context_budget));
             note_progress();
+            prog_.reset_window();                                // the stall is answered: the next verdict needs a full window
+            prog_verdict_ = ProgressVerdict::Warmup;
             if (cfg_.stall_append && len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget) {
                 // nothing already evaluated is evaluated again: the notice follows the tool results of this turn
                 pending = fmt.append_notice(pending, notice);

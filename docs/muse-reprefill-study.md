@@ -172,8 +172,8 @@ exceed those of `=0` AND the per-event table shows an event where it took less f
   12 more places are at most about 1.2 GB of K/V in use (22,000 positions, 0.7 % of the pool) while their owners
   are between rebuilds. Reserved VRAM does not change: the pools are reserved at start (peak `memory.used`
   59,137 MiB in both recorded arms). One sequence id per place (16 of `--seqs 48`).
-* Admission: at 16 sessions the pool is several times larger than the need (0 `mem_defers`, 0 `mem_waits` in every
-  recorded 16-agent run), so no effect is expected; where a pool binds (the 128-session cooperative cells), every
+* Admission: at 16 sessions the pool is several times larger than the need (0 `mem_defers`, 0 `mem_waits` in all 14
+  recorded 16-agent runs), so no effect is expected; where a pool binds (the 128-session cooperative cells), every
   place takes pages from live contexts and the knob should stay at its value. Not measured there.
 * The cost is small at this scale, so 16 places is one arm of the GPU confirmation: slot `3zzi9c` (default
   setting, `--snapshots 16`, otherwise as `3zzi9b`), reporting positions held at the end, evictions,

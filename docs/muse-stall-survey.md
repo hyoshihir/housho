@@ -97,48 +97,35 @@ created and started) and 7 were the first 12 turns of a session.
   most of it is exploration. The compaction that follows a stall costs additional rows (the rebuild), reported in
   `docs/muse-reprefill-study.md`.
 
-## A wider progress signal: option `progress_wide` (default off)
+## Information-gain progress detection (owner instruction K, 2026-12-28)
 
-Rule of the option (`include/housho/agent.h`, `Agent::stall_due`): progress is, besides a file written by the write
-tool and a new test outcome, a successful shell command not issued before that writes or edits a file outside /tmp
-or builds / installs (text rules, the same as in the survey script). A turn whose tool output was never seen in
-the session defers the verdict, for at most 24 turns without other progress. Repetition (one call at least 3 times
-and at least a quarter of the window's calls) is a stall at 12 turns as before. No verdict in the first 24 turns
-of a session. The set of seen outputs is `out_seen_`, the signal branch `tts-eval` uses for branch scoring (same
-name, same expression: one detector after a merge). CPU check: `tests/progress_wide_mock.py` (first stall after
-turn 12 without the option, 24 with it).
+The option `progress_wide` of the commit before (6c27724) and its registered comparison (slot `3zzi8w`) were
+WITHDRAWN before any run, on the owner's instruction K: the detector is built as one module instead, and the
+comparison is replaced by the evaluation of item 3 (rubric and comparison to be registered here before the new
+rule's verdicts on the rated sample are looked at). The replay arithmetic of that option on the 533 stalls
+(fair start only: 192 not flagged; with shell writes / builds: 420; full rule: 456 of 533, rebuild rows of the
+avoided stalls 3,806,775 of 4,492,473) stays on record as arithmetic for a rule that was not run.
 
-Replayed on the 533 recorded stalls (ARITHMETIC on recorded windows: what a session does after a verdict that is
-not given is unknown, and a stall avoided at one point can still come later):
+Module: `include/housho/progress.h`, `src/agent/progress.cpp` (no model call, no engine or scheduler dependency).
 
-| rule | still a stall | not a stall | rebuild rows of the avoided stalls (of 4,492,473) |
-|---|---:|---:|---:|
-| fair start only | 341 | 192 (36.0 %) | 1,193,019 |
-| + new successful shell write outside /tmp or build / installation | 113 | 420 (78.8 %) | 3,436,642 |
-| + never-seen output defers for at most 24 turns | 42 | 491 (92.1 %) | 4,115,132 |
-| + a window with a repetition flag stays a stall | 77 | 456 (85.6 %) | 3,806,775 |
-
-The last row is the option, except that the survey's "command not returning" flag is not tested by the runtime.
-Of the 77 that remain: 30 same command, 15 same file read, 5 command not returning, 27 of the unclassified rest
-(24 or more turns with no progress other than new output). Generated tokens in the windows of the 456: 1,835,112.
-
-### Real-agent comparison (registered 2026-12-28, before the run)
-
-Terminal-Bench development measurement, 8 pilot tasks x 1, 8 concurrent, `context_budget` 48,000,
-`compact_target` 0.25, `stable_prefix`, `--snapshots 4`, official sampling, `HOUSHO_PREFIX_AUTO_LCP` unset (default
-on). A = the current rule: job `muse_sa48k_A_p8` (slot `3zzi8`, server `bin_serve17`), which is also the A of the
-`stall_append` comparison. W = the same options plus `"progress_wide": true` (slot `3zzi8w`, job
-`muse_pw48k_W_p8`, server `bin_serve18` = `bin_serve17` plus this default-off option; the two binaries differ in
-nothing an A run executes). Earlier current-rule runs of this configuration solved 4, 4, 4, 5, 5 of 8 (precision
-fast arm x 4, budget sweep at 48,000; before the AUTO_LCP default; listed for the range only, not pooled).
-
-* REJECTED, whatever its re-prefill share: solved(W) < 4 (below the range of the current rule) or
-  solved(W) < solved(A) - 1.
-* Taken forward as a candidate only if not rejected AND re-prefill share of wall(W) < that of A AND solved per
-  GPU-hour(W) >= that of A. A candidate changes no default: a second W run confirming it is required first.
-* Otherwise: recorded as "no benefit shown".
-* Reported besides: stalls and compactions by cause, rows evaluated again, generated tokens, turns, GPU time in
-  stall windows, progress events by kind (`shell_change`), agent time-outs, wall. A failed run stays on record as
-  failed; blanks, not zeros.
-
-No default is changed: the current rule stays in force until the comparison above is run and read by its rule.
+* in: one `TurnObs` per finished turn - the turn's text and every tool call (`ToolObs`: tool, path and range,
+  command, caller's environment fingerprint, exit status, tool state done / running / stopped / timed out,
+  duration, output, new and replaced file content)
+* out: `TurnVerdict` - verdict (`warmup`, `progress`, `stall`, `tool_stoppage`), reasons, and the information-gain
+  counters of the turn and of the window: file ranges read for the first time or with changed content, re-reads,
+  outputs never seen / changed / repeated, line difference to the last output of the same command, legitimate
+  re-runs (other state before the call) against repetitions on the same state, new / repeated / cleared error
+  signatures, first / changed / repeated build, installation and test results, substantive against void file
+  changes (normalised content the file already had, or an edit taken back), state-changing commands, experiments
+  (a run in a turn that states what it tests), tool calls running / stopped / timed out
+* rules fixed by the owner, as unit checks (`tests/progress_test.cpp`, 26 checks): a bare write is not progress;
+  the identical build on the same state is not progress; the same command after a change of state is a legitimate
+  re-run; a tool that does not return is its own verdict; no exemption of early turns - 12 first turns that each
+  read a new file are progress, 12 first turns of one command with one output are a stall
+* consumers: the agent runtime (`progress_info`: the stall verdict comes from the detector; `progress_log`: the
+  detector runs and logs a `gain` event per turn without acting; both default off; the present rule stays the
+  default), `tests/progress_replay.cpp` (recorded turns as JSON lines in, verdicts out: the same code offline), and
+  any other caller of `ProgressDetector::observe`. Scripted-server check: `tests/progress_info_mock.py`.
+* not yet in the runtime's record: an environment fingerprint from outside the session (the runtime passes 0 and
+  the detector's own state counter covers writes and state-changing commands); tool state "running" (the runtime
+  only sees finished calls). The thresholds (window 12, 3 points) are placeholders until the evaluation.

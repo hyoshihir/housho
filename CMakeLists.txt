@@ -33,6 +33,7 @@ add_library(housho STATIC
   src/memory/memory.cpp
   src/memory/experience.cpp
   src/agent/agent.cpp
+  src/agent/progress.cpp
   src/agent/chat_format.cpp
 )
 target_include_directories(housho PUBLIC include
@@ -173,6 +174,7 @@ add_library(housho_rt_mock STATIC
   src/memory/memory.cpp
   src/memory/experience.cpp
   src/agent/agent.cpp
+  src/agent/progress.cpp
   src/agent/chat_format.cpp
 )
 target_include_directories(housho_rt_mock PUBLIC include PRIVATE third_party ${NVML_INCLUDE})
@@ -202,6 +204,11 @@ target_link_libraries(output_ref_test housho_rt_mock)
 add_executable(trace_replay_mock tests/trace_replay.cpp)
 target_include_directories(trace_replay_mock PRIVATE third_party)
 target_link_libraries(trace_replay_mock housho_rt_mock)
+# Information-gain progress detector (include/housho/progress.h): its rules as checks, and the replay of recorded turns.
+add_executable(progress_test tests/progress_test.cpp src/agent/progress.cpp)
+target_include_directories(progress_test PRIVATE include)
+add_executable(progress_replay tests/progress_replay.cpp src/agent/progress.cpp)
+target_include_directories(progress_replay PRIVATE include third_party)
 add_executable(sched_resume_check_mock tests/sched_resume_check.cpp)
 target_link_libraries(sched_resume_check_mock housho_rt_mock)
 add_executable(prefix_wait_test_mock tests/prefix_wait_test.cpp)
@@ -255,6 +262,7 @@ if(CMAKE_CUDA_COMPILER)
     src/memory/memory.cpp
     src/memory/experience.cpp
     src/agent/agent.cpp
+    src/agent/progress.cpp
   src/agent/chat_format.cpp
   )
   target_include_directories(housho_rt_native PUBLIC include PRIVATE third_party ${NVML_INCLUDE})

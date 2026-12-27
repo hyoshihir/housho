@@ -1,0 +1,41 @@
+## event lag 0, host tier 0, affinity 0, seed 1, 120 chunks
+arena: 200,000 random calls, invariants hold; takes 39928 / 40186, chunks that changed pool 19833 / 19838, refused 19882 / 20080
+  fixed  ( 360 chunks' bytes): 16481 steps, 0 refused, 32813200 rows compared
+  shared ( 120 chunks)       : 11015 steps, 5480 refused, 11059476 rows compared, 1441 chunks changed pool
+  shared ( 360 chunks)       : 16481 steps, 0 refused, 32813200 rows compared, 7993 chunks changed pool
+ALL PASS
+## event lag 0, host tier 1, affinity 0, seed 2, 120 chunks
+arena: 200,000 random calls, invariants hold; takes 40174 / 39774, chunks that changed pool 19762 / 19794, refused 19780 / 20513
+  fixed  ( 360 chunks' bytes): 16341 steps, 0 refused, 32044720 rows compared
+  shared ( 120 chunks)       : 15533 steps, 821 refused, 27083732 rows compared, 6895 chunks changed pool
+  shared ( 360 chunks)       : 16341 steps, 0 refused, 32044720 rows compared, 7101 chunks changed pool
+ALL PASS
+## event lag 3, host tier 1, affinity 0, seed 3, 120 chunks
+arena: 200,000 random calls, invariants hold; takes 40064 / 40277, chunks that changed pool 19973 / 19997, refused 19948 / 19558
+  fixed  ( 360 chunks' bytes): 16451 steps, 0 refused, 31959860 rows compared
+  shared ( 120 chunks)       : 15242 steps, 1216 refused, 24935184 rows compared, 3480 chunks changed pool
+  shared ( 360 chunks)       : 16451 steps, 0 refused, 31959860 rows compared, 4085 chunks changed pool
+ALL PASS
+## event lag 3, host tier 1, affinity 1, seed 3, 120 chunks
+arena: 200,000 random calls, invariants hold; takes 40064 / 40277, chunks that changed pool 19973 / 19997, refused 19948 / 19558
+  fixed  ( 360 chunks' bytes): 16451 steps, 0 refused, 31959860 rows compared
+  shared ( 120 chunks)       : 15187 steps, 1279 refused, 24597232 rows compared, 3266 chunks changed pool
+  shared ( 360 chunks)       : 16451 steps, 0 refused, 31959860 rows compared, 3919 chunks changed pool
+ALL PASS
+## event lag 0, host tier 0, affinity 1, seed 4, 120 chunks
+arena: 200,000 random calls, invariants hold; takes 39976 / 40035, chunks that changed pool 19865 / 19817, refused 20318 / 19849
+  fixed  ( 360 chunks' bytes): 16631 steps, 14 refused, 33370952 rows compared
+  shared ( 120 chunks)       : 10846 steps, 5821 refused, 10803856 rows compared, 1447 chunks changed pool
+  shared ( 360 chunks)       : 16645 steps, 0 refused, 33426084 rows compared, 7781 chunks changed pool
+ALL PASS
+## event lag 2, host tier 1, affinity 0, seed 6, 120 chunks
+arena: 200,000 random calls, invariants hold; takes 40204 / 39977, chunks that changed pool 19692 / 19773, refused 19662 / 20174
+  fixed  ( 360 chunks' bytes): 16487 steps, 0 refused, 32336964 rows compared
+  shared ( 120 chunks)       : 15301 steps, 1192 refused, 25294216 rows compared, 3517 chunks changed pool
+  shared ( 360 chunks)       : 16487 steps, 0 refused, 32336964 rows compared, 4467 chunks changed pool
+ALL PASS
+## negative controls
+fault (a chunk given back with a page in use): with check(): caught (kv check: GPU page 47 is used here but its chunk belongs to nobody); without: caught by the row comparison or a later error
+NEGATIVE CONTROL OK
+fault (a chunk given back with a page in use): with check(): caught (kv check: GPU page 118 belongs to a handle and is also free, pending or another handle's); without: caught by the row comparison or a later error
+NEGATIVE CONTROL OK

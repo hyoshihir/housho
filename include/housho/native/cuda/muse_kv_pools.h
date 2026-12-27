@@ -128,7 +128,7 @@ inline std::string muse_kv_pool_json_basic(const char * name, int i, const KvMan
     snprintf(b, sizeof b, ",\"%s\":{\"layers\":%d,\"page_bytes\":%zu,\"pages_total\":%d,\"pages_free\":%d,\"pages_pending\":%d,\"gpu_pages_in_use\":%d,\"gpu_bytes_in_use\":%zu,"
              "\"pages_referenced\":%d,\"pages_shared\":%d,\"pages_private\":%d,\"references\":%ld,\"bytes_saved_by_sharing\":%zu,\"copies_on_write\":%ld,"
              "\"evictions\":%ld,\"restores\":%ld,\"auto_evictions\":%ld,\"pages_to_host\":%ld,\"pages_to_gpu\":%ld,\"bytes_to_host\":%zu,\"bytes_to_gpu\":%zu,\"host_pages_in_use\":%d",
-             name, planes, pb, k.pages_total(), k.pages_free(), k.pages_pending(), in_use, (size_t) in_use * pb, refd, sh, refd - sh, refs, (size_t) (refs - refd) * pb, k.copies_on_write(),
+             name, planes, pb, k.pages_owned(), k.pages_free(), k.pages_pending(), in_use, (size_t) in_use * pb, refd, sh, refd - sh, refs, (size_t) (refs - refd) * pb, k.copies_on_write(),
              t.evictions, t.restores, t.auto_evictions, t.pages_to_host, t.pages_to_gpu, t.bytes_to_host * w.byte_scale, t.bytes_to_gpu * w.byte_scale, t.host_pages_in_use);
     return std::string(b) + w.pool_json(i, k) + "}";
 }

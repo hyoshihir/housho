@@ -1,0 +1,77 @@
+# Addendum: Global / Local K/V division under mixed context lengths (branch `muse-kvalloc`)
+
+Written 2026-12-28, before the first GPU run of this branch. Rules are not relaxed afterwards; a run that breaks one
+stays in the tables with its cause. Synthetic workload (`hier_bench --mode kvmix`, material of `benchmarks/coop`):
+**not Terminal-Bench**, never pooled with real-agent numbers. The 51 evaluation tasks and hidden tests are not used.
+
+## 1. Arms (all switches default OFF; the default path is arm `fixed_default`)
+
+| arm | switches | kind |
+|---|---|---|
+| `fixed_default` | none | fixed split, reference = the slot's maximum length |
+| `fixed_ref16k` | `HOUSHO_MUSE_KV_REF_CTX=16384` | fixed split, the reference that gave 128 / 128 before |
+| `auto` | `HOUSHO_MUSE_KV_SPLIT_AUTO=<mix of the whole run>` (`--declare-mix`) | start-up automatic |
+| `auto_stale` | `HOUSHO_MUSE_KV_SPLIT_AUTO=<mix of the first wave only>` | start-up automatic from an observation that goes out of date (scenario `shift` only) |
+| `dynamic` | `HOUSHO_MUSE_KV_SHARED=1` | run-time dynamic (shared arena) |
+| `dynamic_affinity` | + `HOUSHO_MUSE_KV_SHARED_AFFINITY=1` | CPU page model only unless it differs there from `dynamic` by more than 2 completed contexts or 5 points of fragmentation |
+
+## 2. Workloads (`benchmarks/coop/kvmix.py`, `SCENARIOS`)
+
+Context lengths are material tokens (the system turn and the question come on top); every context generates up to
+128 tokens with the **official sampling** (temperature 1.0, top_p 0.95, top_k 64; seed fixed per context). A context
+stays alive and idle after its turn (as an agent between turns) until the next wave has been submitted.
+
+| scenario | waves | prompt tokens (arithmetic) | K/V budget on the GPU |
+|---|---|---:|---|
+| `many_short` | 64 x 2K, 4 x 8K, 2 x 16K, 1 x 32K, 1 x 64K | ~296 K | 12 GiB (scarce) |
+| `few_long` | 4 x 2K, 2 x 8K, 2 x 16K, 2 x 32K, 2 x 64K | ~254 K | 48 GiB (**the fixed split suffices**: no-regression case) |
+| `shift` | 48 x 2K; then 3 x 32K + 1 x 64K; then 40 x 2K + 2 x 8K (next wave when half of the current has ended) | ~360 K | 12 GiB |
+| `known_120x2k_8x32k` | 120 x 2K + 8 x 32K | ~508 K | 48 GiB (the earlier measurement: 99 / 128 default, 128 / 128 at 16K) |
+
+Budgets were chosen from the CPU page model's sweep (8 / 12 / 16 / 24 / 48 GiB, `results/kvalloc/cpu_sweep.csv`)
+as the points where the arms differ; the sweep itself is reported whole, including budgets where nothing differs.
+
+## 3. What is recorded per run (`kvmix.py summarize`; an absent value is an empty cell, never 0)
+
+completed, refused (contexts; of them "KV cache is full"), steps refused per pool (Global only / Local only / both),
+generated tokens and generated tok/s over the wall time (prompt tokens never enter it), first-token time p95, wait
+(submission to first pass) mean and p95, memory deferrals, **the four memory quantities kept apart**: Global K/V in
+use (peak at fit checks), Local K/V in use (peak), both together (peak of the sum), reserved VRAM (peak
+`memory.used`, GPU only); fragmentation (largest share of the Global pool's held pages that were holes; arena arms
+only), bytes evicted to host, host time of the page bookkeeping (`kv_mgmt_s`: fit checks + begin / use / append +
+trims), of the arena itself (`allocator_s`) and of scheduler planning; GPU temperature range, clock mean / min, power
+mean under load. CPU page model rows carry no time values.
+
+## 4. Procedure
+
+* GPU only through the slot queue (`scripts/gpu_slot/kvalloc/`), frozen copies of the binaries with their SHA-256.
+* Every run is its own process and starts at <= 68 C. Main conditions: 3 repetitions, arm order rotated per
+  repetition (r1: A B C D, r2: D C B A, r3: B D A C) to limit thermal bias. Cold / sustained: every run starts cooled
+  and runs into throttling; the temperature range and clock are in the table instead of a separate cold run.
+* Correctness gate BEFORE any workload slot (slot `500`): `muse_kv_ring_check` matrix (forks, snapshots, copy on
+  write, eviction to host and return) and stress with `HOUSHO_MUSE_KV_SHARED=1`, page-table check and poison on,
+  against the clean references; the three negative controls must still fail.
+
+## 5. Pass rules
+
+1. **Default path bit-identical.** `fixed_default` of this branch gives the same per-context reply hashes as the
+   binary built from the base commit `f0bc284`, greedy and official sampling, on the same workload. Any difference
+   fails the branch.
+2. **Dynamic and automatic paths give the fixed path's output.** For every context that completes in two arms, the
+   reply hash is equal (greedy AND official sampling). One differing context fails the arm; it is then not offered
+   as a variant of anything.
+3. **Gate.** Matrix and stress: 0 positions different, no NaN, invariants hold, no leak (no referenced page after
+   the last release, arena back to all chunks free); negative controls fail as required.
+4. **No regression where the fixed split suffices** (`few_long` at 48 GiB; `known_120x2k_8x32k` against
+   `fixed_ref16k`): completed must be equal; the difference in generated tok/s and first-token p95 is STATED with the
+   spread of the 3 repetitions. A difference inside that spread is reported as "not distinguishable", outside it as
+   a regression or gain of that size. No threshold is declared "acceptable" in advance.
+5. **A gain is claimed only as measured**: completed / refused counts per arm with all repetitions shown. If
+   repetitions disagree on completed counts, the range is reported and the cause looked for before scaling up.
+6. An anomaly (hang, exception, differing hash, a leak) stops the batch: no retry that hides it.
+
+## 6. What would make the mechanism "not worth it"
+
+If `auto` equals `dynamic` on every scenario including `shift` and `auto_stale`, the arena buys nothing a start-up
+choice does not; if `dynamic` costs measurable tok/s where the fixed split suffices, that cost is the price. Both
+outcomes are reported as such.

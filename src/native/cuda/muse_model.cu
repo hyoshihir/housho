@@ -600,7 +600,7 @@ MuseKvUsage MuseGpu::kv_usage() const {
     const KvManager * k[2] = {kv_, kvl_};
     for (int i = 0; i < 2; ++i) {
         if (!k[i]) continue;
-        u.page_bytes[i] = k[i]->page_bytes(), u.pages_total[i] = k[i]->pages_total(), u.pages_free[i] = k[i]->pages_free(), u.pages_pending[i] = k[i]->pages_pending();
+        u.page_bytes[i] = k[i]->page_bytes(), u.pages_total[i] = k[i]->pages_owned() /* shared arena: the pages of the chunks the pool has now; otherwise all of its pages */, u.pages_free[i] = k[i]->pages_free(), u.pages_pending[i] = k[i]->pages_pending();
         u.pages_referenced[i] = k[i]->pages_referenced(), u.copies_on_write[i] = k[i]->copies_on_write();
         u.pages_shared[i] = k[i]->pages_shared_total(), u.refs[i] = k[i]->refs_total(), u.tier[i] = k[i]->tier_stats();
         u.read_pages_max[i] = chk_read_[i], u.held_pages_max[i] = chk_held_[i];

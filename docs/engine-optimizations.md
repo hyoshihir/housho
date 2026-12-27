@@ -647,7 +647,12 @@ rows, 79.0 s); 256 workers 25,503 rows, 125.8 s (auto: 35,902 rows, 137.1 s). De
 as 1 level or as 8 levels cost 32.8 against 32.9 s and 0.49 against 1.01 GB of Local K/V, with equal replies.
 Forking all levels takes 0.010 s for 32 workers, 0.045 s for 128, 0.090 s for 256; release below 0.001 s.
 
+![Workers](figures/engine-opt/hier_workers_wall.png)
+
 ![Depth](figures/engine-opt/hier_depth.png)
+
+Single runs around the centre cell: against uncached the hierarchy is 4.9 x faster at 8 workers, 9.1 x at 16 and
+15.5 x at 32 (the more workers share the levels, the more is saved); depth 1, 2, 3, 4 and 8 all take 32.8-32.9 s.
 
 **Dynamic groups.** Groups created while others generate, a worker cancelled, the root released while its
 descendants live, a group forked from a worker after its turn: all checks pass with and without the strict

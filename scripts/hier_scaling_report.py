@@ -169,10 +169,10 @@ def line_fig(d, metric, xlabel, ylabel, title, name, log=True, note_extra=""):
     ax.margins(x=0.12)
     save(fig, name, NOTE + note_extra)
 
-centre = lambda r: r["levels"] == "2048+8192+4096" and r["branch"] == "1x1x2" and r["private_tokens"] == 0
+centre = lambda r: r["levels"] == "2048+8192+4096" and r["branch"] == "1x1x2" and r["private_tokens"] == 0 and not r["tag"].startswith(("g_", "s_", "u_", "f_", "v_"))   # (regression, pool-split and undeclared runs are other configurations)
 byN = single(lambda r: r["workers"] if centre(r) else None)
 line_fig(byN, "wall_s", "workers", "wall time until all workers have finished (s, log)", "Workers 8-256 on the three-level prefix: wall time", "hier_workers_wall.png",
-         note_extra=" N = 32 and 128: mean of 3 runs; others one run. Not run: flat above 64, uncached above 32.")
+         note_extra=" N = 32 and 128: mean of 3 runs; others one run. Flat at 64 hit its time limit (not a measurement); not run: flat above 64, uncached above 32.")
 line_fig(byN, "prompt_rows_evaluated", "workers", "prompt rows the GPU evaluated (log)", "Workers 8-256 on the three-level prefix: prompt rows evaluated", "hier_workers_rows.png")
 line_fig(byN, "global_gb_in_use", "workers", "K/V of the global layers in use (GB, log)", "Workers 8-256 on the three-level prefix: Global K/V in use (pool pages, not VRAM)", "hier_workers_kv.png")
 

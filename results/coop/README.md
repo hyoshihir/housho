@@ -144,6 +144,31 @@ that is not a multiple of the 64-position page leaves one partly filled window p
 Depth costs 0.1 s of 32.8 s and 0.51 GB of Local K/V (one window page set per level); replies equal (same hash).
 Fork cost: 0.010 s for 32 workers, 0.045 s for 128 (all levels together); release 0.0001-0.0005 s.
 
+### Star design around the centre cell (addendum 4; single runs, slots `3zzbf4y`, `3zzbf5y`; binary v24, switch off)
+
+One factor changed at a time; replies equal across the arms of a row (same hash) wherever both ran.
+
+| changed | value | `hier`: rows, wall s | `auto`: rows, wall s | `flat` (level 1 shared): rows, wall s | `uncached`: rows, wall s | `hier` Global / Local GB | peak `memory.used` MiB |
+|---|---|---|---|---|---|---|---|
+| workers | 8 | 18,807; 26.4 | 29,206; 34.9 | 100,727; 118.7 | 116,176; 130.2 | 0.284 / 0.439 | 20,799 |
+| | 16 | 19,023; 30.2 | 29,422; 38.7 | 199,247; 245.9 | 232,352; 273.6 | 0.318 / 0.541 | 23,059 |
+| | 32 (centre, mean of 3) | 19,455; 37.1 | 29,854; 46.2 | 396,287; 512.8 | 464,704; 575.9 | 0.387 / 0.746 | 27,583 |
+| | 64 | 20,319; 44.4 | 30,718; 53.8 | NOT MEASURED (the run hit its 1,000 s limit) | not run | 0.523 / 1.155 | 36,635 |
+| | 128 (mean of 3) | 22,047; 68.5 | 32,446; 79.0 | not run | not run | 0.796 / 1.973 | 54,731 |
+| | 256 | 25,503; 126.4 | 35,902; 137.0 | not run | not run | 1.341 / 3.608 | 64,479 |
+| depth (14,336 common tokens in one chain) | 1 / 2 / 3 / 4 / 8 levels | 15,359 rows each; 32.8 / 32.8 / 32.9 / 32.9 / 32.9 | - | - | - | Local 0.493 / 0.577 / 0.661 / 0.746 / 1.007 | 26,737 / 27,019 / 27,299 / 27,583 / 28,717 |
+| level 1 (system) length | 8,192 | 25,599; 49.2 | - | 402,431; 618.7 | - | 0.468 / 0.746 | 31,015 |
+| | 16,384 | 33,791; 69.1 | - | 410,623; 775.8 | - | 0.577 / 0.746 | 35,591 |
+| group level length | 1,024 | 13,311; 29.0 | - | 297,983; 358.3 | - | 0.305 / 0.664 | 25,867 |
+| | 16,384 | 44,031; 81.9 | - | NOT MEASURED (the slot ended two minutes into this run; no exit line, cause not determined) | - | 0.713 / 0.746 | 34,447 |
+
+Measured ratios of `hier` against `uncached` grow with the workers: 4.9 x (8), 9.1 x (16), 15.5 x (32); against
+`flat`: 4.5 x, 8.1 x, 13.8 x at the same counts, 12.6 x and 11.2 x with a longer system level, 12.4 x with a short
+group level. From 8 to 256 workers the hierarchy's rows rise by 36 % (one assignment each) and its wall from 26.4
+to 126.4 s, which is generation: 256 tokens per worker. Depth costs Local K/V (about 0.07-0.08 GB per extra
+level) and no time. Peak `memory.used` differs between rows because the benchmark sizes the pools from the
+positions per sequence and the number of workers; within a row it is the same in every arm.
+
 ### Automatic sharing of common beginnings (`HOUSHO_PREFIX_AUTO_LCP=1`, default off; addendum 7)
 
 The workers declare ONE boundary each (as `auto`); nothing tells the engine about the levels.

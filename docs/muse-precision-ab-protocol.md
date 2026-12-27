@@ -201,5 +201,11 @@ harness's own phase times (`result.json`; no verifier file opened), over 50 `mai
 verifier phase took 14-58 s in 48 and ran until the slot's hard limit in 2 (1,432 s in `muse_outref_A1`, 1,441 s
 here: 4 %). In one stalled trial the agent had run to its time limit (1,800 s), in the other it ended at 1,791 s; 32
 trials whose agent hit the limit did not stall. Each occurrence costs the whole run its job-level record. The limit is not lengthened to hide it.
-A re-run of arm A at seed 1101 on b2 under the same registered conditions is PROPOSED (as was decided for
-`muse_outref_A1`), not queued.
+Decided by the coordinator 2026-12-27: arm A at seed 1101 on b2 is run again under the same registered conditions
+(same limit, `HOUSHO_PREFIX_AUTO_LCP=0`), as `muse_prec_p8_A_s1101_b2r`, slot `3zzh4`, at the end of the queue; the
+failed run stays on record as failed. For this re-run only the slot script records passively, once at 300 s and
+once at 900 s of GPU idleness while the harness still runs, the container list with status and age and, for this
+job's trial containers, the process list and the last 20 log lines, into an ignored file beside the job output
+(never committed; no verifier file read; nothing stopped; no limit changed). The trigger is GPU idleness because
+the harness writes a trial's phase times only when the trial ends. A normal long verifier phase (`fix-ocaml-gc`,
+about 300 s) can use the first record; the second is for a stall.

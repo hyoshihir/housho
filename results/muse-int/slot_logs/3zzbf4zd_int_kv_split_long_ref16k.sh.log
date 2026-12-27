@@ -1,0 +1,11 @@
+start 2026-12-27T13:34:48+09:00 gpu 68, 1410 MHz, 427 MiB, 92.97 W
+949eaa00de1ac1eea9599fe21a1f67d790b8665945f6afbf67b988994b1ed2b9  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/hier_bench.v32
+v_long128_ref16k: cooled: 68, 1410 MHz, 427 MiB, 92.97 W
+HIER mixed workers 128 (every 16-th long: 32768 tokens, others 2048) | wall 657.6 s, completed 128, errors 0, memory deferrals 6 | admission order sssssssssssssLsssssssssssLsssssssssssssssLsssssssssssssssLsssssssssssssssLsssssssssssssssLsssssssssssssssLsssssssssssssssLssssss | mean rank long 65.5 short 63.4
+  short n 120 | wait for the first pass mean 11.27 p50 0.49 p95 0.49 max 224.15 s | first token p50 232.87 p95 232.87 s | complete mean 402.13 p50 400.90 p95 400.90 max 459.83 s
+  long  n 8 | wait for the first pass mean 0.43 p50 0.49 p95 0.49 max 0.49 s | first token p50 651.12 p95 651.12 s | complete mean 656.95 p50 657.60 p95 657.60 max 657.60 s
+  replies hash 78f23c00db474455
+v_long128_ref16k: exit 0 2026-12-27T13:45:48+09:00 gpu 83, 1410 MHz, 427 MiB, 127.03 W
+v_long128_ref16k: GPU under load (131 samples of 5 s): temperature 73-85 C, clock min 810 mean 1007 MHz, power mean 191 max 306 W, throttle reasons 0x0000000000000004 0x0000000000000020
+POOLS v_long128_ref16k | completed 128 errors 0 deferrals 6 wall 657.6 s | replies 78f23c00db474455 | peak memory.used 64365 MiB | global: capacity 46572 pages (39.68 GB), in use 6.80 GB, fewest free 37996, refused this pool only 0, both 0 | local: capacity 4640 pages (11.86 GB), in use 10.12 GB, fewest free 416, refused this pool only 1592, both 0
+end 2026-12-27T13:45:49+09:00 gpu 83, 1410 MHz, 427 MiB, 120.83 W

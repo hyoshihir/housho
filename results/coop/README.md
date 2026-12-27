@@ -323,8 +323,11 @@ rest to the Local pool, up to the window of every slot. Capacity, in use, refusa
   not allocated before). Pages IN USE do not change with the switch; capacity does.
 - It does NOT help where the Global pool is not capped. With 8 contexts of 32K among 128 the split is the same
   with and without it, and Local runs out again: 99 completed, 29 errors, while 87 % of the Global pool is free.
-  There the lever is `HOUSHO_MUSE_KV_REF_CTX` (one run with 16,384 queued as slot `3zzbf4zd`, behind the regression
-  pair; expected by ARITHMETIC from the split formula: Local 4,640 pages, Global about 46,500; not measured yet), or a split that does not assume every
+  There the lever is the existing `HOUSHO_MUSE_KV_REF_CTX`. MEASURED with 16,384 (slot `3zzbf4zd`, one run): 128 of
+  128 completed, 0 errors, 6 deferrals, 657.6 s; Local 4,640 pages (11.86 GB), Global 46,572 pages (39.68 GB);
+  Local-only refusals 1,592 (fewest free 416), Global-only refusals 0 (fewest free 37,996; 6.80 GB in use); peak
+  `memory.used` 64,365 MiB as before (the whole budget was already allocated). Its replies are not comparable
+  with the 99-context runs. A lower reference is the answer here, or a split that does not assume every
   slot is as long as the longest - not built, and by the numbers the next thing worth building for many short
   contexts beside a few long ones.
 - ARITHMETIC for the 48 GiB server split recorded earlier (Local 3.92 GiB = 1,647 pages): about 49 windows of
@@ -347,7 +350,29 @@ Part (a), synthetic, slot `3zzbf4za` (binaries v33 = commit b06bc67; MEASURED on
 On independent tasks the default does nothing visible: no wait, no automatic wait or park, no time-out or give-up
 in any run; rows identical; wall 198.7-199.1 s against 198.0-198.4 s (declared) and 200.4 against 198.7 s
 (undeclared), one to two runs each - a difference of 0.3-0.9 % that these few runs cannot separate from run-to-run
-variation. Rules (1)-(3) of the addendum: PASS. Part (b), the real-agent pair, decides (4) and (5).
+variation. Rules (1)-(3) of the addendum: PASS.
+
+Part (b), REAL AGENTS, one pair (slots `3zzbf4zb`, `3zzbf4zc`; 16 agents, server `bin_serve16` in both arms;
+DEVELOPMENT measurements, not official scores; Terminal-Bench tasks, kept apart from the cooperative tables above):
+
+| arm | solved | agent time-outs | wall s | of it after the last step (verifier, teardown) | generated | prompt rows | evaluated again | ms/step | snapshot hits / misses | prefix waits / time-outs | peak `memory.used` MiB | K/V in use peak: Global / Local GiB | temperature C (mean), clock mean MHz |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `HOUSHO_PREFIX_AUTO_LCP=0` | 8 / 16 | 8 | 2,325 | 22.6 | 190,251 | 609,978 | 156,681 = 25.7 % | 94.3 | 31 / 1 | 0 / 0 | 59,137 | 4.06 / 1.45 | 69-85 (83.5), 1,150 |
+| default (unset) | 7 / 16 | 9 | 2,487 | 100.4 | 190,402 | 709,634 | 220,738 = 31.1 % | 98.7 | 36 / 1 | 2 / 0 | 59,137 | 3.89 / 1.44 | 68-86 (83.5), 1,139 |
+
+Rule (4): no new error class - the only harness exception in both arms is the agent time-out (8 and 9), 0 server
+log lines with error / exception / NaN / "KV cache is full" in both, no prefix-wait time-out, no memory deferral,
+"no anomaly" from `agent_run_health.py` in both: PASS. Rule (5): wall(default) - wall(off) = +162 s, within the
+624 s bound and also within the 189 s range of the other arm (of the 162 s, 78 s are verifier / teardown time
+after the last step): PASS. All five rules pass; no revert is proposed.
+
+What one pair does and does not show: no gross regression. The arms are not ranked: 7 against 8 solved and +162 s
+are inside what repeated runs of ONE arm gave before (3-6 and 5-7 solved; 2,289-3,042 s). The default run
+evaluated 99,656 more prompt rows, 64,057 of them compaction rebuilds (31.1 % evaluated again, 0.1 point above
+the 23.8-31.0 % of the six earlier runs), with 480 turns against 451 and the same generated tokens. The counters
+do not point at the switch (snapshot misses 1 in both arms: every rebuilt context started from the parked system
+prompt in both), but one sampled pair cannot exclude a contribution; the cause is NOT established. If this is to
+be settled, it needs repeated pairs.
 
 ## Arms
 

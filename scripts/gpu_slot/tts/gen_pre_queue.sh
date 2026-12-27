@@ -36,5 +36,14 @@ case $B in
     F2) wrap 697_tts_af_F2_W_s1101_armC2.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "F2_W_s1101_armC2 C2 wall 1101" ;;
     F3) wrap 698_tts_af_F3_T_s1101_armC2.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "F3_T_s1101_armC2 C2 token 1101 $5" ;;
     F4) wrap 699_tts_af_F4_G_s1101_armC2.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "F4_G_s1101_armC2 C2 gpu 1101 ${6:?G*}" ;;
+    # addendum 4: answers to a stall, arms SA..SF (the owner's A..F of 2026-12-28). Y0: plumbing check of the fork at a stall (in no table).
+    Y0) wrap 6a0_tts_stall_Y0_plumbing.sh "PRE_SET=pilot PRE_TASKS=large-scale-text-editing,qemu-startup PRE_WALL_S=700 PRE_TSTAR=${5:?T*} PRE_AF_EXTRA='{\"stall_turns\":4}'" "Y0_plumbing SD wall 7" ;;
+    # S1: equal wall clock, arms SA SB SC SD, three seeds, order rotated
+    S1) i=0; for x in 3303:SA 3303:SB 3303:SC 3303:SD 4404:SD 4404:SC 4404:SB 4404:SA 5505:SB 5505:SD 5505:SA 5505:SC; do i=$((i + 1)); sd=${x%%:*}; a=${x##*:};
+            wrap 6b$(printf %02d $i)_tts_stall_S1_W_s${sd}_arm$a.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "S1_W_s${sd}_arm$a $a wall $sd"; done ;;
+    S2) i=0; for x in 3303:SC 3303:SD 3303:SA 3303:SB 4404:SB 4404:SA 4404:SD 4404:SC 5505:SD 5505:SB 5505:SC 5505:SA; do i=$((i + 1)); sd=${x%%:*}; a=${x##*:};
+            wrap 6c$(printf %02d $i)_tts_stall_S2_T_s${sd}_arm$a.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "S2_T_s${sd}_arm$a $a token $sd $5"; done ;;
+    S3) i=0; for x in 3303:SD 3303:SA 3303:SB 3303:SC 4404:SA 4404:SD 4404:SC 4404:SB 5505:SC 5505:SA 5505:SB 5505:SD; do i=$((i + 1)); sd=${x%%:*}; a=${x##*:};
+            wrap 6d$(printf %02d $i)_tts_stall_S3_G_s${sd}_arm$a.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "S3_G_s${sd}_arm$a $a gpu $sd ${6:?G*}"; done ;;
     *) echo "unknown block $B"; exit 2 ;;
 esac

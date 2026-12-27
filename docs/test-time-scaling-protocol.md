@@ -787,3 +787,208 @@ A's own result moves between two seeds. With 6 trials per slot it cannot rank th
 * One slot (F4) reached 86 C for at least one sample (others 85 C). Slots E1 arm B and F2 started below 68 C,
   F3 at 68 C without waiting: start temperatures are not equal across slots; all ran throttled at 84 C steady.
 * Three binaries appear in the wall-clock table (A seed 1101; B, C, D; A seed 2202 and C2).
+
+# Addendum 4 (2026-12-28, before any run of the arms below): answers to a stall, branch selection, accounting
+
+Owner's instruction set of 2026-12-28, items 3 (Adaptive Fork), 4 (Branch Selection), 6 (evaluation of system
+intelligence). Registered before any GPU run of these arms. All earlier rules stand (development tasks only, never
+the 51 evaluation tasks, no verifier file, hidden test, task text or trace; official sampling 1.0 / 0.95 / 64; GPU
+only through the slot queue; at most 26 real agents). `origin/muse-int` (5767bf0: AUTO_LCP default, single-flight
+ownership, scheduler change) was merged into `tts-eval` by a normal merge before this work (0a3bd3b).
+
+## 4.0 Names: the owner's letters A-F are NEW and are written SA-SF everywhere
+
+| Owner's arm (2026-12-28) | Name in files, tables, slots | What it is | NOT to be confused with |
+|---|---|---|---|
+| A: compaction at a stall (current) | **SA** | stall -> the context is rebuilt with a notice | arm A of addenda 3-3d (the single agent, any stall handling) |
+| B: `stall_append` | **SB** | stall -> the same notice is appended, no rebuild | arm B of addendum 3 (fixed hierarchy 4b) |
+| C: same agent changes its strategy | **SC** | stall -> an appended instruction to name and take a different strategy; no fork | arm C / C2 of addenda 3a-3c (Adaptive Fork on failure signals) |
+| D: Adaptive Fork, 2 branches | **SD** | stall -> the inference state is forked into 2 branches | arm D of addendum 3a (C + independent check) |
+| E: Adaptive Fork, 4 branches | **SE** | stall -> forked into 4 branches | - |
+| F: back to an earlier valid snapshot | **SF** | stall -> the agent returns to its parked state after its last progress | - |
+
+No table, file or figure puts a row of SA-SF beside a row of the earlier arms. Earlier results (results/tts/pre,
+results/tts/af) keep their names. The six arms are ONE session each (orchestrator arm "A") and differ in one
+session option; everything else (prompt, tools, context budget 48,000, `stall_turns` 12, sampling) is identical.
+
+**The stall rule (existing, unchanged, the same in all six arms):** `stall_turns` = 12 turns of the agent without a
+file change or a new test outcome (the rule of `muse-int`). What differs is only the answer to it.
+
+## 4.1 The arms exactly
+
+* **SA**: the context is rebuilt from the runtime's state with the stall notice (behaviour so far).
+* **SB**: `stall_append`: the same notice follows the tool results; rebuilt only when over the context budget.
+* **SC**: `stall_action: strategy`: appended instead of the notice: the count of unproductive turns, the most
+  frequent calls, and "before your next tool call write, in at most four lines: what you were trying; why it is
+  not moving; two materially different strategies; which one you take now and its first concrete step". One fixed
+  generic text, written before any run, not adapted to any task. No extra generation is forced by the runtime.
+* **SD / SE**: `stall_action: fork`, `stall_branches` 2 / 4. At the stall the agent's state (after the tool results
+  of the turn) is forked by the EXISTING budgeted fork (`Runtime::budgeted_fork`: context fork = shared K/V pages
+  + a copy of the recurrent state; branches inherit the history without evaluating it; snapshots and single flight
+  of the scheduler apply as for any context). No second fork or snapshot mechanism was written. One planning
+  generation (at most 90 tokens per branch, from a copy of the agent's state, charged to the fork) names one
+  hypothesis with a check per branch; fewer than two usable lines: no fork. Each branch gets a different
+  hypothesis and works in its own branch sandbox (OverlayFS copy of the environment, own processes; existing
+  `branch_isolation`). One branch is adopted (its sandbox becomes the environment and the agent continues in
+  THAT branch's context) or none (findings and patches return as text to the agent's own state). K/V of two
+  histories is never combined. The turn is not discarded and nothing is rebuilt.
+* **SF**: `stall_action: rewind`. After every turn with progress the agent's state is parked as a context fork
+  (shared pages; released at a rebuild and at the end). At a stall the agent's context is replaced by a fork of
+  that parked state, followed by a message: how many turns were taken out, their most frequent calls (the last
+  three returns), "do not go that way again; state a materially different strategy, then take its first step".
+  By the stall rule no file was written in the turns left behind, so the workspace is the one the state knew
+  (side effects of commands in those turns remain: known limit). No parked state: answered as SC, counted.
+
+**A fork has a cost; when it is NOT made** (then the stall is answered as SC, and the refusal is counted with its
+reason): the fork budget left carries fewer than two branches (`no_budget`); fewer than two contexts free under
+`branch_target_batch` = 26 live contexts on the server, or K/V headroom (half of the free pool) for fewer than two
+(`no_room`); no branch sandboxes or running processes in the environment (`no_isolation`, `live_state`); a fork
+was already made in the session and gave neither an adopted branch nor a branch whose own check passed
+(`last_fork_gave_nothing`); two forks were already made (`max_forks`). Fork budget: all forks of a session
+together at most 0.667 x T\* = 10,005 generated tokens (plan, branches, findings), the same for SD and SE, so SE
+spends the same budget on narrower branches. First checkpoint at 1,000 generated tokens per branch.
+
+**Adaptive branch count (designed and implemented, `stall_branches: 0`; NOT in the registered arms):**
+n = min(4 at the session's first fork else 2, fork budget left / cost of one branch to its first checkpoint,
+free contexts - 1, half of the free K/V pool / (first checkpoint + 2,000 positions)); fewer than 2: no fork. It
+uses budget, K/V headroom and what earlier forks gave; it does not know the task's difficulty or the remaining
+wall clock (the agent is not told its budget). CPU-tested (4 with room, fewer with a smaller budget).
+
+## 4.2 Branch selection (item 4), fixed before the runs
+
+Evaluation `btf_eval: evidence` at every checkpoint and at the end, per branch, in this order of trust:
+
+1. its own last check in its own work area passes (tests visible to the agent; never the verifier): 100
+2. the command that failed last for the agent before the fork now exits 0 in the branch: 30
+3. tool outputs not seen before in this history (new information), up to 8: 2 each
+4. it changed a file: 3
+5. the same error repeated in the branch, up to 3: minus 4 each
+
+Nothing the branch says about itself enters the score; ties go to the branch that generated less. Self-reported
+confidence is not collected at all (stricter than "tie-breaker only"). An independent check by a second context
+(the checker with an empty context of addendum 3a) is implemented but NOT part of SD / SE in this stage: it
+cost 279 s of waiting per check in the earlier stage; it would be a separate arm.
+
+**Early termination and reallocation:** at each checkpoint the lower half by score is stopped (it states its
+findings within a reserved 400 tokens) and its unspent share goes to the branches kept; a branch that ends with
+its own check passing ends the others at their next turn boundary; a branch with 8 turns without progress or the
+same error 3 times is stopped by the existing rule. **Adoption:** a branch that ended with its own check
+passing; otherwise the best-scored branch whose last own check passed after it changed a file; otherwise none.
+
+## 4.3 Accounting (fixed before the runs; the defect of addendum 3d)
+
+* A session stopped from outside is now told to stop (`POST .../stop`) and its final result is awaited (90 s;
+  a running command has to return): its counters are final. If it does not end in time the record says
+  `counters: missing` and every counter of that trial is blank, never 0. CPU-tested.
+* Charged to the arm, per trial, from the server's ledger (complete for every session, stopped or not): generated
+  tokens and prompt rows of the conversation, of the plan, of every branch, of checkers; attributed GPU seconds
+  (`gpu_row_share_s`: each forward pass divided among its rows; an attribution rule, not a measurement of
+  exclusive time) by role; rows evaluated again at rebuilds. From the session's counters: stalls; turns, generated
+  tokens, prompt tokens and attributed GPU seconds of the stretches that ended in a stall; attributed GPU seconds
+  of rebuilds (all / after a stall); forks made, refused (with reason), branches, adopted, own check passed;
+  returns and tokens left behind; after each answered stall whether progress came before the next stall
+  (recovered), another stall came first (not recovered) or the session ended first (open: unknown).
+* Decode and prefill are not separated in time per session (a pass mixes both); they are reported as generated
+  tokens and prompt rows, and GPU seconds by the row rule.
+
+## 4.4 Calibration, and whether the set has stalls
+
+EXISTING EVIDENCE (no new GPU time):
+
+* Single agent on the six pilot tasks at W\* = 1,700 s, six at once (this branch, addenda 3b, 3c; binaries before
+  the merge): 4 of 6 at seed 1101 and 4 of 6 at seed 2202 = 8 of 12 (67 %); by task 2/2, 2/2, 2/2, 2/2, 0/2, 0/2.
+* Stalls (`muse-int` aggregates `results/muse-int/*/_analysis/*.stall_metrics.json`, 10 runs, 15 sessions per
+  task, `stall_turns` 12; conditions differ from ours: token budget 20,000, 8 or 16 sessions at once):
+
+| Task | Sessions with a stall | Stalls | Solved | First stall, median s |
+|---|---|---|---|---|
+| fix-ocaml-gc | 15 / 15 | 29 | 15 / 15 | 231 |
+| mailman | 15 / 15 | 26 | 7 / 15 | 372 |
+| rstan-to-pystan | 15 / 15 | 18 | 12 / 15 | 485 |
+| custom-memory-heap-crash | 13 / 15 | 21 | 9 / 15 | 684 |
+| install-windows-3.11 | 14 / 15 | 23 | 0 / 15 | 952 |
+| dna-assembly | 8 / 15 | 8 | 0 / 15 | 1,511 |
+| (not in the set) qemu-startup | 9 / 15 | 9 | 0 / 15 | 672 |
+| (not in the set) large-scale-text-editing | 0 / 15 | 0 | 6 / 15 | - |
+
+  On the six tasks 80 of 90 sessions stalled at least once (125 stalls, 1.4 per session), mostly in the first
+  half of a 1,700 s budget. So the arms DO differ in what they execute on this set. (A stall classification from
+  the integration lane is not committed yet; when it is, it is cited, not used to change this protocol.)
+* What the set cannot show: two tasks were never solved by anyone (0 of 30 there, 0 of 18 slot-trials here) and
+  fix-ocaml-gc was solved 15 of 15 in spite of its stalls; the single agent's middle rate comes from three tasks
+  (mailman, custom-memory-heap-crash, rstan-to-pystan). A difference between arms can appear only there, or as a
+  first success on the two unsolved tasks.
+
+REGISTERED: task set = the six pilot tasks, six at once; W\* = 1,700 s, T\* = 15,000 generated tokens, G\* = 280
+attributed GPU seconds (addendum 3b; T\* and G\* inside the 1,700 s). Target band for SA: 30-70 % pooled over its
+three repetitions of a budget condition (6 to 12 of 18). SA's own runs are the calibration check on the merged
+binary. If SA is outside the band, the condition's tables are reported and marked OUT OF BAND, no pass rule is
+applied to it, and the next stage moves the budget (above the band: W 1,400 s; below: 2,000 s). The budget is not
+moved after seeing the other arms.
+
+## 4.5 Runs
+
+Binary for all slots of this addendum: SHA-256 `d6f548dfdc1d07ac9e83d0eec424ffecf72118e7b664a49f35767e4b74a1f104`
+(tts-eval at the commit of this addendum's code, c514a16 + scripts). One arm per slot, six trials at once.
+Seeds 3303, 4404, 5505 (not used before). Order rotated so that no arm is always first after a cool-down.
+
+| Stage | Budget | Arms | Slots | Estimated GPU h (0.56 h per slot, cool-down included) |
+|---|---|---|---|---|
+| Y0 | 700 s, 2 other pilot tasks, `stall_turns` 4 | SD (plumbing; in no table) | 1 | 0.25 |
+| S1 | equal wall clock W\* | SA SB SC SD x 3 seeds | 12 | 6.7 |
+| S2 | equal generated tokens T\* | SA SB SC SD x 3 seeds | 12 | 6.5 |
+| S3 | equal attributed GPU seconds G\* | SA SB SC SD x 3 seeds | 12 | 6.2 |
+| S4 | all three | SE, SF x 3 seeds | 18 | 10 |
+
+Y0 and S1 (about 7 GPU h) are queued under this addendum. S2-S4 (about 23 GPU h) are queued only after the
+coordinator has the estimate, and S4 only if S1 shows that forks are made (at least 6 forks in the 18 SD trials)
+and accounted (counters final in at least 90 % of trials; ledger totals equal the sum of roles).
+SE with six tasks would be 6 leads + 24 branches: the server's limit of 26 live contexts makes some forks narrower
+or refuses them; this is counted, not hidden.
+
+Stop rule as before: any anomaly (missing reward, harness exception, failed sandbox operation, server error line,
+fallback) stops the lane until the cause is found.
+
+## 4.6 Reported, per budget condition (never merged), per arm
+
+Pooled over the three seeds with the range over seeds: (1) solved / attempted; (2) solved per device hour and per
+attributed GPU hour; (3) generated tokens per solved trial, and all generated tokens of the arm per success;
+(4) attributed GPU seconds in stalled stretches and their share; (5) rows evaluated again and attributed GPU
+seconds of rebuilds; (6) forks: generated tokens, prompt rows, GPU seconds, of which in branches not adopted;
+(7) what forks gave: branches adopted, branches whose own check passed, stalls recovered / not / open, solved
+with and without a fork. Completion time of solved trials p50 / p95; end time of all trials p50 / p95. GPU
+temperature at start, maximum, steady; clock; power; peak memory. Missing rewards as missing.
+
+## 4.7 Rules fixed in advance (not relaxed afterwards)
+
+Per budget condition, each of SB, SC, SD (later SE, SF) against SA, pooled over 3 seeds (18 trials each):
+
+* **Exercised:** SD (SE) counts as exercised only if a fork was made in at least one third of its trials that
+  stalled; SF if a return was made in at least one third. Otherwise the arm's result says "not exercised" and no
+  further rule is applied.
+* **Supported (worth a larger run, nothing more):** solved >= SA + 3 of 18, AND not below SA at any seed, AND
+  solved per attributed GPU hour not below SA.
+* **Negative:** solved <= SA - 3 of 18 and not above SA at any seed.
+* **No decision:** everything else. In the earlier stage two runs of identical behaviour gave 2 of 6 and 4 of 6;
+  differences of 1 or 2 per slot are within that. "No decision" is not "equal".
+* Secondary, reported without a pass rule: share of answered stalls that recovered; GPU seconds in stalls and in
+  re-prefill; fork tokens in branches not adopted.
+* No ranking of arms from this stage. A larger tokens-per-second or fewer re-prefill rows is processing speed
+  and is not reported as problem-solving ability. Negative and null results are recorded as such.
+
+## 4.8 Known limits (before any run)
+
+The stall rule sees only "no file change, no new test outcome": an agent that keeps changing files in a wrong
+direction never stalls and no arm acts. Branch checks are the agent's own commands (a check that always passes
+gets a branch adopted). While branches run the agent waits, so a fork costs wall clock even when rows are free.
+SF leaves side effects of the removed turns in the environment. A parked state pins its K/V pages until released.
+SC's text and the fork's planning text are generic but were written by us; they were not tried on these tasks
+before registration. 18 trials per arm cannot establish a difference smaller than about 3 successes. Not tested
+on the CPU: the refusal of a second fork after a fork that gave nothing; SF under a rebuild in between (the
+parked state is released, the next stall is answered as SC).
+
+CPU checks before this addendum: `tests/stall_mock_e2e.py` 34 of 34 (real server on the scripted engine, real
+branch sandboxes: every arm, refusals, adaptive count, stopped sessions with final counters, the slot path);
+`tests/af_mock_e2e.py` 48 of 48; `tests/tts_test.py` 115 of 115; `tests/tts_mock_e2e.py` 29 of 29;
+`scripts/serve_mock_test.sh` ALL PASSED; `tests/sandbox_isolation_test.py` 36 passed; Muse prompt golden
+identical with the options off.

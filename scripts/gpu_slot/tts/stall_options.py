@@ -7,7 +7,7 @@ import json, sys
 o = json.loads(sys.argv[1] or "{}"); arm, tstar = sys.argv[2], int(sys.argv[3]); extra = json.loads(sys.argv[4] or "{}") if len(sys.argv) > 4 else {}
 o.update(stall_turns=12)                                   # the stall rule itself: 12 turns without a file change or a new test outcome (as on muse-int)
 FORK = dict(btf=True, branch_isolation=True, branch_adopt_state=True, btf_task_tokens=tstar, btf_share=0.667, btf_rung_tokens=1000, btf_eval="evidence",
-            af_net_shared=True, stall_max_forks=2)       # all forks of a session together: at most 0.667 x T* generated tokens
+            af_net_shared=True, stall_max_forks=2, branch_target_batch=26)   # never more than 26 live contexts on the server: a fork gets narrower or is not made       # all forks of a session together: at most 0.667 x T* generated tokens
 if arm == "SA": pass                                       # the context is rebuilt with the notice (behaviour so far)
 elif arm == "SB": o.update(stall_append=True)              # the same notice appended
 elif arm == "SC": o.update(stall_action="strategy")        # strategy-change instruction appended, same agent, no fork

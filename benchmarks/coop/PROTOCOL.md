@@ -288,3 +288,9 @@ cell at 128 workers with `ref` 65,536 and default; 128 mixed prompts (every 4th 
 completion p50 / p95, memory deferrals, refusals per pool, fewest free pages per pool, pool capacities. A change of
 mechanism (moving capacity between the pools at run time) is NOT built: the pools are separate allocations with
 different page sizes; the existing variable is the lever, and the result is a table of the best `ref` per workload.
+Added 2026-12-27, after slot `3zzbf3d` and before the run: `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` (default off; pool sizes
+only): when the Global pool is capped at what the slots can reference, the unallocated rest of the budget goes to
+the Local pool (up to the window of every slot plus the step headroom). Slot `3zzbf4z` (binary v32): the three
+`ref` 65,536 workloads of `3zzbf3d` with the switch. Expected if it works: 128 of 128 complete in the two workloads
+that ended with 71 errors; the three-level cell's reply hash unchanged (40d13cabc1361b30). Reported as measured
+either way.

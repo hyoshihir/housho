@@ -103,7 +103,7 @@ measured so far has more than one common level (census section 8).
 
 ## Hierarchy scaling and automatic sharing (protocol addenda 4-9; GPU, each run its own process from <= 68 C)
 
-INTERIM for the four-arm table: repetitions 1 and 2 of 3 (repetition 3 and the star design are queued). Everything here is MEASURED on
+Three repetitions of the main conditions (slots `3zzbf1y`-`3zzbf3z`); the star design is queued. Everything here is MEASURED on
 the A100 with the Muse engine unless a row says "scripted engine (CPU)". Tables: `hier_runs.csv` (one row per run),
 `hier_main.csv` (mean / min / max per cell); figures `docs/figures/engine-opt/hier_*.png`
 (`scripts/hier_scaling_report.py`). Centre cell: levels 2,048 + 8,192 + 2 x 4,096, 32 workers, 256 generated tokens
@@ -114,29 +114,32 @@ per worker, official sampling. Runs are sustained-load runs: 73-85 C, the clock 
 group level private: 215.9 s (single run). In addendum 4 `flat` shares level 1 ONLY (2,048 tokens): 536.2 / 502.9 s.
 The two are different arms and must not be compared with each other.
 
-| centre cell, 32 workers | prompt rows | all started s (r1 / r2) | wall s (r1 / r2) | Global K/V GB | Local K/V GB | Global + Local GB | peak `memory.used` MiB | reply hash |
-|---|---|---|---|---|---|---|---|---|
-| `uncached` | 464,704 | 573.8 / 538.8 | 596.4 / 560.7 | 6.298 | 2.699 | 8.997 | 27,583 | reference |
-| `flat` (level 1 shared) | 396,287 | 515.6 / 482.3 | 536.2 / 502.9 | 5.401 | 2.783 | 8.184 | 27,583 | equal |
-| `auto` (one declared boundary, single flight) | 29,854 | 26.8 / 26.7 | 46.4 / 46.0 | 0.523 | 0.578 | 1.101 | 27,583 | equal |
-| `hier` (fork of a fork of a fork) | 19,455 | 18.3 / 18.3 | 37.1 / 37.1 | 0.387 | 0.746 | 1.133 | 27,583 | equal |
+| centre cell, 32 workers | prompt rows | all started s (range) | wall s (r1 / r2 / r3) | wall s mean | Global K/V GB | Local K/V GB | Global + Local GB | peak `memory.used` MiB | reply hash |
+|---|---|---|---|---|---|---|---|---|---|
+| `uncached` | 464,704 | 538.8-573.8 | 596.4 / 560.7 / 570.6 | 575.9 | 6.298 | 2.699 | 8.997 | 27,583 | reference |
+| `flat` (level 1 shared) | 396,287 | 478.9-515.6 | 536.2 / 502.9 / 499.4 | 512.8 | 5.401 | 2.783 | 8.184 | 27,583 | equal |
+| `auto` (one declared boundary, single flight) | 29,854 | 26.7-26.8 | 46.4 / 46.0 / 46.1 | 46.2 | 0.523 | 0.578 | 1.101 | 27,583 | equal |
+| `hier` (fork of a fork of a fork) | 19,455 | 18.3 | 37.1 / 37.1 / 37.1 | 37.1 | 0.387 | 0.746 | 1.133 | 27,583 | equal |
 
-Measured ratios, hier against uncached: 23.9 x fewer rows; wall 16.1 x (r1) and 15.1 x (r2); against `flat`
-14.4 x / 13.5 x; against `auto` 1.25 x / 1.24 x. Global K/V in use falls 16.3 x, Global + Local 7.9 x, and the
-peak `memory.used` of the process does NOT change (27,583 MiB in every arm: the pools are reserved at start).
-The K/V reduction is a reduction of pool pages in use, i.e. of capacity consumed; it is not a reduction of VRAM.
-Local K/V is larger with `hier` than with `auto` (0.746 against 0.578 GB): every level boundary that is not a
-multiple of the 64-position page leaves one partly filled window page per fork.
+Measured ratios, hier against uncached: 23.9 x fewer rows; wall 15.5 x on the means (per repetition 16.1, 15.1,
+15.4); against `flat` 13.8 x (14.4, 13.5, 13.5); against `auto` 1.24 x. The long arms vary between repetitions with
+the clock the hot card allows (mean 946-1,022 MHz); the short arms do not (37.06-37.14 s). The single run of the
+three-level cell above gave 15.8 x with a slightly different prompt (20,600 rows); the two agree. Global K/V in
+use falls 16.3 x, Global + Local 7.9 x, and the peak `memory.used` of the process does NOT change (27,583 MiB in
+every arm: the pools are reserved at start; peak sampled in repetitions 2 and 3, the sampler of repetition 1 did
+not record it). The K/V reduction is a reduction of pool pages in use, i.e. of capacity consumed; it is not a
+reduction of VRAM. Local K/V is larger with `hier` than with `auto` (0.746 against 0.578 GB): every level boundary
+that is not a multiple of the 64-position page leaves one partly filled window page per fork.
 
-| 128 workers (same levels) | prompt rows | all started s | wall s (runs) | Global GB | Local GB | peak `memory.used` MiB |
+| 128 workers (same levels) | prompt rows | all started s | wall s (r1 / r2 / r3) | mean | Global GB | Local GB | peak `memory.used` MiB |
+|---|---|---|---|---|---|---|---|
+| `auto` | 32,446 | 30.0-30.1 | 79.7 / 78.8 / 78.3 | 79.0 | 0.932 | 1.805 | 54,731 |
+| `hier` | 22,047 | 21.3 | 68.7 / 68.4 / 68.5 | 68.5 | 0.796 | 1.973 | 54,731 |
+
+| depth, 32 workers, one chain of 14,336 common tokens | rows | preload s | wall s (r1 / r2 / r3) | Global GB | Local GB | peak MiB |
 |---|---|---|---|---|---|---|
-| `auto` | 32,446 | 30.0-30.1 | 79.7, 78.8, 81.7, 79.0 | 0.932 | 1.805 | 54,731 |
-| `hier` | 22,047 | 21.3-21.4 | 68.7, 68.4, 70.3, 67.8 | 0.796 | 1.973 | 54,731 |
-
-| depth, 32 workers, one chain of 14,336 common tokens | rows | preload s | wall s (r1 / r2) | Global GB | Local GB | peak MiB |
-|---|---|---|---|---|---|---|
-| 1 level | 15,359 | 12.8 | 32.8 / 32.8 | 0.330 | 0.493 | 26,737 |
-| 8 levels (fork of ... a fork) | 15,359 | 12.9 | 33.0 / 32.9 | 0.336 | 1.007 | 28,717 |
+| 1 level | 15,359 | 12.8 | 32.8 / 32.8 / 32.9 | 0.330 | 0.493 | 26,737 |
+| 8 levels (fork of ... a fork) | 15,359 | 12.9 | 33.0 / 32.9 / 32.9 | 0.336 | 1.007 | 28,717 |
 
 Depth costs 0.1 s of 32.8 s and 0.51 GB of Local K/V (one window page set per level); replies equal (same hash).
 Fork cost: 0.010 s for 32 workers, 0.045 s for 128 (all levels together); release 0.0001-0.0005 s.
@@ -180,11 +183,15 @@ Reading rule of addendum 7, MAIN conditions (mean of 3):
 | (d) first-token p95 (from the start of the run) not worse than `auto` | 18.2-18.3 s against 26.7-26.8 | 21.3-21.4 s against 30.0-30.1 |
 | (e) errors / time-outs / give-ups | 0 / 0 / 0 | 0 / 0 / 0 |
 | CPU case list | ALL PASS | |
-| GPU case list | NOT YET: the list of slot `3zzbf2f` reported FAILED (4) (ownership set-up, see below); re-run queued as `3zzbf3za` | |
+| GPU case list (defaults, 128-row passes; slot `3zzbf3za` block (a)) | ALL PASS: 121 checks ok, 0 failed | |
 
-(a)-(e) hold in both main conditions. The rule also requires the GPU case list to pass, and it has not: the
-switch is NOT proposed as default here; the default is unchanged. (d): both arms submit every worker at the start of the run, so the per-worker
-first-token time counts from the start in both.
+(a)-(e) hold in both main conditions and both case lists pass: by the rule registered in advance the switch is
+PROPOSED as default on. It is NOT switched here: the default stays off until the owner decides. Earlier state of
+the last row, kept for the record: the list of slot `3zzbf2f` (1,024-row passes) reported FAILED (4), four
+virtual-clock ownership checks, a set-up flaw; block (a) of `3zzbf3za` is that list with 128-row passes. (d): both
+arms submit every worker at the start of the run, so the per-worker first-token time counts from the start in both.
+Limit of the evidence: the ownership cases of block (a) run with the switch off (the "auto lcp" case sets it
+itself); with the switch on they ran on the GPU only inside block (b) below, and on the CPU.
 
 ### No declared boundary (`HOUSHO_PREFIX_AUTO_FULL=1`, default off; addendum 8; slot `3zzbf2f`)
 
@@ -201,12 +208,25 @@ of the same slot). The same slot ran the whole `prefix_wait_test` list with 1,02
 passes; four checks of the virtual-clock ownership case fail there because the creator finishes the 2,415-token
 prefix in three passes before the test's intended stall - the set-up flaw already recorded for slot `3zzbf2a`
 (the case passes with 128-row passes on the binary before the switch, slot `3zzbf2a1`). The result stays recorded
-as FAILED (4). Consequence: `HOUSHO_PREFIX_AUTO_FULL` is NOT ownership-verified on the GPU. The list is queued
-again with 128-row passes, once at defaults and once with the switch in the environment (slot `3zzbf3za`, right after main
-repetition 3; expectations fixed in the script's header and in protocol addendum 8); pass / fail per check will
-be reported from that run. On the scripted engine (CPU) the same two commands give: defaults ALL PASS (121 checks);
-with the switch in the environment the ownership checks pass and three checks that assert switch-off row counts
-fail, as they must when common beginnings are shared.
+as FAILED (4).
+
+Re-run with 128-row passes, slot `3zzbf3za` (binary v30, strict page table, greedy), reported per block:
+
+| block | checks ok | checks failed | ownership (virtual clock) checks |
+|---|---|---|---|
+| (a) defaults - the GPU case list of the AUTO_LCP rule (addendum 7) | 121 | 0 | all pass |
+| (b) `HOUSHO_PREFIX_AUTO_FULL=1` in the environment - about AUTO_FULL only | 118 | 3, exactly the three fixed in advance | all 19 pass |
+
+Block (b), ownership under the switch: creator advances - right does not move, prefix evaluated once (3,469
+rows); creator cancelled - right moves to exactly one waiter (takeovers 1, time-outs 0, 4,813 rows); creator
+stands still - handed over exactly once (hand-overs 1, 14 waiters from the new creator's snapshot, 5,884 rows);
+every waiter cancelled / all cancelled - evaluation stops (2,479 and 1,408 rows of a 2,415-token prefix);
+nothing held at the end in each. The three failed checks assert switch-OFF row counts ("two creators: each prefix
+evaluated once, none shared across", "the first context of each group evaluated its own prefix", "switch off:
+each declared prefix once per scope (3 times), nothing automatic") and fail because the switch shares the common
+beginning there too (8,963 rows instead of 11,378, replies equal): expected, and listed as failed checks of the
+block. With this run `HOUSHO_PREFIX_AUTO_FULL` is ownership-verified on the GPU for these cases; it stays default
+off and is not proposed as a default (addendum 8 has no such rule; contexts that are not fresh are not covered).
 
 ### Fit estimate default (`HOUSHO_MUSE_KV_FIT_CAP`, default ON since 2026-12-26) and fairness (addendum 5)
 
@@ -236,6 +256,45 @@ equal: run 1 (`3zzbe3`) demanded an unchanged cell count across the release of t
 workers were generating (check corrected in 8746f33 to "not fewer, the groups keep their histories"); run 2 (`3zzbf1z1`, plain mode)
 read `Stats::kv_free`, which is as of the last step, after the reference runs (f8fbb9d: the final check asks the
 pools). The scripted engine (CPU) runs the same sequence in `hier_bench_mock`.
+
+### Global / Local pool split (addendum 9; slot `3zzbf3d`, binary v31; 48 GiB budget, 128 workers)
+
+Four different quantities, kept apart: pool CAPACITY (pages reserved at start), pages IN USE, fewest free pages
+seen at a fit check, and steps refused because ONE pool had no room while the other had.
+
+| workload | `ref` | Local pool pages (GB) | Global pool pages (GB) | completed | errors | deferrals | wall s | Local: fewest free / refused (Local only) | Global: fewest free / refused (Global only) | Global in use GB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 128 independent 2K prompts | 65,536 | 1,916 (4.90) | 37,400 (31.86) | 57 | 71 "KV cache is full" | 77 | 100.2 | 35 / 25,226 | 35,291 / 0 | 1.64 |
+| the same, second run | 65,536 | 1,916 | 37,400 | 57 | 71 | 77 | 101.6 | 35 / 25,226 | 35,291 / 0 | 1.64 |
+| the same | default (benchmark's positions per sequence) | 4,640 (11.86) | 37,400 | 128 | 0 | 3 | 250.7 | 416 / 714 | 32,664 / 0 | 3.88 |
+| the same | 16,384 | 4,640 | 37,400 | 128 | 0 | 3 | 251.0 | 416 / 714 | 32,664 / 0 | 3.88 |
+| three-level cell, `hier`, 128 workers | 65,536 | 1,919 | 34,300 | 128 | 0 | - | 68.0 | 1,147 / 0 | 33,366 / 0 | 0.80 |
+| the same | default | 4,776 | 34,300 | 128 | 0 | - | 67.8 | 4,004 / 0 | 33,366 / 0 | 0.80 |
+| 96 x 2K + 32 x 16K | 65,536 | 1,916 | 37,400 | 57 | 71 | 81 | 345.1 | 35 / 35,901 | 32,379 / 0 | 4.28 |
+| the same | default | 4,640 | 37,400 | 128 | 0 | 13 | 857.6 | 416 / 5,042 | 25,496 / 0 | 9.60 |
+
+MEASURED: the fixed split limits capacity, and always on the Local side. With the split for 64K-position
+sequences the Local pool holds the windows of 57 contexts (57 x 33 pages = 1,881 of 1,916) while 94 % of the
+Global pool is free; the other 71 contexts end with an explicit error, because the benchmark keeps finished
+contexts alive and nothing can make room (the scheduler's rule for "nothing running, nothing fits"; READ FROM THE CODE, not measured: while
+anything is still generating, such prompts are deferred, not failed). No step was refused for the Global pool in any run. With shared
+prefixes (`hier`) neither pool is near its limit at 128 workers. Reply hashes are equal between `ref` settings
+wherever all 128 completed.
+
+| workload (48 GiB) | best measured setting | what it gives |
+|---|---|---|
+| many short independent contexts (2K) | `HOUSHO_MUSE_KV_REF_CTX` <= 16,384 (or the benchmark default) | 128 of 128 against 57 of 128 |
+| short + long mixed (2K / 16K) | the same | 128 of 128 against 57; Local still the binding pool (5,042 Local-only refusals, Global 68 % free) |
+| shared three-level prefix, 128 workers | either | no difference (68.0 / 67.8 s) |
+
+Not built: moving capacity between the pools at run time (separate allocations, different page sizes). Found
+while reading the split: when the Global pool is capped at what the slots could ever reference, the rest of the
+budget stays unallocated (36.8 of 51.5 GB allocated in the first row). `HOUSHO_MUSE_KV_SPLIT_SURPLUS=1` (default
+off, sizes only) gives that rest to the Local pool; slot `3zzbf4z` runs the three `ref` 65,536 rows with it
+(not measured yet). It cannot help a server whose Global pool is not capped (64K positions x many slots): there
+`HOUSHO_MUSE_KV_REF_CTX` is the lever. ARITHMETIC for the 48 GiB server split recorded earlier (Local 3.92 GiB =
+1,647 pages): about 49 windows of 2,048 positions - not measured with real agents, the largest real-agent run so
+far had 16.
 
 ## Arms
 

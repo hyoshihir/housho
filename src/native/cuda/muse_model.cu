@@ -123,6 +123,14 @@ MuseGpu::MuseGpu(const Gguf & g, const EngineOptions & o) : g_(g), c_(MuseConfig
             L = std::max(1L, std::min(L, (long) ((budget - n_global) / n_local)));
             long G = std::max(1L, (long) ((budget - (double) L * n_local) / n_global));
             G = std::min(G, (long) n_slots_ * max_pages_seq + n_slots_);       // more could never be referenced
+            // HOUSHO_MUSE_KV_SPLIT_SURPLUS=1 (default off): when the global pool was capped just above, the part of the
+            // budget it cannot use goes to the local pool (up to the window of every slot plus the headroom), instead
+            // of staying unallocated. Sizes only: nothing else changes.
+            if (env_int("HOUSHO_MUSE_KV_SPLIT_SURPLUS") > 0) {
+                const long l_all = (long) n_slots_ * lps + headroom;
+                const long l_room = (long) ((budget - (double) G * n_global) / n_local);
+                L = std::max(L, std::min(l_all, l_room));
+            }
             *local = L, *global = G;
         };
         long L = 0, G = 0, hL = 0, hG = 0, dL = 0, dG = 0;

@@ -41,3 +41,7 @@ results/muse-int/precision/*
 !results/muse-int/precision/*.md
 results/muse-int/singleflight_agents/*
 results/muse-int/lcp_default_agents/*
+results/muse-int/budget/*
+!results/muse-int/budget/*.md
+results/muse-int/defaults/*
+!results/muse-int/defaults/*.md

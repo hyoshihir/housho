@@ -48,3 +48,29 @@ below A's, and B's solved per GPU-hour and generated tokens/s over wall are both
 run). It is dropped if stalls per session rise by more than half or the share of stalls followed directly by another
 stall doubles. A result in favour changes no default: because the comparison at 48,000 failed the same kind of
 rule, a second B run confirming it is required first. The 48,000 comparison is not pooled with this one.
+
+## Result of the sweep (2026-12-27; slots `3zzc`-`3zzf`; one run per budget; DEVELOPMENT measurements, not official scores)
+
+Server `bin_serve13` as registered (built before `HOUSHO_PREFIX_AUTO_LCP` existed as a default; the scripts also pin
+`=0`). 8 agents, 8 pilot tasks, one attempt. Each run waited for 70 C or less before starting (the slots began at 38-71 C).
+
+| budget | prompt rows | evaluated again: share of prompt rows | share of WALL (DERIVED, `time_budget.py`) | solved of 8 (observation) | agent time-outs | wall s | generated | tok/s wall | ms/step | solved / GPU-h | compactions by cause | K/V in use, peak: Global / Local GiB | process VRAM max MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 16,000 | 859,766 | 49.6 % | 25.9 % | 3 | 3 | 1,936 | 121,029 | 62.5 | 87.3 | 8.7 | budget 56, stall 20 | 1.37 / 0.95 | 58,704 |
+| 32,000 | 424,906 | 29.9 % | 8.8 % | 4 | 2 | 1,912 | 119,173 | 62.3 | 69.9 | 11.5 | budget 8, stall 8 | 1.86 / 0.82 | 58,704 |
+| 48,000 | 406,272 | 30.5 % | 8.2 % | 5 | 2 | 2,083 | 120,361 | 57.8 | 73.5 | 13.4 | budget 2, stall 9 | 2.24 / 0.84 | 58,704 |
+| 61,000 | 393,668 | 30.0 % | 8.4 % | 5 | 2 | 1,897 | 119,216 | 62.8 | 74.5 | 13.2 | stall 10 | 2.36 / 0.82 | 58,704 |
+
+No harness error other than agent time-outs, no server-log error line, no "KV cache is full" in any run: no budget
+is rejected. Rule applied as registered: no budget reaches a repeated-prefill share of wall time of 5 % or less, so
+the chosen budget is the one with the lowest share: **48,000** (8.2 %), the budget already in use. 32,000 and 61,000
+are within 0.6 point of it (8.8 and 8.4 %), which single runs cannot separate; only 16,000 is clearly different
+(25.9 % of the wall, twice the prompt rows, 56 budget compactions). From 32,000 up the compactions that remain are
+almost all stall compactions (8-10 per run), not budget compactions: raising the budget further does not remove
+them, and the 5 % target is not met by the budget alone. Solved counts (3, 4, 5, 5) are observations and did not
+enter the choice. Process VRAM is the same at every budget (reserved pools); the K/V in use grows with the budget
+on the Global side only (1.37 -> 2.36 GiB peak).
+
+The `stall_append` comparison "at the chosen budget" of this protocol has not been run as registered here (8
+agents, B after the sweep). At the same budget the separate 16-agent comparison of
+`docs/muse-append-only-protocol.md` (two pairs) exists; it is not pooled with this sweep.

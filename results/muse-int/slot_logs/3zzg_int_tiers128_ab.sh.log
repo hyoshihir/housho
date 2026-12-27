@@ -1,0 +1,25 @@
+start 2026-12-27T19:51:23+09:00 gpu 67, 1410 MHz, 427 MiB
+803b4eeeecca6a40e1170832de5d2882582ae99d4f246fa90af585685cec9849  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/trace_replay.v11
+Mem:             125           5          31           0          89         119
+=== tiers128_A HOUSHO_AGENT_TIERS=0: 2026-12-27T19:51:23+09:00 gpu 67, 1410 MHz, 427 MiB
+exit 0 2026-12-27T20:00:41+09:00 gpu 83, 1410 MHz, 427 MiB
+Mem:             125           5          31           0          89         119
+RESULT policy fixed sessions 128 turns 512/512 errors 0 wall_s 555.2 generated_tok_s 184.44 prompt_tok_s 518.97 total_tok_s 703.41 gpu_busy_share 0.996 mean_decode_rows 24.71 ms_per_step 150.9 steps 3665 pure_decode/mixed/prefill_only 3068/553/44 ttft_s p50 16.27 p95 253.41 p99 330.42 tpot_ms p50 102.2 p95 346.0 p99 605.4 itl_ms p50 89.9 p95 185.0 p99 1203.7 max 1322 completion_s p50 500 max 555 hash df383e8b7b8ec103 temp_c 66->84 max 85 clock_mhz 1410->1185 min 840 throttled 1.000
+errors: 0
+tiers {'mem_deferred': 0, 'mem_defers': 247, 'mem_waiting': 0, 'mem_waits': 0, 'tier_blocked': 0, 'tier_blocked_to_dormant': 288, 'tier_dormant': 0, 'tier_dormant_to_ready': 0, 'tier_dormant_to_running': 288, 'tier_evictions_blocked': 0, 'tier_evictions_dormant': 0, 'tier_evictions_forced': 0, 'tier_finished': 128, 'tier_kept_fresh': 0, 'tier_kept_soon': 0, 'tier_mem_wait_max_s': 277.955403297, 'tier_ready': 0, 'tier_restores': 0, 'tier_restores_within_5s': 0, 'tier_running': 0}
+engine {'evictions': 364, 'auto_evictions': 364, 'restores': 360, 'pages_to_host': 4247, 'pages_to_gpu': 8833, 'bytes_to_host': 10854924288, 'bytes_to_gpu': 22576300032, 'host_pages_in_use': 32}
+global {'evictions': 0, 'auto_evictions': 0, 'restores': 0, 'stall_s': 0.0, 'host_wait_s': 0.0, 'xfer_s': 0.0, 'gpu_bytes_in_use': 68157440, 'host_pages_in_use': 0}
+local {'evictions': 364, 'auto_evictions': 364, 'restores': 360, 'stall_s': 1.131402, 'host_wait_s': 0.673633, 'xfer_s': 3.420002, 'gpu_bytes_in_use': 0, 'host_pages_in_use': 32}
+agents that finished all turns: 128 of 128; completion p50 500 max 555 s
+=== tiers128_B HOUSHO_AGENT_TIERS=1: 2026-12-27T20:02:42+09:00 gpu 67, 1410 MHz, 427 MiB
+exit 0 2026-12-27T20:12:11+09:00 gpu 83, 1410 MHz, 427 MiB
+Mem:             125           5          31           0          89         119
+RESULT policy fixed sessions 128 turns 512/512 errors 0 wall_s 566.0 generated_tok_s 180.92 prompt_tok_s 509.05 total_tok_s 689.97 gpu_busy_share 0.991 mean_decode_rows 23.94 ms_per_step 145.2 steps 3864 pure_decode/mixed/prefill_only 3246/574/44 ttft_s p50 24.49 p95 253.51 p99 338.07 tpot_ms p50 103.4 p95 356.7 p99 609.9 itl_ms p50 90.1 p95 178.3 p99 1257.8 max 1569 completion_s p50 503 max 566 hash df383e8b7b8ec103 temp_c 67->83 max 85 clock_mhz 1410->1410 min 705 throttled 0.999
+errors: 0
+tiers {'mem_deferred': 0, 'mem_defers': 334, 'mem_waiting': 0, 'mem_waits': 0, 'tier_blocked': 0, 'tier_blocked_to_dormant': 288, 'tier_dormant': 0, 'tier_dormant_to_ready': 0, 'tier_dormant_to_running': 288, 'tier_evictions_blocked': 269, 'tier_evictions_dormant': 16, 'tier_evictions_forced': 129, 'tier_finished': 128, 'tier_kept_fresh': 0, 'tier_kept_soon': 7, 'tier_mem_wait_max_s': 283.613753228, 'tier_ready': 0, 'tier_restores': 283, 'tier_restores_within_5s': 63, 'tier_running': 0}
+engine {'evictions': 754, 'auto_evictions': 202, 'restores': 738, 'pages_to_host': 10243, 'pages_to_gpu': 23337, 'bytes_to_host': 16856186880, 'bytes_to_gpu': 40624390144, 'host_pages_in_use': 32}
+global {'evictions': 285, 'auto_evictions': 0, 'restores': 283, 'stall_s': 0.104838, 'host_wait_s': 0.0, 'xfer_s': 1.377261, 'gpu_bytes_in_use': 68157440, 'host_pages_in_use': 0}
+local {'evictions': 469, 'auto_evictions': 202, 'restores': 455, 'stall_s': 1.29191, 'host_wait_s': 0.288445, 'xfer_s': 3.842405, 'gpu_bytes_in_use': 0, 'host_pages_in_use': 32}
+agents that finished all turns: 128 of 128; completion p50 503 max 566 s
+hashes: hash 0864c4b024c12348 / hash 0864c4b024c12348 (equal only if both runs completed the same turns)
+end 2026-12-27T20:12:11+09:00 gpu 83, 1410 MHz, 427 MiB

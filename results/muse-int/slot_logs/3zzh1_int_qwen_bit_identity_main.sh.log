@@ -1,0 +1,17 @@
+start 2026-12-27T20:12:11+09:00 free VRAM 80726 MiB, temperature 83
+ed53943191decd9c4b7cc8d91c712bc4477432de2dd52acabb1b6ee9671ed7f9  /tmp/claude-1000/s/361883821474/scratchpad/int/qwen12/tokens.txt
+10f3b1f514dc234456044a8313f156e5c5e23ee41cc0ef529b2fe1552f535390  /tmp/claude-1000/s/361883821474/scratchpad/int/bin/native_cuda_profile.v12
+42d25c3152cfeb081bc29901a4b58db7f04dd77b8fcfcbdaf4d605caaa346428  /home/shi3z/git/housho-fast/build/native_cuda_profile
+old exit 0 2026-12-27T20:13:25+09:00
+new exit 0 2026-12-27T20:14:32+09:00
+--- old
+  total allocated by the engine                  62.160 GiB
+TOKENS steps 40 decoded 320 tok_s 148.7 tokens_hash 663b014ac1196298 vary 0
+SPLIT mode dispatch stream 0 batch 8 context 2048 steps 40 ms_per_step 53.790 host_enqueue_ms 27.420 wait_ms 26.370 graph_nodes 0 logits_hash fb06326a9d1b8416
+RESULT batch 8 context 2048 steps 40 ms_per_step 53.790 tok_s 148.7 h2d_bytes_per_step 34637 kv_pages_free 32
+--- new
+  total allocated by the engine                  62.160 GiB
+TOKENS steps 40 decoded 320 tok_s 159.4 tokens_hash 663b014ac1196298 vary 0
+SPLIT mode dispatch stream 0 batch 8 context 2048 steps 40 ms_per_step 50.183 host_enqueue_ms 23.790 wait_ms 26.393 graph_nodes 0 logits_hash fb06326a9d1b8416
+RESULT batch 8 context 2048 steps 40 ms_per_step 50.183 tok_s 159.4 h2d_bytes_per_step 34637 kv_pages_free 32
+BIT_IDENTITY OK: tokens_hash 663b014ac1196298, logits_hash fb06326a9d1b8416 in both

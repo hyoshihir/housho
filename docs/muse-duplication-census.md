@@ -67,6 +67,14 @@ Harbor starts trials seconds apart, so real load rarely collides; a synchronized
   stays valid, the device copy is given up and fetched again at each rotation. The largest transfer item found.
   Time share not separated in that log; the tier A/B (`3zzg`) and a restore-time counter are needed before ranking
   it by GPU time.
+  Tier A/B MEASURED 2026-12-27 (`3zzg`, replay of 128 sessions x 4 turns, `trace_replay.v11`, host tier, sustained
+  load 83-85 C; synthetic agent load, not Terminal-Bench): `HOUSHO_AGENT_TIERS=0` 555.2 s, 184.4 generated tok/s,
+  first token p50 16.3 s / p95 253.4 s, 247 memory deferrals, longest wait for memory 278 s; `=1` 566.0 s, 180.9
+  tok/s, p50 24.5 s / p95 253.5 s, 334 deferrals, longest wait 284 s, 285 Global evictions and 283 restores chosen
+  by the tiers (transfer time 1.38 s Global + 3.84 s Local of 566 s). 512 of 512 turns and 0 errors in both; reply
+  hash equal (df383e8b7b8ec103). One run each: the tiers do not help this workload (1.9 % slower, inside what one
+  pair can show), and the transfer time is about 1 % of the wall - by GPU time this item ranks low. The switch
+  stays default off.
 * Aligning the declared prefix to a page boundary would remove the copy and cost 47 more prompt rows per fork:
   not worth doing.
 

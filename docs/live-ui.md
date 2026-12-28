@@ -27,3 +27,13 @@ How many agents run at once is `--seqs` (minus `--snapshots` for sessions); the 
 reply, so the next request (same system turn, tools and `reasoning_effort`, one more user message) continues in place and evaluates only
 the new turn. Measured: 12,079 tokens, warm-up 10.0 s; the follow-up 1.16 s with 12,079 cached tokens and a first token after 0.04 s
 (a cold request: 10 s). A second warm request for the same conversation answers `{"warm": "already"}`.
+
+## Sessions on disk: `--session-dir <dir>`
+
+With `--session-dir`, a chat session that has been idle for 5 s (`HOUSHO_SESSION_IDLE_S`) and changed since its last write is written to
+`<dir>/<name>.kv` (the positional memory of both KV pools, bytes as stored) and `<name>.json` (history tokens, the rendering, message count).
+A session that gives its place away is written first. When the id returns - after a restart, or after losing its place - the file is read
+back into a fresh context and the request continues from it. `DELETE /v1/chat/sessions/<id>` removes the files. Measured: a conversation of
+12,674 tokens written (254 MB, about 20 KB per token), the server restarted, and the next question was answered from it: 17 tokens evaluated,
+first token 0.06 s (the same request without the file: ~10 s of prefill). Only a model without recurrent state (Muse) can do this today.
+Disk use grows with long conversations (a 1M-token one is ~20 GB); there is no expiry yet apart from closing the session.

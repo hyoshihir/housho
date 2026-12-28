@@ -387,7 +387,11 @@ public:
 
     int length(CtxId id);                       // tokens of the logical history (evaluated + pending); 0 if there is no such context
     CtxInfo info(CtxId id, bool with_state_bytes = false);
-    std::vector<Token> history(CtxId id);       // the logical history itself
+    std::vector<Token> history(CtxId id);
+    // Disk: the context's evaluated memory to `path` (false: busy, has pending tokens, or the backend cannot), and a fresh empty
+    // context filled from such a file with `tokens` as its history (all evaluated, or all but the last, which then waits as pending) (false: nothing changed; the context stays empty).
+    bool save_ctx(CtxId id, const std::string & path);
+    bool load_ctx(CtxId id, const std::string & path, const std::vector<Token> & tokens);       // the logical history itself
 
     Stats stats();
     std::vector<LiveCtx> live();                // every context, for the live view (runs on the scheduler thread, like stats())

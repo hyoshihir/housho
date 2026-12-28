@@ -27,6 +27,7 @@ struct ChatSess {
     std::atomic<bool> cancel{false};
     int64_t last_ms = 0;
     long requests = 0;
+    long saved_requests = -1;            // `requests` when the context was last written to disk
 };
 
 struct ChatState {
@@ -38,6 +39,86 @@ struct ChatState {
 };
 ChatState g_chat;
 
+// ---- sessions on disk (--session-dir): an idle session's context (KV rows, history, rendering) is written to a file and read back
+// when the id returns after the server restarted or the session gave its place away. Files: <dir>/<name>.kv and <name>.json.
+std::string g_session_dir;
+std::atomic<long> g_disk_saved{0}, g_disk_restored{0}, g_disk_failed{0};
+std::string chat_file(const std::string & sid) {
+    std::string n;
+    for (char ch : sid) n += (std::isalnum((unsigned char) ch) || ch == '-' || ch == '_') ? ch : '_';
+    if (n.size() > 60) n.resize(60);
+    char h[20];
+    std::snprintf(h, sizeof(h), "%016zx", std::hash<std::string>{}(sid));
+    return g_session_dir + "/" + n + "-" + h;
+}
+// The caller has marked the session busy (nobody else touches it) and it holds a valid context.
+bool chat_persist(Server & S, ChatSess & s) {
+    if (g_session_dir.empty() || s.id.empty() || s.ctx < 0 || !s.valid) return false;
+    const std::string base = chat_file(s.id);
+    try {
+        std::vector<Token> hist = S.sched->history(s.ctx);
+        if (!S.sched->save_ctx(s.ctx, base + ".kv.tmp")) { g_disk_failed++; return false; }
+        json m = {{"sid", s.id}, {"prompt", s.prompt}, {"n_messages", s.n_messages}, {"ended", s.ended}, {"tokens", hist}, {"saved_ms", unix_ms()}};
+        { std::ofstream f(base + ".json.tmp"); f << m.dump(); if (!f) { g_disk_failed++; return false; } }
+        std::rename((base + ".kv.tmp").c_str(), (base + ".kv").c_str());
+        std::rename((base + ".json.tmp").c_str(), (base + ".json").c_str());
+        s.saved_requests = s.requests;
+        g_disk_saved++;
+        return true;
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "housho-serve: saving session %s failed: %s\n", s.id.c_str(), e.what());
+        g_disk_failed++;
+        return false;
+    }
+}
+// The session holds a place and an empty context; fills it from disk. False: no file or it does not fit (the context stays empty).
+bool chat_restore(Server & S, ChatSess & s) {
+    if (g_session_dir.empty() || s.id.empty() || s.ctx < 0) return false;
+    const std::string base = chat_file(s.id);
+    std::ifstream f(base + ".json");
+    if (!f) return false;
+    try {
+        json m = json::parse(f);
+        if (m.value("sid", "") != s.id) return false;
+        std::vector<Token> toks = m["tokens"].get<std::vector<Token>>();
+        if (!S.sched->load_ctx(s.ctx, base + ".kv", toks)) { g_disk_failed++; return false; }
+        s.prompt = m["prompt"].get<std::string>();
+        s.n_messages = m["n_messages"].get<size_t>();
+        s.ended = m.value("ended", false);
+        s.valid = true;
+        s.saved_requests = s.requests;
+        g_disk_restored++;
+        return true;
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "housho-serve: restoring session %s failed: %s\n", s.id.c_str(), e.what());
+        g_disk_failed++;
+        return false;
+    }
+}
+// Idle sessions that changed since their last write are written, one at a time, as the session's own request would be waiting.
+void chat_persist_idle(Server & S, double idle_s) {
+    for (;;) {
+        std::shared_ptr<ChatSess> pick;
+        {
+            std::lock_guard<std::mutex> lk(g_chat.mu);
+            const int64_t now = unix_ms();
+            for (auto & kv : g_chat.sessions) {
+                auto & s = kv.second;
+                if (!s->busy && s->ctx >= 0 && s->valid && !s->id.empty() && s->saved_requests != s->requests && now - s->last_ms >= (int64_t) (idle_s * 1000)) { pick = s; break; }
+            }
+            if (!pick) return;
+            pick->busy = true;
+        }
+        const bool ok = chat_persist(S, *pick);
+        if (!ok) pick->saved_requests = pick->requests;          // not again until it changes
+        {
+            std::lock_guard<std::mutex> lk(g_chat.mu);
+            pick->busy = false;
+        }
+        g_chat.cv.notify_all();
+    }
+}
+
 // An idle chat session gives up its context. S.mu held. Returns whether one did.
 bool chat_evict_idle(Server & S) {
     std::lock_guard<std::mutex> lk(g_chat.mu);
@@ -45,6 +126,7 @@ bool chat_evict_idle(Server & S) {
     for (auto & kv : g_chat.sessions)
         if (!kv.second->busy && kv.second->ctx >= 0 && (!pick || kv.second->last_ms < pick->last_ms)) pick = kv.second;
     if (!pick) return false;
+    if (pick->valid && pick->saved_requests != pick->requests) chat_persist(S, *pick);      // its place goes; the conversation stays on disk
     S.sched->release(pick->ctx);
     pick->ctx = -1;
     pick->valid = false;
@@ -79,6 +161,11 @@ bool chat_close(Server & S, const std::string & id) {
         if (s->busy && s->ctx >= 0) S.sched->cancel(s->ctx);
         g_chat.cv.wait_for(lk, std::chrono::seconds(60), [&] { return !s->busy; });
         g_chat.sessions.erase(id);
+    }
+    if (!g_session_dir.empty() && !id.empty()) {                 // closing a session also removes what was written for it
+        std::error_code ec_;
+        std::filesystem::remove(chat_file(id) + ".kv", ec_);
+        std::filesystem::remove(chat_file(id) + ".json", ec_);
     }
     if (s->ctx >= 0) {
         S.sched->release(s->ctx);
@@ -285,6 +372,22 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         g_chat.cv.notify_all();
     };
 
+    if (sess->ctx < 0 && !sid.empty() && !g_session_dir.empty() && fork_from.empty()) {       // gave its place away, or the server restarted
+        std::ifstream have(chat_file(sid) + ".json");
+        if (have.good()) {
+            have.close();
+            chat_take_place(S);
+            sess->ctx = sched.create();
+            if (chat_restore(S, *sess)) {
+                std::fprintf(stderr, "housho-serve: session %s read back from disk (%d tokens)\n", sid.c_str(), sched.length(sess->ctx));
+            } else {
+                sched.release(sess->ctx);
+                sess->ctx = -1;
+                sess->valid = false;
+                chat_give_place(S);
+            }
+        }
+    }
     if (warm && sess->ctx >= 0 && sess->valid && sess->n_messages + 1 == msgs.size() && sess->prompt == warm_prev) {     // nothing to do
         const int held = sched.length(sess->ctx);
         leave(true);

@@ -730,6 +730,7 @@ int main(int argc, char ** argv) {
         else if (is("--rotate-max-wait")) sc.rotate_max_wait_s = (float) atof(argv[++i]);
         else if (is("--prefill-policy")) sc.prefill_policy = atoi(argv[++i]);     // 0 equal shares, 1 shortest remaining first
         else if (is("--snapshots")) snapshots = atoi(argv[++i]);
+        else if (is("--session-dir")) g_session_dir = argv[++i];     // chat sessions are written here when idle and read back when the id returns
         else if (is("--ledger-period")) ledger_period = atof(argv[++i]);     // seconds between ledger records of running sessions
         else if (is("--experience")) experience_dir = argv[++i];     // directory of the experience store (shared by all sessions)
         else { std::fprintf(stderr, "unknown argument %s\n", argv[i]); return 2; }
@@ -795,6 +796,17 @@ int main(int argc, char ** argv) {
     // after which the signal takes its default course.
     std::signal(SIGTERM, on_signal);
     std::signal(SIGINT, on_signal);
+    if (!g_session_dir.empty()) {
+        std::error_code ec_;
+        std::filesystem::create_directories(g_session_dir, ec_);
+        std::thread([&S] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                if (S.stop.load()) return;
+                try { chat_persist_idle(S, atof(std::getenv("HOUSHO_SESSION_IDLE_S") ? std::getenv("HOUSHO_SESSION_IDLE_S") : "5")); } catch (const std::exception & e) { std::fprintf(stderr, "housho-serve: persist: %s\n", e.what()); }
+            }
+        }).detach();
+    }
     std::thread ledger([&] {
         auto last = Clock::now();
         for (;;) {

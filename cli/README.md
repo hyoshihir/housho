@@ -52,7 +52,7 @@ Taking a session over (or `/resume`) starts reading it into housho **in the back
 request the server keeps as the conversation so far), with the live bar showing the progress; `✓ 会話の読み込み完了` appears when done.
 The first question then starts from the cache: measured on a taken-over session of 25.2k tokens, warm-up 27 s while the prompt is
 shown, then first output 0.2 s with 25.2k of 25.3k tokens cached (without it: ~25 s of prefill after the question). If the server still
-holds the conversation (same session id) it answers `already` at once. `--no-warm` turns it off. Needs a housho-serve with `warm`
+holds the conversation (same session id) it answers `already` at once. `--no-warm` turns it off. With the server's `--session-dir` the conversation is also kept on **disk**: after a server restart the first question reads it back (measured: 12.7k tokens, first token 0.06 s) instead of evaluating it again. Needs a housho-serve with `warm`
 (housho >= this commit); an older server just makes the first question pay the prefill.
 
 ## Live status

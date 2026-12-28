@@ -369,6 +369,15 @@ void Engine::seq_copy(int src, int dst) {
     if (native_->kv_check) gpu.kv_check();
 }
 
+void Engine::seq_save(int seq, const std::string & path) const { native_->gpu->kv_save(seq, path); }
+int Engine::seq_load(int seq, const std::string & path) {
+    GpuModel & gpu = *native_->gpu;
+    if (gpu.position(seq) != 0 || gpu.resident(seq) || gpu.on_host(seq)) gpu.release(seq);
+    gpu.kv_load(seq, path);
+    if (native_->kv_check) gpu.kv_check();
+    return gpu.position(seq);
+}
+
 void Engine::seq_remove(int seq) {
     native_->gpu->release(seq);
     if (native_->kv_check) native_->gpu->kv_check();

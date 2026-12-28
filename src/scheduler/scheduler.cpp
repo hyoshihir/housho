@@ -737,6 +737,53 @@ std::vector<Token> Scheduler::history(CtxId id) {
     return call([this, id] { return collect(at(id)); });
 }
 
+bool Scheduler::save_ctx(CtxId id, const std::string & path) {
+    return call([this, id, &path] {
+        auto it = ctxs_.find(id);
+        if (it == ctxs_.end()) return false;
+        Ctx & c = *it->second;
+        if (c.len <= 0 || c.n_pending() > 1 || c.job) return false;     // one token may wait (the last sampled one)
+        try {
+            eng_.seq_save(c.seq, path);
+        } catch (const std::exception & e) {
+            fprintf(stderr, "housho: save context failed: %s\n", e.what());
+            return false;
+        }
+        return true;
+    });
+}
+
+bool Scheduler::load_ctx(CtxId id, const std::string & path, const std::vector<Token> & tokens) {
+    return call([this, id, &path, &tokens] {
+        auto it = ctxs_.find(id);
+        if (it == ctxs_.end()) return false;
+        Ctx & c = *it->second;
+        if (c.len != 0 || c.n_pending() != 0 || c.job || tokens.empty()) return false;
+        try {
+            const int pos = eng_.seq_load(c.seq, path);
+            if (pos != (int) tokens.size() && pos + 1 != (int) tokens.size()) {
+                eng_.seq_remove(c.seq);
+                return false;
+            }
+        } catch (const std::exception & e) {
+            fprintf(stderr, "housho: load context failed: %s\n", e.what());
+            try { eng_.seq_remove(c.seq); } catch (...) {}
+            return false;
+        }
+        auto s = std::make_shared<Span>();
+        s->base = 0;
+        s->cells = cells_;
+        const int pos = eng_.seq_pos_max(c.seq) + 1;
+        s->toks.assign(tokens.begin(), tokens.begin() + pos);
+        cells_->fetch_add((int64_t) pos);
+        c.tail = std::move(s);
+        c.len = pos;
+        c.pending.assign(tokens.begin() + pos, tokens.end());
+        c.pend_i = 0;
+        return true;
+    });
+}
+
 Stats Scheduler::stats() {
     return call([this] {
         tier_update(Clock::now());

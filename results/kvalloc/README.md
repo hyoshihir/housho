@@ -163,3 +163,23 @@ The ring checks started at 77 - 83 C (they compare bits, not speed); the identit
 ### 2.2 Workload cells
 
 Pending (slots `510` - `542`). Nothing is claimed until measured.
+
+### 2.3 Reserved VRAM of the uncapped arena: breakdown (few_long, 48 GiB; `gpu_runs.csv`, slot logs 530 - 532)
+
+| MiB | fixed default | start-up automatic | dynamic (arena) | basis |
+|---|---:|---:|---:|---|
+| Global pool: 20,860 pages x 851,968 B | 16,948.8 | 16,948.8 | | ARITHMETIC from the logged pool sizes |
+| Local pool: 696 pages x 2,555,904 B | 1,696.5 | 1,696.5 | | ARITHMETIC from the logged pool sizes |
+| arena: 20,164 chunks x 2,555,904 B | | | 49,149.5 | ARITHMETIC from the logged arena size |
+| on the card before the process starts | 427 | 427 | 427 | MEASURED-GPU (sampler, idle) |
+| weights + workspace + CUDA context, not separated in these logs | 14,694.7 | 14,694.7 | 14,690.5 | remainder |
+| sampler's peak `memory.used` | 33,767 | 33,767 | 64,267 | MEASURED-GPU, same in 3 repetitions |
+
+Dynamic minus fixed: 30,500 MiB measured; arena minus the two fixed pools 30,504.2 MiB (ARITHMETIC); remainder
+-4.2 MiB (0.014 %; page tables of the fixed pools and allocation granularity are candidates, not established).
+The difference is explained by "arena = whole budget, fixed Global pool capped at what the slots can reference":
+the declared mix does not change the capped pools (696 / 20,860 in both fixed arms). Cross-checks: gate cells
+35,599 - 22,191 = 13,408 MiB measured against 13,414 arithmetic; known workload at 48 GiB, where the fixed split
+is not capped, 64,365 MiB in both arms. The split of the 14.69 GiB remainder into weights and workspace is NOT in
+these logs (the kvmix output stores only the K/V part of the engine's memory report); the smallest probe is one
+model load per arm with the full report written out, about 2 minutes of GPU time. Not run.

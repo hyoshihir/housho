@@ -1,0 +1,19 @@
+start 2026-12-28T22:29:57+09:00 gpu 83, 1410 MHz, 427 MiB, 124.09 W
+9d22663a25468f5a8859792ec4e9c1b30bb14117c471de8e534f76285a2356f0  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.kva2
+known_120x2k_8x32k__fixed_ref16k__b48__r1: cooled: 68, 1410 MHz, 427 MiB, 91.10 W
+KVMIX contexts 128 in 1 wave(s) | completed 128, refused 0 (KV full 0) | generated 16384, 24.9 tok/s over the wall time of 658.6 s | first token p95 651.553857 s, wait mean 10.923107 p95 0.511465 s | memory deferrals 6, waits 0 | replies hash 0436288b1c84f29f
+  global K/V: most in use 7.31 GB (8576 pages of 46572), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 10.80 GB (4224 pages of 4640), steps refused by this pool alone 1608, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 18.10 GB | page bookkeeping 1.7035 s in 37969 fit checks + steps, scheduler planning 0.1025 s
+known_120x2k_8x32k__fixed_ref16k__b48__r1: exit 0
+known_120x2k_8x32k__fixed_ref16k__b48__r1: end 2026-12-28T22:42:48+09:00 gpu 83, 1410 MHz, 427 MiB, 124.57 W
+known_120x2k_8x32k__dynamic__b48__r1: cooled: 68, 1410 MHz, 427 MiB, 91.69 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 20164 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 185, global 228 chunks
+KVMIX contexts 128 in 1 wave(s) | completed 128, refused 0 (KV full 0) | generated 16384, 25.1 tok/s over the wall time of 653.0 s | first token p95 646.079165 s, wait mean 0.412941 p95 0.494128 s | memory deferrals 0, waits 0 | replies hash 0436288b1c84f29f
+  global K/V: most in use 7.31 GB (8576 pages of 8577), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 10.80 GB (4224 pages of 4224), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 18.10 GB | page bookkeeping 2.0539 s in 38324 fit checks + steps, scheduler planning 0.1124 s
+  arena: 20164 chunks, fewest free 13070, most held global 2859 local 4245, chunks that changed pool: to global 1451, to local 0 | global holes at most 0.7 % of its pages (3 pages) | allocator 0.0015 s
+known_120x2k_8x32k__dynamic__b48__r1: exit 0
+known_120x2k_8x32k__dynamic__b48__r1: end 2026-12-28T22:55:34+09:00 gpu 83, 1410 MHz, 427 MiB, 127.24 W
+end 2026-12-28T22:55:34+09:00 gpu 83, 1410 MHz, 427 MiB, 123.81 W

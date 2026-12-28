@@ -1,0 +1,74 @@
+engine,scenario,budget_gib,rep,sampling,reference_arm,arm,contexts,completed_reference,completed_arm,compared,different,no_counterpart
+gpu,few_long,48,1,official,fixed_default,auto,12,12,12,12,0,0
+gpu,few_long,48,1,official,fixed_default,dynamic,12,12,12,12,0,0
+gpu,few_long,48,1,official,(all arms),auto+dynamic+fixed_default,12,,,12,0,0
+gpu,few_long,48,2,official,fixed_default,auto,12,12,12,12,0,0
+gpu,few_long,48,2,official,fixed_default,dynamic,12,12,12,12,0,0
+gpu,few_long,48,2,official,(all arms),auto+dynamic+fixed_default,12,,,12,0,0
+gpu,few_long,48,3,official,fixed_default,auto,12,12,12,12,0,0
+gpu,few_long,48,3,official,fixed_default,dynamic,12,12,12,12,0,0
+gpu,few_long,48,3,official,(all arms),auto+dynamic+fixed_default,12,,,12,0,0
+gpu,known_120x2k_8x32k,48,1,official,fixed_ref16k,dynamic,128,128,128,128,0,0
+gpu,known_120x2k_8x32k,48,1,official,(all arms),dynamic+fixed_ref16k,128,,,128,0,0
+gpu,known_120x2k_8x32k,48,2,official,fixed_ref16k,dynamic,128,128,128,128,0,0
+gpu,known_120x2k_8x32k,48,2,official,(all arms),dynamic+fixed_ref16k,128,,,128,0,0
+gpu,known_120x2k_8x32k,48,3,official,fixed_ref16k,dynamic,128,128,128,128,0,0
+gpu,known_120x2k_8x32k,48,3,official,(all arms),dynamic+fixed_ref16k,128,,,128,0,0
+gpu,many_short,12,1,official,fixed_default,auto,72,15,72,15,0,57
+gpu,many_short,12,1,official,fixed_default,dynamic,72,15,72,15,0,57
+gpu,many_short,12,1,official,fixed_default,fixed_ref16k,72,15,44,15,0,57
+gpu,many_short,12,1,official,fixed_ref16k,auto,72,44,72,44,0,28
+gpu,many_short,12,1,official,fixed_ref16k,dynamic,72,44,72,44,0,28
+gpu,many_short,12,1,official,fixed_ref16k,fixed_default,72,44,15,15,0,57
+gpu,many_short,12,1,official,(all arms),auto+dynamic+fixed_default+fixed_ref16k,72,,,15,0,57
+gpu,many_short,12,2,official,fixed_default,auto,72,15,72,15,0,57
+gpu,many_short,12,2,official,fixed_default,dynamic,72,15,72,15,0,57
+gpu,many_short,12,2,official,fixed_default,fixed_ref16k,72,15,44,15,0,57
+gpu,many_short,12,2,official,fixed_ref16k,auto,72,44,72,44,0,28
+gpu,many_short,12,2,official,fixed_ref16k,dynamic,72,44,72,44,0,28
+gpu,many_short,12,2,official,fixed_ref16k,fixed_default,72,44,15,15,0,57
+gpu,many_short,12,2,official,(all arms),auto+dynamic+fixed_default+fixed_ref16k,72,,,15,0,57
+gpu,many_short,12,3,official,fixed_default,auto,72,15,72,15,0,57
+gpu,many_short,12,3,official,fixed_default,dynamic,72,15,72,15,0,57
+gpu,many_short,12,3,official,fixed_default,fixed_ref16k,72,15,44,15,0,57
+gpu,many_short,12,3,official,fixed_ref16k,auto,72,44,72,44,0,28
+gpu,many_short,12,3,official,fixed_ref16k,dynamic,72,44,72,44,0,28
+gpu,many_short,12,3,official,fixed_ref16k,fixed_default,72,44,15,15,0,57
+gpu,many_short,12,3,official,(all arms),auto+dynamic+fixed_default+fixed_ref16k,72,,,15,0,57
+gpu,many_short,12,g1,greedy,fixed_ref16k,auto,72,44,72,44,0,28
+gpu,many_short,12,g1,greedy,fixed_ref16k,dynamic,72,44,72,44,0,28
+gpu,many_short,12,g1,greedy,(all arms),auto+dynamic+fixed_ref16k,72,,,44,0,28
+gpu,many_short,24,i1,official,fixed_default,auto,72,72,72,72,0,0
+gpu,many_short,24,i1,official,fixed_default,dynamic,72,72,72,72,0,0
+gpu,many_short,24,i1,official,fixed_default,fixed_ref16k,72,72,72,72,0,0
+gpu,many_short,24,i1,official,fixed_ref16k,auto,72,72,72,72,0,0
+gpu,many_short,24,i1,official,fixed_ref16k,dynamic,72,72,72,72,0,0
+gpu,many_short,24,i1,official,fixed_ref16k,fixed_default,72,72,72,72,0,0
+gpu,many_short,24,i1,official,(all arms),auto+dynamic+fixed_default+fixed_ref16k,72,,,72,0,0
+gpu,shift,12,1,official,fixed_default,auto,94,34,94,34,0,60
+gpu,shift,12,1,official,fixed_default,auto_stale,94,34,94,34,0,60
+gpu,shift,12,1,official,fixed_default,dynamic,94,34,94,34,0,60
+gpu,shift,12,1,official,fixed_default,fixed_ref16k,94,34,94,34,0,60
+gpu,shift,12,1,official,fixed_ref16k,auto,94,94,94,94,0,0
+gpu,shift,12,1,official,fixed_ref16k,auto_stale,94,94,94,94,0,0
+gpu,shift,12,1,official,fixed_ref16k,dynamic,94,94,94,94,0,0
+gpu,shift,12,1,official,fixed_ref16k,fixed_default,94,94,34,34,0,60
+gpu,shift,12,1,official,(all arms),auto+auto_stale+dynamic+fixed_default+fixed_ref16k,94,,,34,0,60
+gpu,shift,12,2,official,fixed_default,auto,94,34,94,34,0,60
+gpu,shift,12,2,official,fixed_default,auto_stale,94,34,94,34,0,60
+gpu,shift,12,2,official,fixed_default,dynamic,94,34,94,34,0,60
+gpu,shift,12,2,official,fixed_default,fixed_ref16k,94,34,94,34,0,60
+gpu,shift,12,2,official,fixed_ref16k,auto,94,94,94,94,0,0
+gpu,shift,12,2,official,fixed_ref16k,auto_stale,94,94,94,94,0,0
+gpu,shift,12,2,official,fixed_ref16k,dynamic,94,94,94,94,0,0
+gpu,shift,12,2,official,fixed_ref16k,fixed_default,94,94,34,34,0,60
+gpu,shift,12,2,official,(all arms),auto+auto_stale+dynamic+fixed_default+fixed_ref16k,94,,,34,0,60
+gpu,shift,12,3,official,fixed_default,auto,94,35,94,35,0,59
+gpu,shift,12,3,official,fixed_default,auto_stale,94,35,94,35,0,59
+gpu,shift,12,3,official,fixed_default,dynamic,94,35,94,35,0,59
+gpu,shift,12,3,official,fixed_default,fixed_ref16k,94,35,94,35,0,59
+gpu,shift,12,3,official,fixed_ref16k,auto,94,94,94,94,0,0
+gpu,shift,12,3,official,fixed_ref16k,auto_stale,94,94,94,94,0,0
+gpu,shift,12,3,official,fixed_ref16k,dynamic,94,94,94,94,0,0
+gpu,shift,12,3,official,fixed_ref16k,fixed_default,94,94,35,35,0,59
+gpu,shift,12,3,official,(all arms),auto+auto_stale+dynamic+fixed_default+fixed_ref16k,94,,,35,0,59

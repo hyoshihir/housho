@@ -1,0 +1,35 @@
+start 2026-12-29T02:34:04+09:00 gpu 67, 1410 MHz, 427 MiB, 91.69 W
+9d22663a25468f5a8859792ec4e9c1b30bb14117c471de8e534f76285a2356f0  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.kva2
+many_short__fixed_default__b24__ri1: cooled: 67, 1410 MHz, 427 MiB, 93.26 W
+KVMIX contexts 72 in 1 wave(s) | completed 72, refused 0 (KV full 0) | generated 9216, 22.2 tok/s over the wall time of 415.9 s | first token p95 254.904488 s, wait mean 106.028420 p95 225.925754 s | memory deferrals 48, waits 0 | replies hash 092789610e458a2d
+  global K/V: most in use 1.57 GB (1843 pages of 27358), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 2.45 GB (957 pages of 962), steps refused by this pool alone 11289, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 3.93 GB | page bookkeeping 0.2821 s in 14834 fit checks + steps, scheduler planning 0.0296 s
+many_short__fixed_default__b24__ri1: exit 0
+many_short__fixed_default__b24__ri1: end 2026-12-29T02:41:03+09:00 gpu 83, 1410 MHz, 427 MiB, 129.53 W
+many_short__dynamic__b24__ri1: cooled: 68, 1410 MHz, 427 MiB, 93.17 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 10081 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 129, global 380 chunks
+KVMIX contexts 72 in 1 wave(s) | completed 72, refused 0 (KV full 0) | generated 9216, 22.8 tok/s over the wall time of 403.5 s | first token p95 184.673822 s, wait mean 0.479100 p95 0.507355 s | memory deferrals 0, waits 0 | replies hash 092789610e458a2d
+  global K/V: most in use 3.83 GB (4495 pages of 0), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 6.07 GB (2376 pages of 0), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 9.65 GB | page bookkeeping 0.5348 s in 12404 fit checks + steps, scheduler planning 0.0266 s
+  arena: 10081 chunks, fewest free 6285, most held global 1504 local 2444, chunks that changed pool: to global 703, to local 2 | global holes at most 31.3 % of its pages (630 pages) | allocator 0.0009 s
+many_short__dynamic__b24__ri1: exit 0
+many_short__dynamic__b24__ri1: end 2026-12-29T02:49:39+09:00 gpu 83, 1410 MHz, 427 MiB, 127.71 W
+many_short__auto__b24__ri1: cooled: 68, 1410 MHz, 427 MiB, 91.88 W
+muse-glimmer: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:64,8192:4,16384:2,32768:1,65536:1: local 962 -> 2736 pages, global 27358 -> 22036 pages
+KVMIX declared mix: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:64,8192:4,16384:2,32768:1,65536:1
+KVMIX contexts 72 in 1 wave(s) | completed 72, refused 0 (KV full 0) | generated 9216, 22.9 tok/s over the wall time of 402.6 s | first token p95 185.172233 s, wait mean 1.890836 p95 0.494894 s | memory deferrals 1, waits 0 | replies hash 092789610e458a2d
+  global K/V: most in use 3.83 GB (4501 pages of 22036), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 6.07 GB (2376 pages of 2736), steps refused by this pool alone 151, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 9.74 GB | page bookkeeping 0.5731 s in 12331 fit checks + steps, scheduler planning 0.0257 s
+many_short__auto__b24__ri1: exit 0
+many_short__auto__b24__ri1: end 2026-12-29T02:58:14+09:00 gpu 83, 1410 MHz, 427 MiB, 124.88 W
+many_short__fixed_ref16k__b24__ri1: cooled: 68, 1410 MHz, 427 MiB, 92.17 W
+KVMIX contexts 72 in 1 wave(s) | completed 72, refused 0 (KV full 0) | generated 9216, 22.8 tok/s over the wall time of 403.5 s | first token p95 186.169724 s, wait mean 2.045624 p95 0.507188 s | memory deferrals 1, waits 0 | replies hash 092789610e458a2d
+  global K/V: most in use 3.80 GB (4464 pages of 22036), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 6.05 GB (2369 pages of 2736), steps refused by this pool alone 151, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 9.62 GB | page bookkeeping 0.5551 s in 12320 fit checks + steps, scheduler planning 0.0252 s
+many_short__fixed_ref16k__b24__ri1: exit 0
+many_short__fixed_ref16k__b24__ri1: end 2026-12-29T03:06:50+09:00 gpu 83, 1410 MHz, 427 MiB, 124.78 W
+end 2026-12-29T03:06:50+09:00 gpu 83, 1410 MHz, 427 MiB, 125.46 W

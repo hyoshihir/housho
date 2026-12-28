@@ -1,0 +1,28 @@
+start 2026-12-28T21:21:11+09:00 gpu 83, 1410 MHz, 427 MiB, 120.54 W
+9d22663a25468f5a8859792ec4e9c1b30bb14117c471de8e534f76285a2356f0  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.kva2
+few_long__auto__b48__r3: cooled: 68, 1410 MHz, 427 MiB, 91.40 W
+muse-glimmer: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:4,8192:2,16384:2,32768:2,65536:2: local 696 -> 696 pages, global 20860 -> 20860 pages
+KVMIX declared mix: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:4,8192:2,16384:2,32768:2,65536:2
+KVMIX contexts 12 in 1 wave(s) | completed 12, refused 0 (KV full 0) | generated 1536, 3.3 tok/s over the wall time of 466.8 s | first token p95 457.893812 s, wait mean 0.432121 p95 0.518540 s | memory deferrals 0, waits 0 | replies hash 1903cbe78f191e7f
+  global K/V: most in use 3.43 GB (4028 pages of 20860), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.01 GB (396 pages of 696), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 4.44 GB | page bookkeeping 0.3315 s in 1740 fit checks + steps, scheduler planning 0.0100 s
+few_long__auto__b48__r3: exit 0
+few_long__auto__b48__r3: end 2026-12-28T21:31:00+09:00 gpu 83, 1410 MHz, 427 MiB, 127.71 W
+few_long__dynamic__b48__r3: cooled: 68, 1410 MHz, 427 MiB, 92.08 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 20164 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 69, global 360 chunks
+KVMIX contexts 12 in 1 wave(s) | completed 12, refused 0 (KV full 0) | generated 1536, 3.3 tok/s over the wall time of 468.8 s | first token p95 459.910632 s, wait mean 0.432391 p95 0.518863 s | memory deferrals 0, waits 0 | replies hash 1903cbe78f191e7f
+  global K/V: most in use 3.43 GB (4028 pages of 4029), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.01 GB (396 pages of 396), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 4.44 GB | page bookkeeping 0.3360 s in 1740 fit checks + steps, scheduler planning 0.0115 s
+  arena: 20164 chunks, fewest free 18412, most held global 1343 local 416, chunks that changed pool: to global 1214, to local 0 | global holes at most 11.1 % of its pages (3 pages) | allocator 0.0006 s
+few_long__dynamic__b48__r3: exit 0
+few_long__dynamic__b48__r3: end 2026-12-28T21:40:42+09:00 gpu 83, 1410 MHz, 427 MiB, 124.48 W
+few_long__fixed_default__b48__r3: cooled: 68, 1410 MHz, 427 MiB, 92.77 W
+KVMIX contexts 12 in 1 wave(s) | completed 12, refused 0 (KV full 0) | generated 1536, 3.3 tok/s over the wall time of 467.3 s | first token p95 458.375757 s, wait mean 0.432465 p95 0.518954 s | memory deferrals 0, waits 0 | replies hash 1903cbe78f191e7f
+  global K/V: most in use 3.43 GB (4028 pages of 20860), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.01 GB (396 pages of 696), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 4.44 GB | page bookkeeping 0.3310 s in 1740 fit checks + steps, scheduler planning 0.0098 s
+few_long__fixed_default__b48__r3: exit 0
+few_long__fixed_default__b48__r3: end 2026-12-28T21:50:22+09:00 gpu 83, 1410 MHz, 427 MiB, 128.01 W
+end 2026-12-28T21:50:22+09:00 gpu 83, 1410 MHz, 427 MiB, 128.01 W

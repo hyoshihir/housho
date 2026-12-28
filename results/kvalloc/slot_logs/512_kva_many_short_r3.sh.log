@@ -1,0 +1,37 @@
+start 2026-12-28T13:12:42+09:00 gpu 49, 1410 MHz, 427 MiB, 70.94 W
+9d22663a25468f5a8859792ec4e9c1b30bb14117c471de8e534f76285a2356f0  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.kva2
+many_short__fixed_ref16k__b12__r3: cooled: 49, 1410 MHz, 427 MiB, 70.94 W
+KVMIX contexts 72 in 1 wave(s) | completed 44, refused 28 (KV full 28) | generated 5632, 40.6 tok/s over the wall time of 138.7 s | first token p95 126.693272 s, wait mean 11.101863 p95 76.575244 s | memory deferrals 34, waits 0 | replies hash 2da26bef1e529183
+KVMIX first error: KV cache is full
+  global K/V: most in use 2.15 GB (2524 pages of 10698), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 3.71 GB (1452 pages of 1474), steps refused by this pool alone 8993, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 5.86 GB | page bookkeeping 0.1564 s in 12645 fit checks + steps, scheduler planning 0.0217 s
+many_short__fixed_ref16k__b12__r3: exit 0
+many_short__fixed_ref16k__b12__r3: end 2026-12-28T13:15:04+09:00 gpu 83, 1410 MHz, 427 MiB, 126.54 W
+many_short__dynamic__b12__r3: cooled: 68, 1410 MHz, 427 MiB, 93.36 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 5040 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 129, global 380 chunks
+KVMIX contexts 72 in 1 wave(s) | completed 72, refused 0 (KV full 0) | generated 9216, 23.4 tok/s over the wall time of 393.4 s | first token p95 177.060602 s, wait mean 0.308500 p95 0.493430 s | memory deferrals 0, waits 0 | replies hash 092789610e458a2d
+  global K/V: most in use 4.23 GB (4968 pages of 4968), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 6.07 GB (2376 pages of 2376), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 10.31 GB | page bookkeeping 0.5383 s in 12353 fit checks + steps, scheduler planning 0.0252 s
+  arena: 5040 chunks, fewest free 996, most held global 1656 local 2421, chunks that changed pool: to global 868, to local 0 | global holes at most 2.7 % of its pages (3 pages) | allocator 0.0006 s
+many_short__dynamic__b12__r3: exit 0
+many_short__dynamic__b12__r3: end 2026-12-28T13:23:10+09:00 gpu 83, 1410 MHz, 427 MiB, 127.13 W
+many_short__fixed_default__b12__r3: cooled: 68, 1410 MHz, 427 MiB, 89.84 W
+KVMIX contexts 72 in 1 wave(s) | completed 15, refused 57 (KV full 57) | generated 1920, 42.1 tok/s over the wall time of 45.6 s | first token p95 38.449515 s, wait mean 3.709457 p95 17.186140 s | memory deferrals 59, waits 0 | replies hash 8a3e0b72fb25ff8c
+KVMIX first error: KV cache is full
+  global K/V: most in use 0.75 GB (875 pages of 13548), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.27 GB (495 pages of 524), steps refused by this pool alone 12009, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.01 GB | page bookkeeping 0.0466 s in 12610 fit checks + steps, scheduler planning 0.0118 s
+many_short__fixed_default__b12__r3: exit 0
+many_short__fixed_default__b12__r3: end 2026-12-28T13:25:48+09:00 gpu 82, 1410 MHz, 427 MiB, 123.51 W
+many_short__auto__b12__r3: cooled: 68, 1410 MHz, 427 MiB, 91.88 W
+muse-glimmer: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:64,8192:4,16384:2,32768:1,65536:1: local 524 -> 2736 pages, global 13548 -> 6912 pages
+KVMIX declared mix: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:64,8192:4,16384:2,32768:1,65536:1
+KVMIX contexts 72 in 1 wave(s) | completed 72, refused 0 (KV full 0) | generated 9216, 23.1 tok/s over the wall time of 398.4 s | first token p95 183.304954 s, wait mean 1.819836 p95 0.493501 s | memory deferrals 1, waits 0 | replies hash 092789610e458a2d
+  global K/V: most in use 4.23 GB (4968 pages of 6912), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 6.07 GB (2376 pages of 2736), steps refused by this pool alone 149, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 10.31 GB | page bookkeeping 0.5800 s in 12391 fit checks + steps, scheduler planning 0.0269 s
+many_short__auto__b12__r3: exit 0
+many_short__auto__b12__r3: end 2026-12-28T13:33:59+09:00 gpu 83, 1410 MHz, 427 MiB, 123.80 W
+end 2026-12-28T13:33:59+09:00 gpu 83, 1410 MHz, 427 MiB, 125.97 W

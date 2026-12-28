@@ -49,3 +49,5 @@ results/muse-int/stall_append_48k/*
 !results/muse-int/stall_append_48k/*.md
 results/muse-int/digest_layout/*
 !results/muse-int/digest_layout/*.md
+results/muse-int/recall_pilot/*
+!results/muse-int/recall_pilot/*.md

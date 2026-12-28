@@ -23,3 +23,11 @@ The four tracked indicators:
 Also kept: `stall_gpu_s_attributed` (GPU time in the 12-turn windows that ended with a stall), `prefill_rows`,
 `prefill_again_rows`, `agent_timeouts`. `auto_lcp`: `0` = pinned off in the slot script, `default (on)` = variable
 unset on a binary with the default on, `off (binary before the default change)` = binary built before 2026-12-27.
+
+## Indicators added with instruction set L (2026-12-28)
+
+Reported per run from now on, blank where a run did not record them (never 0): repeat-of-past-failure rate and
+recall-failure rate (recall battery, `docs/muse-memory-tiers.md`), memory-fetch calls / characters / time
+(`mem_calls`, `mem_chars`, `mem_s`), context per generated token (attention cost), VRAM as the four quantities
+(Global K/V, Local K/V, total K/V in use, reserved). Costs of memory access, index lines and recorded events are
+inside the generated-token, row and time totals of the run.

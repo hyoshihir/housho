@@ -42,8 +42,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <condition_variable>
+#include <functional>
 #include <future>
 #include <map>
+#include <mutex>
 #include <thread>
 #include <sstream>
 #include <string>
@@ -477,37 +480,109 @@ static int run_kvmix(Ctl & c, const std::vector<std::vector<std::pair<int, int>>
     const int N = (int) jobs.size();
     const auto t0 = Clock::now();
     std::vector<double> wave_t(waves.size(), -1);
-    auto submit = [&](int w) {
-        wave_t[(size_t) w] = since(t0);
+    // Wave changes are tied to scheduler steps, not to this thread's clock. (First version: this thread polled every
+    // 5 ms and submitted / released from here, one call at a time; the scheduler drains its commands between steps,
+    // so a step could see half a wave, or a wave submitted in the middle of a burst of refusals. Slots 520 - 522,
+    // default arm: 34 / 34 / 35 contexts completed. PROTOCOL-kvalloc.md section 9.)
+    //   * while something decodes, every token callback (scheduler thread) is a tick: the contexts that have ended
+    //     are counted there, and a wave that is due is released / submitted from inside the callback, so all of its
+    //     commands are drained together before the next step;
+    //   * when every submitted context has ended (no step can run), this thread acts, and submits through a
+    //     one-token trigger context whose on_scheduled callback holds the scheduler thread until all commands of
+    //     the wave are queued.
+    std::mutex mu;
+    std::vector<int> n_tok((size_t) N, 0);
+    std::vector<char> ended((size_t) N, 0);        // its last token was seen, or its future is ready
+    int cur = 0, n_ended = 0, live_max = 0, non_atomic = 0, tick_actions = 0, idle_actions = 0;
+    std::function<void(int)> submit_wave;
+    auto refresh = [&] {                           // mu held
         for (Job & j : jobs)
-            if (j.wave == w) j.ctx = sched.create(), j.t_sub = since(t0), j.fut = sched.generate(j.ctx, prompt[(size_t) j.k], c.params(j.k));
-    };
-    submit(0);
-    int cur = 0, ended = 0, live_max = 0;
-    bool hung = false;
-    while (ended < N) {
-        int cur_n = 0, cur_done = 0, live = 0;
-        for (Job & j : jobs) {
-            if (j.ctx < 0 || j.done) { if (j.wave == cur) ++cur_n, cur_done += j.done; continue; }
-            if (j.fut.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (j.ctx >= 0 && !j.done && j.fut.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 j.r = j.fut.get(), j.done = true, j.t_end = since(t0);
-                ++ended;
-            } else ++live;
-            if (j.wave == cur) ++cur_n, cur_done += j.done;
-        }
-        live_max = std::max(live_max, live);
-        if (cur + 1 < (int) waves.size() && cur_done >= (int) (next_at * cur_n + 0.999)) submit(++cur);
-        // idle contexts hold their pages until the next wave has been submitted (--hold 0: only until they end)
+                if (!ended[(size_t) j.k]) ended[(size_t) j.k] = 1, ++n_ended;
+            }
+    };
+    auto due = [&] {                               // mu held: the next wave is due
+        if (cur + 1 >= (int) waves.size()) return false;
+        int n = 0, e = 0;
+        for (const Job & j : jobs) if (j.wave == cur) ++n, e += ended[(size_t) j.k];
+        return e >= (int) (next_at * n + 0.999);
+    };
+    auto releases = [&] {                          // mu held: idle contexts hold their pages until the next wave has been submitted (--hold 0: until they end)
         for (Job & j : jobs)
             if (j.done && !j.released && (!hold || j.wave < cur)) sched.release(j.ctx), j.released = true;
+    };
+    submit_wave = [&](int w) {                     // mu held
+        wave_t[(size_t) w] = since(t0);
+        for (Job & j : jobs) {
+            if (j.wave != w) continue;
+            GenParams g = c.params(j.k);
+            const int k = j.k;
+            g.on_token = [&, k](Token t) {         // scheduler thread: a tick
+                std::lock_guard<std::mutex> lk(mu);
+                if (++n_tok[(size_t) k] >= c.max_tokens || c.eng.is_eog(t)) { if (!ended[(size_t) k]) ended[(size_t) k] = 1, ++n_ended; }
+                refresh();
+                bool acted = false;
+                while (due()) ++cur, submit_wave(cur), acted = true;
+                releases();
+                tick_actions += acted;
+                return true;
+            };
+            j.ctx = sched.create(), j.t_sub = since(t0), j.fut = sched.generate(j.ctx, prompt[(size_t) j.k], g);
+        }
+    };
+    // from this thread, with the scheduler thread held in a trigger's callback while the commands are queued
+    auto idle_act = [&](bool first) {
+        std::mutex gm;
+        std::condition_variable gc;
+        bool inside = false, go = false;
+        const CtxId tg = sched.create();
+        GenParams g;
+        g.max_tokens = 0;
+        g.on_scheduled = [&] { std::unique_lock<std::mutex> lk(gm); inside = true; gc.notify_all(); gc.wait(lk, [&] { return go; }); };
+        auto tf = sched.generate(tg, std::vector<Token>{c.sys[0]}, g);
+        bool held = false;
+        {
+            std::unique_lock<std::mutex> lk(gm);
+            for (int i = 0; i < 2000 && !inside && tf.wait_for(std::chrono::seconds(0)) != std::future_status::ready; ++i) gc.wait_for(lk, std::chrono::milliseconds(5));
+            held = inside;
+        }
+        if (!held) ++non_atomic;                   // the trigger did not get a page: the wave is submitted call by call (reported)
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (first) submit_wave(0);
+            else { while (due()) ++cur, submit_wave(cur); releases(); }
+            ++idle_actions;
+        }
+        { std::lock_guard<std::mutex> lk(gm); go = true; }
+        gc.notify_all();
+        tf.wait();
+        sched.release(tg);
+    };
+    idle_act(true);
+    bool hung = false;
+    for (;;) {
+        bool quiet = true, all = false;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            int live = 0, sub = 0, dn = 0;
+            for (const Job & j : jobs) if (j.ctx >= 0) { ++sub; if (j.fut.wait_for(std::chrono::seconds(0)) == std::future_status::ready) ++dn; else ++live; }
+            live_max = std::max(live_max, live);
+            quiet = live == 0, all = dn == N;
+            if (quiet) refresh();
+        }
+        if (all) break;
+        if (quiet) idle_act(false);                // nothing can run: no step, no callback; only this thread can go on
         if (since(t0) > c.deadline) { hung = true; break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    const int ended_n = n_ended;
     if (hung) {
         for (Job & j : jobs) if (j.ctx >= 0 && !j.done) sched.cancel(j.ctx);
-        std::printf("KVMIX: HUNG after %.0f s (%d of %d ended)\n", since(t0), ended, N);
+        std::printf("KVMIX: HUNG after %.0f s (%d of %d ended)\n", since(t0), ended_n, N);
         return 1;
     }
+    { std::lock_guard<std::mutex> lk(mu); refresh(); }
     const double wall = since(t0);
     const Stats st = sched.stats();
     const json mj = json::parse(c.eng.memory_report(), nullptr, false);      // the last wave is still held here
@@ -552,7 +627,7 @@ static int run_kvmix(Ctl & c, const std::vector<std::vector<std::pair<int, int>>
         wj.push_back({{"mix", items}, {"submitted_s", wave_t[w]}});
     }
     auto env = [](const char * n) { const char * v = getenv(n); return v ? json(std::string(v)) : json(nullptr); };
-    out = {{"mode", "kvmix"}, {"contexts", N}, {"waves", wj}, {"next_at", next_at}, {"hold", hold}, {"max_tokens", c.max_tokens}, {"greedy", c.greedy}, {"wall_s", wall}, {"completed", completed}, {"refused", errors},
+    out = {{"mode", "kvmix"}, {"contexts", N}, {"waves", wj}, {"next_at", next_at}, {"hold", hold}, {"driver", "step-indexed"}, {"wave_changes_at_ticks", tick_actions}, {"wave_changes_when_idle", idle_actions}, {"non_atomic_submissions", non_atomic}, {"max_tokens", c.max_tokens}, {"greedy", c.greedy}, {"wall_s", wall}, {"completed", completed}, {"refused", errors},
            {"refused_kv_full", kv_full}, {"first_error", first_error}, {"generated", generated}, {"tok_s_wall", (double) generated / wall}, {"prompt_rows_evaluated", st.prefill_tokens - st0.prefill_tokens},
            {"mem_defers", st.mem_defers}, {"mem_waits", st.mem_waits}, {"steps", st.steps}, {"step_plan_s", st.step_plan_s}, {"live_max", live_max}, {"classes", cls}, {"kv_pools", pools},
            {"replies_hash", std::to_string(hash)}, {"contexts_detail", per}, {"slots", c.eng.config().n_seq_max}, {"positions_per_slot", c.eng.n_ctx_seq()},

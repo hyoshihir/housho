@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Aggregates of stage K-Ia (docs/test-time-scaling-protocol.md, addenda 5, 5a, 5b): arms K1, K3, K4, K4L under equal
+wall clock on the 10-task comparison set.
+
+    scripts/tts_k_report.py [results/tts/gpu] [--out results/tts/k]
+
+Reads slot.json (conditions and the sessions' own counters, no text) and trials.csv (the reward Harbor recorded, the
+server's ledger sums) of the slots `tts_KIa_*`. It never opens a verifier directory, a test log, a session trace or a
+task statement. A trial without a reward is MISSING; a counter that was not returned is blank and left out of sums
+(the number of trials it is known for is printed). The two probe tasks are reported apart and enter no rate."""
+import argparse, csv, glob, json, os
+
+ARMS = {"K1": "K1 present rule, rebuild", "K3": "K3 present rule, appended notice", "K4": "K4 detector 8 / 6, appended notice", "K4L": "K4L detector 6 / 4 (latch inert), appended notice"}
+PRIMARY = [("K1", "K3"), ("K3", "K4"), ("K3", "K4L")]
+PROBE = ("dna-assembly", "install-windows-3.11")
+NOTE = ("PRELIMINARY: development tasks, one trial per task, arm and seed. The power of the solved count is LOW on this set (registered before the runs: "
+        "identical arms pass the count part of the rule in 4.2-7.5 % of cases per comparison, about 12 % for at least one of three; a real lift passes in 27-81 % "
+        "depending on its size). A result without a difference is NOT evidence that the arms are equal; speed is not ability.")
+SEEDS_REGISTERED = (8101, 8202, 8303)
+
+
+def fnum(v):
+    return None if v in (None, "") else float(v)
+
+
+def load(root):
+    slots, trials = [], []
+    for d in sorted(glob.glob(os.path.join(root, "tts_KIa_*"))):
+        try:
+            slot = json.load(open(os.path.join(d, "slot.json")))
+            rows = list(csv.DictReader(open(os.path.join(d, "trials.csv"))))
+        except Exception:
+            continue
+        if str(slot.get("arm5")) not in ARMS or slot.get("superseded"):
+            continue
+        slots.append(slot)
+        own = {a["trial"]: a for a in slot.get("trials") or []}
+        for r in rows:
+            a = own.get(r["trial"]) or {}
+            tot, bud = a.get("totals") or {}, a.get("budget") or {}
+            s0 = (a.get("sessions") or [{}])[0]
+            final = s0.get("counters") == "final"
+            sc = (s0.get("stall_cost") or {}) if final else {}
+            ld = (s0.get("ladder") or {}) if final else {}
+            rb = (s0.get("rebuilds") or {}) if final else {}
+            g = lambda k: sc.get(k) if final else None
+            reward = fnum(r.get("reward"))
+            comp = rb.get("compactions") if final else None
+            trials.append({
+                "slot": slot["slot"], "seed": slot["seed"], "arm": str(slot["arm5"]), "task": r["task"], "probe": int(r["task"] in PROBE),
+                "reward": reward, "solved": None if reward is None else int(reward >= 1), "exception": r.get("exception") or "",
+                "final_status": a.get("final_status"), "wall_used_s": bud.get("wall_used_s"), "counters_final": int(final),
+                "generated": tot.get("generated_tokens"), "prompt_rows": tot.get("prompt_rows"), "gpu_row_share_s": tot.get("gpu_row_share_s"),
+                "turns": s0.get("turns") if final else None,
+                "stalls": g("stalls"), "appends": g("appends"), "rebuilds": comp, "rebuilds_stall": g("rebuilds_stall"),
+                "rebuilds_budget": None if comp is None or g("rebuilds_stall") is None else comp - g("rebuilds_stall"),
+                "rebuild_rows": g("rebuild_evaluated"), "rebuild_stall_rows": g("rebuild_stall_evaluated"), "rebuild_gpu_s": g("rebuild_gpu_s"), "rebuild_stall_gpu_s": g("rebuild_stall_gpu_s"),
+                "stall_generated": g("generated"), "stall_gpu_s": g("gpu_s"), "stall_turns": g("turns"),
+                "recovered": g("recovered"), "not_recovered": g("not_recovered"), "open": g("open"),
+                "pd_progress": ld.get("progress") if final else None, "pd_stall": ld.get("reasoning_stall") if final else None,
+                "pd_tool_stoppage": ld.get("tool_stoppage") if final else None, "pd_warmup": ld.get("undecided") if final else None,
+                "sandbox_ops_failed": (a.get("sandbox_ops") or {}).get("failed")})
+    return slots, trials
+
+
+def sm(ts, k):
+    xs = [t[k] for t in ts if t.get(k) is not None]
+    return sum(xs) if xs else None
+
+
+def ratio(a, b, nd=3):
+    return None if a is None or not b else round(a / b, nd)
+
+
+def agg(slots, trials):
+    out = {}
+    for arm in ARMS:
+        ss = [s for s in slots if str(s["arm5"]) == arm]
+        ts = [t for t in trials if t["arm"] == arm and not t["probe"]]
+        pr = [t for t in trials if t["arm"] == arm and t["probe"]]
+        if not ss:
+            continue
+        att = [t for t in ts if t["solved"] is not None]
+        sol = [t for t in att if t["solved"]]
+        seeds = sorted({s["seed"] for s in ss})
+        fin = [t for t in ts if t["counters_final"]]
+        gpu = sm(ts, "gpu_row_share_s")
+        dev_h = sum(s["slot_wall_s"] for s in ss) / 3600
+        out[arm] = {
+            "slots": [s["slot"] for s in ss], "seeds": seeds, "trials": len(ts), "attempted": len(att), "solved": len(sol), "missing": len(ts) - len(att),
+            "missing_trials": [f"{t['task']} (seed {t['seed']})" for t in ts if t["solved"] is None],
+            "solved_by_seed": {sd: [sum(t["solved"] for t in att if t["seed"] == sd), sum(1 for t in att if t["seed"] == sd)] for sd in seeds},
+            "rate": ratio(len(sol), len(att)),
+            "by_task": {k: [sum(t["solved"] for t in att if t["task"] == k), sum(1 for t in att if t["task"] == k)] for k in sorted({t["task"] for t in ts})},
+            "attributed_gpu_hours": None if gpu is None else round(gpu / 3600, 3), "solved_per_attributed_gpu_hour": ratio(len(sol), (gpu or 0) / 3600, 2) if att else None,
+            "device_hours": round(dev_h, 3), "solved_per_device_hour": ratio(len(sol), dev_h, 2) if att else None,
+            "generated": sm(ts, "generated"), "prompt_rows": sm(ts, "prompt_rows"),
+            "counters_final": len(fin),
+            # everything below: sessions with final counters only
+            "stalls": sm(fin, "stalls"), "trials_with_stall": sum(1 for t in fin if t["stalls"]), "appends": sm(fin, "appends"),
+            "rebuilds": sm(fin, "rebuilds"), "rebuilds_at_stall": sm(fin, "rebuilds_stall"), "rebuilds_budget": sm(fin, "rebuilds_budget"),
+            "rebuild_rows": sm(fin, "rebuild_rows"), "rebuild_rows_share": ratio(sm(fin, "rebuild_rows"), sm(fin, "prompt_rows")),
+            "rebuild_gpu_s": None if sm(fin, "rebuild_gpu_s") is None else round(sm(fin, "rebuild_gpu_s"), 1), "rebuild_gpu_share": ratio(sm(fin, "rebuild_gpu_s"), sm(fin, "gpu_row_share_s")),
+            "stall_generated": sm(fin, "stall_generated"), "stall_generated_share": ratio(sm(fin, "stall_generated"), sm(fin, "generated")),
+            "stall_gpu_s": None if sm(fin, "stall_gpu_s") is None else round(sm(fin, "stall_gpu_s"), 1),
+            "effective_gpu_s": None if sm(fin, "gpu_row_share_s") is None else round(sm(fin, "gpu_row_share_s") - (sm(fin, "stall_gpu_s") or 0) - (sm(fin, "rebuild_gpu_s") or 0), 1),
+            "recovered": sm(fin, "recovered"), "not_recovered": sm(fin, "not_recovered"), "open": sm(fin, "open"),
+            "detector": {k: sm(fin, "pd_" + k) for k in ("progress", "stall", "tool_stoppage", "warmup")},
+            "by_task_secondary": {k: {m: sm([t for t in fin if t["task"] == k], m) for m in ("stalls", "appends", "rebuilds", "rebuilds_stall", "rebuild_rows", "stall_generated", "generated", "gpu_row_share_s")}
+                                  for k in sorted({t["task"] for t in ts})},
+            "probe": {k: [sum(t["solved"] or 0 for t in pr if t["task"] == k), sum(1 for t in pr if t["task"] == k and t["solved"] is not None), sum(1 for t in pr if t["task"] == k)] for k in PROBE},
+            "sandbox_ops_failed": sm(ts + pr, "sandbox_ops_failed")}
+    return out
+
+
+def verdicts(tab):
+    """The registered rule, with what was registered about its power. Only when both arms have all three seeds."""
+    out = []
+    k1 = tab.get("K1")
+    band = None
+    if k1 and k1["seeds"] == list(SEEDS_REGISTERED) and k1["attempted"]:
+        band = 0.30 <= k1["rate"] <= 0.70
+    for ref, arm in PRIMARY:
+        a, b = tab.get(ref), tab.get(arm)
+        if not a or not b or a["seeds"] != list(SEEDS_REGISTERED) or b["seeds"] != list(SEEDS_REGISTERED):
+            out.append({"comparison": f"{ref} vs {arm}", "verdict": "not complete (three seeds of both arms are needed)"}); continue
+        n = min(a["attempted"], b["attempted"])
+        count = b["solved"] >= a["solved"] + n / 6
+        seedwise = all(b["solved_by_seed"][s][0] >= a["solved_by_seed"][s][0] for s in SEEDS_REGISTERED)
+        eff = (b["solved_per_attributed_gpu_hour"] or 0) >= (a["solved_per_attributed_gpu_hour"] or 0)
+        if band is False:
+            v = "not informative (ceiling / floor): K1's rate in the stage is outside 30-70 %"
+        elif a["missing"] or b["missing"]:
+            v = "open: trials without a reward"
+        elif count and seedwise and eff:
+            v = f"{arm} supported against {ref} by the registered rule (false-pass rate of the rule 4.2-7.5 % per comparison, about 12 % for at least one of three)"
+        else:
+            v = (f"{arm} not supported against {ref} by the registered rule; this is NOT a finding of no difference (the rule passes a real lift in only 27-81 % of cases, "
+                 "depending on its size)")
+        out.append({"comparison": f"{ref} vs {arm}", "solved": [a["solved"], b["solved"]], "attempted": [a["attempted"], b["attempted"]], "needed_gain": round(n / 6, 1),
+                    "count_part": count, "not_below_at_any_seed": seedwise, "solved_per_gpu_hour_not_below": eff, "verdict": v})
+    return band, out
+
+
+def cell(v, f="{:,.0f}"):
+    return "" if v is None else (f.format(v) if isinstance(v, (int, float)) else str(v))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("root", nargs="?", default="results/tts/gpu")
+    ap.add_argument("--out", default="results/tts/k")
+    a = ap.parse_args()
+    slots, trials = load(a.root)
+    os.makedirs(a.out, exist_ok=True)
+    if trials:
+        with open(os.path.join(a.out, "trials.csv"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(trials[0].keys())); w.writeheader(); w.writerows(trials)
+    keys = ["slot", "arm5", "budget", "seed", "wall_budget_s", "tasks_at_once", "slot_wall_s", "script_s", "cooldown_s", "run_exit", "source"]
+    gk = ["temperature_c_before_cooldown", "temperature_c_start", "temperature_c_max", "temperature_c_mean_steady", "clock_mhz_min", "clock_mhz_mean_load", "power_w_mean_load", "vram_peak_mib"]
+    with open(os.path.join(a.out, "slots.csv"), "w", newline="") as f:
+        w = csv.writer(f); w.writerow(keys + gk)
+        for s in slots: w.writerow([s.get(k) for k in keys] + [(s.get("gpu") or {}).get(k) for k in gk])
+    tab = agg(slots, trials)
+    band, vs = verdicts(tab)
+    seeds_done = sorted({s["seed"] for s in slots})
+    summary = {"note": NOTE, "slots": len(slots), "slots_registered": 24, "seeds_with_slots": seeds_done, "script_hours": round(sum(s.get("script_s") or 0 for s in slots) / 3600, 3),
+               "k1_rate_in_band": band, "arms": tab, "primary": vs}
+    md = ["# Stage K-Ia (K1, K3, K4, K4L; equal wall clock 1,700 s; 10 development tasks): aggregates", "", NOTE, "",
+          f"Slots {len(slots)} of 24, seeds with slots {seeds_done}, script time {summary['script_hours']:.2f} h (cool-down included). "
+          + ("" if len(slots) == 24 else "**INCOMPLETE: no verdict is drawn from a part of the stage.**"), "",
+          "| Arm | Seeds | Solved / attempted (missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Solved / device h | Generated | Prompt rows |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for arm, v in tab.items():
+        md.append(f"| {ARMS[arm]} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
+                  f"{cell(v['attributed_gpu_hours'], '{:.3f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['solved_per_device_hour'], '{:.2f}')} | {cell(v['generated'])} | {cell(v['prompt_rows'])} |")
+    md += ["", "Secondary (sessions with final counters only; no rule):", "",
+           "| Arm | Counters final | Stall verdicts (trials with one) | Appended notices | Rebuilds: all / at a stall / by budget | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
+           "Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for arm, v in tab.items():
+        d = v["detector"]
+        md.append(f"| {arm} | {v['counters_final']} of {v['trials']} | {cell(v['stalls'])} ({v['trials_with_stall']}) | {cell(v['appends'])} | {cell(v['rebuilds'])} / {cell(v['rebuilds_at_stall'])} / {cell(v['rebuilds_budget'])} | "
+                  f"{cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
+                  f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) | {cell(v['effective_gpu_s'])} | {cell(v['recovered'])} / {cell(v['not_recovered'])} / {cell(v['open'])} | "
+                  f"{cell(d['progress'])} / {cell(d['stall'])} / {cell(d['tool_stoppage'])} / {cell(d['warmup'])} |")
+    md += ["", "Solved by task (solved / attempted over the seeds run):", "", "| Task | " + " | ".join(tab) + " |", "|---|" + "---|" * len(tab)]
+    for k in sorted({t["task"] for t in trials if not t["probe"]}):
+        md.append(f"| {k} | " + " | ".join(f"{v['by_task'].get(k, [0, 0])[0]} / {v['by_task'].get(k, [0, 0])[1]}" for v in tab.values()) + " |")
+    md += ["", "Stall verdicts / appended notices / rebuilds by task (final counters):", "", "| Task | " + " | ".join(tab) + " |", "|---|" + "---|" * len(tab)]
+    for k in sorted({t["task"] for t in trials if not t["probe"]}):
+        md.append(f"| {k} | " + " | ".join(f"{cell(v['by_task_secondary'].get(k, {}).get('stalls'))} / {cell(v['by_task_secondary'].get(k, {}).get('appends'))} / {cell(v['by_task_secondary'].get(k, {}).get('rebuilds'))}" for v in tab.values()) + " |")
+    md += ["", "Probe tasks (never solved before; solved / with reward / trials; in no rate and no rule): " +
+           "; ".join(f"{arm}: " + ", ".join(f"{k} {p[0]}/{p[1]}/{p[2]}" for k, p in v["probe"].items()) for arm, v in tab.items()), "",
+           "Missing trials: " + ("; ".join(f"{arm}: {', '.join(v['missing_trials'])}" for arm, v in tab.items() if v["missing_trials"]) or "none"), "",
+           "## Primary comparisons (registered rule; three comparisons, so the chance of at least one false pass is about three times that of one)", "",
+           f"K1's pooled rate in the stage inside 30-70 %: {'not known yet' if band is None else band}", ""]
+    for v in vs:
+        md.append(f"* {v['comparison']}: " + (f"solved {v['solved'][0]} vs {v['solved'][1]} of {v['attempted'][0]} / {v['attempted'][1]} (needed +{v['needed_gain']}); count part {v['count_part']}, "
+                                               f"not below at any seed {v['not_below_at_any_seed']}, solved per GPU hour not below {v['solved_per_gpu_hour_not_below']}. " if "solved" in v else "") + v["verdict"])
+    json.dump(summary, open(os.path.join(a.out, "summary.json"), "w"), indent=1)
+    open(os.path.join(a.out, "summary.md"), "w").write("\n".join(md) + "\n")
+    print("\n".join(md))
+
+
+if __name__ == "__main__":
+    main()

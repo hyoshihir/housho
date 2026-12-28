@@ -10,35 +10,56 @@ Model: Qwen3.8 Flash Next, GGUF UD-IQ4_XS, unmodified weights; Muse Glimmer 1.5 
 Inference path: HOUSHO's own CUDA engine. No llama.cpp, GGML, PyTorch or vLLM in it; llama.cpp appears only as a
 numerical reference in tests. The earlier llama.cpp-based backend is [history](docs/history-llamacpp-backend.md).
 
-## NVIDIA DGX Spark (GX10 / GB10 `sm_121`) Benchmark Results (2026-12-28)
+## NVIDIA DGX Spark (GX10 / GB10 `sm_121`) & A100 (`sm_80`) INT4 Optimization Results (2026-12-28)
 
-Measured natively on `gx10-b872` (**NVIDIA GB10**, `sm_121`, 48 SMs, 100 KiB SMEM/SM, 24 MiB L2, 121.63 GiB unified LPDDR5X ~273 GB/s, 20-core ARM64 Grace, CUDA 13.0.88). Full hardware profile, kernel changes, and build instructions (`./scripts/build_gx10.sh`): [docs/gx10-port.md](docs/gx10-port.md).
+Full hardware profile, kernel details (`k_dequant` 128-bit coalesced SMEM transpose, `ldmatrix.x4`, `group=128` fused `k_gemm_g128`, GB10 `KP=1` spill-free dispatch), and GX10 build instructions (`./scripts/build_gx10.sh`): [docs/gx10-port.md](docs/gx10-port.md).
 
-- **Glimmer 1.5 30B INT4 projections (`glimmer_i4_check`, 52 layers + `lm_head`, cold L2; `rel L2 ~1e-7`, 0 mismatches, 0 B register spills on all active GB10 kernels):**
+**Measurement methodology & conditions (strictly separated by benchmark type):**
+- **Full Glimmer 30B real projection shapes** (`52 layers + lm_head`, `FF=21504`, `V=262144`, **14.92 GB** INT4 weights): **11 interleaved repetitions** per `n` with cold L2 flush (`64 MiB` on GB10 / `128 MiB` on A100), reporting **median `[p25–p75]` (IQR)** so `i4_gemm`, `cuBLAS` BF16 alone, and `k_dequant + cuBLAS` share identical GPU conditions.
+- **GX10 (`gx10-b872`)**: NVIDIA GB10 (`sm_121`, 48 SMs, 100 KiB SMEM/SM, 24 MiB L2, 121.63 GiB unified LPDDR5X ~273 GB/s, CUDA 13.0.88), **idle (0% util before run, 28→38 °C, 2.41→2.59 GHz)**.
+- **A100 (`tsuginosuke` GPU 6)**: NVIDIA A100 80GB PCIe (`sm_80`, 108 SMs, 164 KiB SMEM/SM, 40 MiB L2, 1,935 GB/s HBM2e, CUDA 12.9.86). **Note:** all 8 GPUs on `tsuginosuke` were actively serving other workloads during measurement; GPU 6 was shared (`90–100% util`, `1410 MHz`, `78 °C`, `295 W`), so absolute A100 times are conservative lower bounds on idle performance.
 
-| Batch `n` | Before (A100 defaults) | **After (GB10 `KP=1` tuned)** | Speedup | Throughput |
-|---:|---:|---:|---:|---:|
-| 1 | 58.93 ms | **58.73 ms** | +0.3% | **17.0 tok/s** |
-| 8 | 59.64 ms | **59.59 ms** | +0.1% | **134.3 tok/s** |
-| 16 | 60.92 ms | **60.02 ms** | +1.5% | **266.6 tok/s** |
-| 32 | 73.65 ms | **64.59 ms** | **+14.0%** | **495.4 tok/s** |
-| 64 | 128.97 ms | **80.60 ms** | **+60.0% (1.60x)** | **794.0 tok/s** |
+### 1. Full Glimmer 30B Real Projection Shapes (14.92 GB, 11-rep interleaved median `[IQR]`)
 
-- **Full Glimmer 30B projection shapes (14.92 GB weights, `FF=21504`, `V=262144`, 64 MiB L2 flush — fused INT4 vs `dequant+cuBLAS`, GB10 crossover threshold `512`):**
+- **Coalesced `k_dequant` (14.92 GB INT4 → 57.14 GB BF16, 0 mismatches vs host decode):**
+  - **A100**: `158.67 ms` (454 GB/s) → **`52.09 ms [52.04–53.23]` (1,382 GB/s, 3.05x faster)**
+  - **GX10/GB10**: **`319.82 ms [316.55–321.57]` (225.1 GB/s, ~82% of 273 GB/s peak)**
 
-| Tokens `n` | Before (A100 path, `dq>64`) | **After (GB10 fused INT4)** | Speedup | Throughput | Eff. BW |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 76.65 ms | **76.57 ms** | 1.00x | 13.1 tok/s | **194.8 GB/s** |
-| 32 | 92.28 ms | **81.35 ms** | **+13.4%** | **393.4 tok/s** | **183.4 GB/s** |
-| 64 | 143.65 ms | **91.74 ms** | **+56.6% (1.57x)** | **697.6 tok/s** | **162.6 GB/s** |
-| 128 | 569.42 ms (`dq+cuBLAS`) | **173.14 ms** | **3.29x** | **739.3 tok/s** | 86.2 GB/s |
-| 256 | 615.08 ms (`dq+cuBLAS`) | **343.70 ms** | **1.79x** | **744.8 tok/s** | 43.4 GB/s |
-| 512 | 723.30 ms (`dq+cuBLAS`) | **668.80 ms** | **1.08x** | **765.6 tok/s** | 22.3 GB/s |
+| Tokens `n` | GX10 `i4_gemm` (full 14.92 GB) | A100 `i4_gemm` (full 14.92 GB) | A100 `deq+cuBLAS` | A100 `cuBLAS` BF16 only (same run) | A100 selected path |
+|---:|---:|---:|---:|---:|---|
+| 1 | `75.14 [74.93–75.69] ms` (**13.3 tok/s**) | `17.25 [17.20–17.31] ms` (**58.0 tok/s**) | `90.74 ms` (11.0) | `38.49 [38.43–40.69] ms` (26.0) | `i4_gemm` (**58.0 tok/s**) |
+| 8 | `76.17 [75.98–76.25] ms` (**105.0 tok/s**) | `17.75 [17.69–17.76] ms` (**450.7 tok/s**) | `91.19 ms` (87.7) | `39.09 [38.88–39.69] ms` (204.7) | `i4_gemm` (**450.7 tok/s**) |
+| 16 | `76.67 [76.49–76.81] ms` (**208.7 tok/s**) | `20.03 [19.92–20.08] ms` (**798.8 tok/s**) | `91.61 ms` (174.6) | `39.99 [39.46–41.48] ms` (400.1) | `i4_gemm` (**798.8 tok/s**) |
+| 32 | `80.69 [80.55–80.92] ms` (**396.6 tok/s**) | `26.74 [26.68–26.74] ms` (**1,196.9 tok/s**) | `93.11 ms` (343.7) | `42.12 [42.07–42.12] ms` (759.7) | `i4_gemm` (**1,196.9 tok/s**) |
+| **64** | `90.11 [89.68–90.84] ms` (**710.3 tok/s**) | **`39.95 [39.90–40.01] ms` (1,601.9 tok/s)** | `97.92 ms` (653.6) | `44.66 [42.56–44.75] ms` (1,433.0) | `i4_gemm` (**beats cuBLAS BF16 by +11.8%**, non-overlapping IQR) |
+| **96** | `157.98 [157.44–158.60] ms` (607.7 tok/s) | **`68.01 [67.98–68.05] ms` (1,411.6 tok/s)** | `100.79 [100.34–100.85] ms` (952.5) | `47.41 ms` (2,024.8) | `i4_gemm` (+48.2% vs `deq+cuBLAS`) |
+| **128** | `169.27 [168.73–170.73] ms` (**756.2 tok/s**) | **`81.14 [81.06–81.25] ms` (1,577.6 tok/s)** | `101.38 [101.26–101.45] ms` (1,262.6) | `48.20 ms` (2,655.6) | `i4_gemm` (+24.9% vs `deq+cuBLAS`; **2.55x** vs pre-opt 207.4 ms) |
+| **160** | `238.29 [237.11–257.87] ms` (671.5 tok/s) | **`109.09 [108.68–109.14] ms` (1,466.6 tok/s)** | `119.92 [119.41–120.05] ms` (1,334.2) | `64.11 ms` (2,495.7) | `i4_gemm` (+9.9% vs `deq+cuBLAS`; crossover is `160→192`) |
+| **192** | `250.89 [249.09–260.96] ms` (**765.3 tok/s**) | `122.68 [122.46–123.79] ms` (1,565.1) | **`120.64 [120.10–121.02] ms` (1,591.5 tok/s)** | `64.96 ms` (2,955.6) | `deq+cuBLAS` (threshold `160` switches cleanly here) |
+| 256 | `328.95 [328.43–329.80] ms` (**778.2 tok/s**) | `164.04 ms` (1,560.5) | **`124.15 [123.74–124.33] ms` (2,062.1 tok/s)** | `68.56 ms` (3,733.9) | `deq+cuBLAS` (**2,062.1 tok/s**) |
+| 384 | `516.54 [494.64–520.95] ms` (743.4 tok/s) | `375.85 ms` (1,021.7) | **`143.46 [143.24–144.23] ms` (2,676.7 tok/s)** | `89.66 ms` (4,283.0) | `deq+cuBLAS` (**2,676.7 tok/s**) |
+| **512** | `662.01 [655.54–676.05] ms` (**773.4 tok/s**) | `457.59 ms` (1,118.9) | **`177.18 [176.36–178.11] ms` (2,889.8 tok/s)** | `123.92 ms` (4,131.8) | `deq+cuBLAS` (**2,889.8 tok/s**; 1.57x vs pre-opt 277.9 ms) |
 
-- **Qwen3.8 Flash Next `q8_dense` (64 MiB L2 flush, `HOUSHO_Q8_SPLIT=8` → GB10 default `4`):** `qkv` `10240×4096` `T=1`: 0.228 → **0.210 ms (+8.6%, 212.4 GB/s / ~78% theoretical peak)**; `ffn` `12288×4096` `T=16`: 0.378 → **0.279 ms (+35.5%)**.
-- **Scope & verification:** Kernel/projection benchmarks above measure full-model weight sweeps with cold L2 (no BF16 Glimmer checkpoint was present on `gx10-b872`). Standalone tests (`test_experience`, `native_chat_template_test`, `glimmer_i4_check`) pass on both `gx10-b872` (`sm_121`) and `tsuginosuke` (A100 `sm_80;121`, zero regression).
+*(GX10 `deq+cuBLAS` at `n=512` is `718.62 [712.70–733.94] ms` vs `i4_gemm` `662.01 ms`, confirming GX10 default `HOUSHO_I4_DEQUANT_THRESHOLD=512`; A100 default is `160`.)*
 
-![Glimmer 30B INT4 on NVIDIA GB10](docs/fig1_glimmer_gb10.png)
+### 2. Standalone `glimmer_i4_check` (Compact Shapes: `FF=19968`, `V=202048`, Cold L2)
+
+Kept strictly separate from the full 14.92 GB shapes above:
+- **GX10 (`gx10-b872`, idle)**: `n=1: 59.54 ms (16.8 tok/s)`, `n=8: 58.24 ms (137.4 tok/s)`, `n=16: 58.69 ms (272.6 tok/s)`, `n=32: 63.37 ms (505.0 tok/s)`, **`n=64: 76.40 ms (837.7 tok/s)`** (vs initial port `128.97 ms`, **1.69x faster**; `rel L2 ~1e-7`, 0 mismatches, 0 B register spills).
+- **A100 (`tsuginosuke` GPU 6, shared 90–100% util)**: `glimmer_i4_check` passes (`group=128` & `group=64`, `k_dequant` 0 mismatches, determinism 0 mismatches, `rel L2 9.7e-8`); single-run `n=64` ranged `45.16–69.68 ms` depending on background job load.
+
+### 3. Qwen3.8 Flash Next `q8_dense` on GX10 (`HOUSHO_Q8_SPLIT=8` → GB10 default `4`, 64 MiB L2 flush)
+
+- `qkv` `10240×4096` (44.6 MB): `T=1`: 0.228 → **0.210 ms (+8.6%, 212.4 GB/s / ~78% theoretical peak)**; `T=16`: 0.245 → **0.231 ms (+6.1%)**.
+- `ffn` `12288×4096` (53.5 MB): `T=1`: 0.277 → **0.262 ms (+5.7%, 204.1 GB/s)**; `T=16`: 0.378 → **0.279 ms (+35.5%)**.
+
+### 4. End-to-End Verification (`Muse-Glimmer-1.5-30B` INT4 Checkpoint, Prefill + Decode)
+
+Verified on real `/mnt/raid6/models/Muse-Glimmer-1.5-30B` (`--int4`, 25.2 GB VRAM for 64 seq slots) on A100 GPU 6:
+- **Zero numerical/determinism regression:** Greedy `argmax` token IDs match **identically** between fused path (`HOUSHO_I4_DEQUANT_THRESHOLD=160`) and dequant+cuBLAS path (`HOUSHO_I4_DEQUANT_THRESHOLD=64`) at `n=128` (`tok=220`), `n=256` (`tok=27422`), `n=512` (`tok=198`), and decode `B=1, 16, 32, 64` (`tok=198`), with `0` determinism mismatches across repeated runs.
+- **E2E speed (shared GPU 6):** Prefill `n=256` reached **`150.68 ms` (`1,698.9 tok/s`)**, decode `B=32` (`ctx=100`) reached **`32.80 [32.67–33.03] ms` (`975.7 tok/s`)** (vs idle baseline `35.7 ms / 898 tok/s` in [docs/glimmer-port.md](docs/glimmer-port.md)); shared-GPU contention caused variance on `B=16/64` (`24.2–44.7 ms` / `77.9–93.5 ms`), so idle-GPU E2E decode numbers should be re-recorded when an A100 frees up.
+
+![Verified 11-rep Median + IQR: A100 vs GX10](docs/fig_verified_median_iqr.png)
 
 ![Qwen3.8 q8_dense on NVIDIA GB10](docs/fig2_qwen_q8_gb10.png)
 

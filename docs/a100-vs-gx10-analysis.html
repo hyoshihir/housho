@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>HOUSHO A100 vs GX10 (GB10) 詳細ボトルネック解析レポート</title>
+</head>
+<body style="margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Noto Sans JP','Yu Gothic',sans-serif;color:#1f2933;line-height:1.65;background:#ffffff">
+<div style="max-width:760px;margin:0 auto">
+  <div style="font-size:12px;color:#697586">報告者: 駿 ／ マシン: tsuginosuke (A100 80GB PCIe) vs gx10-b872 (DGX Spark / GB10) ／ 2026-12-28</div>
+  <h1 style="font-size:20px;margin:6px 0 14px;color:#0f172a">A100 vs GX10 詳細解析: A100 は低バッチで 4.4x 高速だが、k_dequant 非連続書込(159ms)と閾値崖により中〜大バッチで本来の 3,000+ tok/s 性能の半分以下しか出ていない</h1>
+
+  <!-- KPI サマリ -->
+  <table style="border-collapse:collapse;width:100%;margin:0 0 16px 0;font-size:13px">
+    <tr>
+      <td style="width:25%;padding:10px;border:1px solid #d0d7de;background:#f8fafc;text-align:center">
+        <div style="font-size:11px;color:#64748b">A100 n=1 (帯域律速)</div>
+        <div style="font-size:20px;font-weight:700;color:#b91c1c;margin:2px 0">57.8 tok/s</div>
+        <div style="font-size:11.5px;color:#047857;font-weight:700">17.3ms (GX10比 4.42x)</div>
+      </td>
+      <td style="width:25%;padding:10px;border:1px solid #d0d7de;background:#fef2f2;text-align:center">
+        <div style="font-size:11px;color:#991b1b">A100 n=128 (現行の崖)</div>
+        <div style="font-size:20px;font-weight:700;color:#dc2626;margin:2px 0">617 tok/s</div>
+        <div style="font-size:11.5px;color:#b91c1c;font-weight:700">GX10(739)に逆転される</div>
+      </td>
+      <td style="width:25%;padding:10px;border:1px solid #d0d7de;background:#f8fafc;text-align:center">
+        <div style="font-size:11px;color:#64748b">k_dequant 単体 (A100)</div>
+        <div style="font-size:20px;font-weight:700;color:#dc2626;margin:2px 0">158.7 ms</div>
+        <div style="font-size:11.5px;color:#991b1b;font-weight:700">実効 454 GB/s (理論23%)</div>
+      </td>
+      <td style="width:25%;padding:10px;border:1px solid #d0d7de;background:#ecfdf5;text-align:center">
+        <div style="font-size:11px;color:#065f46">A100 n=512 潜在性能</div>
+        <div style="font-size:20px;font-weight:700;color:#047857;margin:2px 0">~2,970 tok/s</div>
+        <div style="font-size:11.5px;color:#047857;font-weight:700">現行1,842 (+61%) / cuBLAS 4,293</div>
+      </td>
+    </tr>
+  </table>
+
+  <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:10px 12px;font-size:12.5px;color:#78350f;margin-bottom:16px">
+    <strong>計測条件の注記（再現性・公平性）:</strong>
+    Glimmer 1.5 30B フル実シェイプ（52層 + lm_head, 総パラメータ 28.57B, INT4 重み 14.92 GB, BF16 重み 57.14 GB）に対し L2 フラッシュ（GX10: 64 MiB / A100: 128 MiB）を毎回実施して計測。
+    GX10（<code>gx10-b872</code>, CUDA 13.0.88）は無負荷状態、A100（<code>tsuginosuke</code> GPU 6, CUDA 12.9.86）は他ジョブと共有稼働（計測開始時 utilization 60%, 229 W / 300 W, 67 ℃）のため、無負荷 A100 ではさらに 10〜20% 高速になる見込みです。
+  </div>
+
+  <!-- Section 1: 疑問への直接回答 -->
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">1. 結論: 「GX10 で 700 tok/s なら A100 はもっと速いのでは？」への回答</h2>
+  <p style="font-size:14px;margin:0 0 10px">
+    <strong>はい、A100 の方がはるかに速く、さらに現行コードでは A100 の潜在能力を大きく取りこぼしています。</strong>
+  </p>
+  <ul style="margin:0 0 12px;padding-left:20px;font-size:13.5px">
+    <li><strong>低バッチ（n=1〜16、メモリ帯域律速）:</strong> A100（HBM2e 1,935 GB/s）は GX10（LPDDR5X 273 GB/s）に対して <strong>3.5x〜4.4x 高速</strong>（n=1: 57.8 vs 13.1 tok/s、n=16: 730 vs 207 tok/s）。</li>
+    <li><strong>中バッチ（n=64、演算・SMEM 律速）:</strong> 現行 <code>k_gemm</code> が A100 上で <strong>64 TFLOPS（理論 312 TFLOPS の 20.5%）</strong>で頭打ちになるため、Blackwell Tensor Core を積む GX10（40 TFLOPS / 698 tok/s）と差が <strong>1.61x（1,123 tok/s）</strong>まで縮みます。なお同条件で <code>cuBLAS</code> BF16 単体は 3.8 倍の重み量（57 GB）を読みながら <strong>43.6 ms（1,467 tok/s）</strong>で完走しています。</li>
+    <li><strong>中〜大バッチ（n=128〜512、<code>k_dequant</code> 律速）:</strong> 現行 A100 は <code>n &gt; 64</code> で即 <code>k_dequant + cuBLAS</code> へ切り替わりますが、<code>k_dequant</code> 単体が <strong>158.67 ms（実効 454 GB/s）</strong>も消費するため、<strong>n=128 で 1,123 → 617 tok/s に急落し、一時的に GX10（739 tok/s）に逆転される現象</strong>が起きていました。</li>
+  </ul>
+
+  <!-- Figure 1 -->
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">2. 図解: スループット曲線・ボトルネック内訳・Roofline 解析</h2>
+  <img src="cid:fig_a100_vs_gb10_throughput.png" alt="A100 vs GX10 Throughput and Speedup Ratio across n=1..512" style="max-width:100%;height:auto;border:1px solid #e4e7ec;border-radius:6px">
+  <p style="font-size:12px;color:#697586;margin:4px 0 14px">
+    図1: Glimmer 30B (14.92 GB) の n=1..512 スループット比較（左）と A100 / GX10 速度比（右）。赤線の n=128 で発生している「崖（617 tok/s）」が、<code>HOUSHO_I4_DEQUANT_THRESHOLD=64</code> と <code>k_dequant</code> (159 ms) の組み合わせによる性能劣化です。
+  </p>
+
+  <!-- Figure 2 -->
+  <img src="cid:fig_a100_breakdown.png" alt="A100 Latency Breakdown: i4_gemm vs k_dequant + cuBLAS" style="max-width:100%;height:auto;border:1px solid #e4e7ec;border-radius:6px">
+  <p style="font-size:12px;color:#697586;margin:4px 0 14px">
+    図2: A100 (n=64..512) の処理時間内訳。赤斜線の <code>k_dequant</code> (158.7 ms) が n=128 で全体の <strong>77%</strong>、n=512 でも <strong>57%</strong>を占めています。これをコアレスド書込化して ~53 ms に縮めるだけで n=512 は 278 ms → ~172 ms（<strong>~2,970 tok/s</strong>）まで短縮できます。
+  </p>
+
+  <!-- Figure 3 -->
+  <img src="cid:fig_roofline_analysis.png" alt="Empirical Roofline Model: A100 sm_80 vs GB10 sm_121" style="max-width:100%;height:auto;border:1px solid #e4e7ec;border-radius:6px">
+  <p style="font-size:12px;color:#697586;margin:4px 0 14px">
+    図3: 実測 Roofline モデル。A100 の <code>cuBLAS</code> BF16 は n=384〜512 で <strong>245 TFLOPS（理論 312 TFLOPS の 79%）</strong>に到達する一方、<code>i4_gemm</code> は n=64 で <strong>64 TFLOPS（20.5%）</strong>に張り付いています。
+  </p>
+
+  <!-- Section 3: Full Numeric Table -->
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">3. 全区間実測テーブル（Glimmer 30B フル 14.92 GB 重み, Cold L2）</h2>
+  <table style="border-collapse:collapse;width:100%;font-size:12px;margin-bottom:14px">
+    <tr style="background:#f2f4f7">
+      <th style="text-align:left;padding:6px;border:1px solid #e4e7ec">n</th>
+      <th style="text-align:right;padding:6px;border:1px solid #e4e7ec">GX10 最適化後</th>
+      <th style="text-align:right;padding:6px;border:1px solid #e4e7ec">A100 i4_gemm</th>
+      <th style="text-align:right;padding:6px;border:1px solid #e4e7ec">A100 deq+cuBLAS</th>
+      <th style="text-align:right;padding:6px;border:1px solid #e4e7ec">A100 現行経路</th>
+      <th style="text-align:right;padding:6px;border:1px solid #e4e7ec">A100 cuBLAS単体</th>
+      <th style="text-align:right;padding:6px;border:1px solid #e4e7ec">A100 最適化試算</th>
+    </tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>1</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">76.6ms (13.1)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec"><strong>17.3ms (57.8)</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#64748b">200.7ms (5.0)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">57.8 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">42.0ms (23.8)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">57.8 tok/s</td></tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>8</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">76.2ms (104.9)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec"><strong>17.8ms (449.4)</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#64748b">199.3ms (40.1)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">449.4 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">40.7ms (196.7)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">449.4 tok/s</td></tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>16</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">77.4ms (206.8)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec"><strong>21.9ms (729.9)</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#64748b">201.9ms (79.3)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">729.9 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">43.2ms (370.5)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">729.9 tok/s</td></tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>32</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">81.4ms (393.4)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec"><strong>34.0ms (940.3)</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#64748b">201.6ms (158.8)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">940.3 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">42.9ms (745.8)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">940.3 tok/s</td></tr>
+    <tr style="background:#eff6ff"><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>64</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">91.7ms (697.6)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec"><strong>57.0ms (1,123)</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#64748b">202.3ms (316.4)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">1,123 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">43.6ms (1,467)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#047857"><strong>1,210〜2,100+</strong></td></tr>
+    <tr style="background:#fef2f2"><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>128</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">173.1ms (739.3)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">116.6ms (1,098)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#b91c1c">207.4ms (617.2)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#b91c1c"><strong>617.2 tok/s</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">48.7ms (2,627)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#047857"><strong>~1,258 tok/s</strong></td></tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>192</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">261.6ms (733.9)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">178.8ms (1,074)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">221.1ms (868.5)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">868.5 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">62.4ms (3,077)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#047857"><strong>~1,664 tok/s</strong></td></tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>256</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">343.7ms (744.8)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">343.0ms (746.4)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">225.6ms (1,135)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">1,135 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">67.0ms (3,822)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#047857"><strong>~2,134 tok/s</strong></td></tr>
+    <tr><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>384</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">506.4ms (758.3)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">402.7ms (953.5)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">246.5ms (1,558)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">1,558 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">87.8ms (4,373)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#047857"><strong>~2,727 tok/s</strong></td></tr>
+    <tr style="background:#ecfdf5"><td style="padding:5px 6px;border:1px solid #e4e7ec"><strong>512</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">668.8ms (765.6)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">599.5ms (854.1)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">277.9ms (1,842)</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec">1,842 tok/s</td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec"><strong>119.3ms (4,293)</strong></td><td style="text-align:right;padding:5px 6px;border:1px solid #e4e7ec;color:#047857"><strong>~2,972 tok/s</strong></td></tr>
+  </table>
+  <p style="font-size:11.5px;color:#697586;margin:-8px 0 14px">※括弧内は tok/s。A100 最適化試算は <code>k_dequant</code> のコアレスド化（158.7 → ~53 ms）と最適閾値切替のみの保守的試算（<code>k_gemm</code> の <code>ldmatrix</code>/マルチスラブ化を加えれば n=64〜128 も 2,000+ tok/s 圏内）。</p>
+
+  <!-- Section 4: Microarchitectural Root Causes -->
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">4. 3つのボトルネックの根本原因と改善ロードマップ</h2>
+  <table style="border-collapse:collapse;width:100%;font-size:13px;margin-bottom:14px">
+    <tr style="background:#f2f4f7">
+      <th style="text-align:left;padding:7px 8px;border:1px solid #e4e7ec;width:6%">優先</th>
+      <th style="text-align:left;padding:7px 8px;border:1px solid #e4e7ec;width:24%">対象と原因</th>
+      <th style="text-align:left;padding:7px 8px;border:1px solid #e4e7ec;width:44%">技術的詳細と改善策</th>
+      <th style="text-align:left;padding:7px 8px;border:1px solid #e4e7ec;width:26%">期待効果（A100 / GX10）</th>
+    </tr>
+    <tr>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec;text-align:center;font-weight:700;color:#dc2626">P0</td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec"><strong><code>k_dequant</code> の非連続書込</strong><br><span style="font-size:11.5px;color:#64748b">glimmer_i4.cu:81</span></td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec">現状は 1 warp が 16 行に分散した 32-bit (<code>bf16x2</code>) ストアを連打（1行あたり 16 B しか連続せず 8x セクタ増幅）＋<code>scale</code>/<code>zero</code> をループ内で 16 回再ロード。共有メモリ上で 16×64 ブロックを転置し、128-bit (<code>uint4</code>) 連続書込へ変更。</td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec"><strong>A100:</strong> 159→~53ms (3x)<br>n=512: <strong>1,842→~2,970 tok/s (+61%)</strong><br><strong>GX10:</strong> 大バッチ prefill も高速化</td>
+    </tr>
+    <tr>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec;text-align:center;font-weight:700;color:#d97706">P1</td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec"><strong>A100 閾値 &amp; n=64 構成</strong><br><span style="font-size:11.5px;color:#64748b">glimmer_gpu.cu / i4.cu</span></td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec">① A100 の <code>i4_dequant_threshold</code> を P0 後の実測クロスオーバー（現状 192、P0 後 128）に更新し n=128 の崖を解消。<br>② A100 の n=64 を <code>&lt;2,8,4,1,2&gt;</code> (57.0ms) → <code>&lt;4,8,2,1,2&gt;</code> (実測 <strong>52.9ms</strong>, SMEM 半減) へ変更。</td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec"><strong>A100 n=64:</strong> +7.7% (1,210 tok/s)<br><strong>A100 n=128:</strong> 崖解消 (+78%〜+104%)</td>
+    </tr>
+    <tr>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec;text-align:center;font-weight:700;color:#2563eb">P2</td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec"><strong><code>k_gemm</code> の <code>ldmatrix</code> &amp; 1-warp 2スラブ化</strong><br><span style="font-size:11.5px;color:#64748b">glimmer_i4.cu:133</span></td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec">現状 n=64 は 1 warp=16行 のため各 warp が活性化 <code>xb</code> を独立に <code>LDS.32</code>×2/MMA で再ロードし、121 regs で占有率 25%。<code>ldmatrix.sync.aligned.m8n8.x4</code> 導入＋1 warp=32×32（または 2スラブ共有）で活性化ロード半減・レジスタ削減・3段パイプライン化。</td>
+      <td style="padding:7px 8px;border:1px solid #e4e7ec"><strong>A100 n=64:</strong> 57→<strong>~25〜30ms (2,100〜2,500 tok/s)</strong><br><strong>GX10 n=64:</strong> さらに +20〜30% 期待</td>
+    </tr>
+  </table>
+
+  <!-- Section 5: Next Action -->
+  <h2 style="font-size:16px;border-left:4px solid #f59e0b;padding-left:8px;margin:18px 0 8px">5. 次のアクション案（ご判断をお願いします）</h2>
+  <ol style="margin:0 0 12px;padding-left:20px;font-size:13.5px">
+    <li><strong>案A（即効・低リスク）:</strong> まず <strong>P0（<code>k_dequant</code> コアレスド化）＋ P1（A100 閾値 &amp; <code>&lt;4,8,2,1,2&gt;</code>）</strong>を実装し、A100 と GX10 両実機で再計測・commit/push する（推定作業 15〜20 分、n=512 で ~3,000 tok/s 達成見込み）。</li>
+    <li><strong>案B（徹底最適化）:</strong> 案A に加えて <strong>P2（<code>k_gemm</code> の <code>ldmatrix</code> 化＋マルチスラブ化）</strong>まで踏み込み、n=64 自体を 2,000+ tok/s 級へ引き上げる（推定作業 40〜60 分）。</li>
+  </ol>
+  <p style="font-size:12px;color:#697586">このメールに返信すると、このセッション（駿 / tmux %225）にそのまま届きます。</p>
+</div>
+</body>
+</html>

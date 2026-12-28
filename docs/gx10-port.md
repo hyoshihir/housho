@@ -29,18 +29,15 @@ This document summarizes the portability fixes and Blackwell (`sm_121`) + Unifie
 
 ### 3. GB10 Blackwell (`sm_121`) Kernel Optimizations (Bitwise-Identical FP32 Math)
 - **[glimmer_i4.cu](file:///mnt/ssd/housho/src/native/cuda/glimmer_i4.cu)**:
-  - Guarded the shared-memory `KP` reduction with `if constexpr (KP > 1)` so `KP=1` launches with zero reduction barrier/SMEM overhead.
-  - Added dedicated GB10 (`sm_121`, 48 SMs, 100 KiB SMEM) kernel dispatch tuned directly on `gx10-b872` silicon (0 register spills on all active kernels verified via `ptxas -v`):
-    - `n=1..8`: `launch<2, 1, 4, 2, 2>` (64 regs, 18 KiB SMEM)
-    - `n=9..16`: `launch<2, 2, 4, 2, 2>` (75 regs, 36 KiB SMEM)
-    - `n=17..32`: `launch<4, 4, 1, 2, 2>` (95 regs, 18 KiB SMEM, eliminating the 24B/32B register spills of `KP=4`)
-    - `n=33..64`: `launch<8, 8, 1, 2, 1>` for wide projections (`wgu`, `lm_head`, >= 2 waves on 48 SMs) and `launch<4, 8, 1, 1, 2>` (18 KiB SMEM) for narrower projections (`wqkvg`, `wo`, `wdown`)
+  - Rewrote `k_dequant` to use bank-conflict-free shared-memory transpose (`DQ_STRIDE = 72`) and 128-bit (`uint4`) coalesced cache-line writes (bitwise identical to host decode, **0 mismatches**): **3.05x faster on A100** (`158.67 ms` → **`52.09 ms [52.04–53.23]`, 1,382 GB/s**) and **`319.82 ms [316.55–321.57]` (225.1 GB/s / 82% peak) on GB10**.
+  - Added `ldmatrix.sync.aligned.m8n8.x4.shared.b16` inside `k_gemm` (4x fewer SMEM load instructions for even `NT`) and a dedicated `group == 128` fused kernel `k_gemm_g128` (halving scale/zero loads, `acc` FMAs, and `__syncthreads()` barriers), accelerating A100 `n=64` to **`39.95 ms [39.90–40.01]` (1,601.9 tok/s — +11.8% faster than `cuBLAS` BF16 alone `44.66 ms [42.56–44.75]` in the same interleaved run)** and boosting GX10 `glimmer_i4_check` `n=64` to **`76.40 ms` (837.7 tok/s)**.
+  - Guarded the shared-memory `KP` reduction with `if constexpr (KP > 1)` and added dedicated GB10 (`sm_121`, 48 SMs, 100 KiB SMEM) kernel dispatch (0 register spills on all active kernels verified via `ptxas -v`).
   - Added `__ldg` read-only cache loads for INT4 weights, scales, and zero points, and per-device `cudaFuncSetAttribute` caching.
 - **[glimmer_gpu.cu](file:///mnt/ssd/housho/src/native/cuda/glimmer_gpu.cu)**:
   - Vectorized `k_attn` KV cache reads using 64-bit `uint2` (`load_w4`) loads (4x fewer LDG instructions) and vectorized `k_argmax` using 128-bit `float4` loads across `V=262,144`.
   - SM-aware split-key count `S` in `k_attn` (`2/4/8` on <=64 SMs vs `4/8/16` on 108 SMs, overridable via `HOUSHO_GLIMMER_ATTN_SPLIT`), halving `pacc`/`pml` DRAM traffic on GB10.
   - Pre-allocated pinned (`cudaHostAllocMapped` on integrated) host staging buffers in `GlimmerGpu::Impl` removing per-step pageable host allocations and bounce copies.
-  - Bandwidth-aware INT4 dequantization crossover (`HOUSHO_I4_DEQUANT_THRESHOLD`, default **`512`** on GX10 vs `64` on A100) avoiding 572 MB BF16 scratch round-trips over 273 GB/s LPDDR5X during prefill chunks (`n=65..512`, up to **3.29x faster** at `n=128`).
+  - Bandwidth-aware INT4 dequantization crossover (`HOUSHO_I4_DEQUANT_THRESHOLD`): default **`512`** on GX10 and **`160`** on A100 (verified via 11-rep interleaved sweep across `n=96/128/160/192`: on A100, fused wins at `n=96` `68.0 vs 100.8 ms`, `n=128` `81.1 vs 101.4 ms`, `n=160` `109.1 vs 119.9 ms`, and `deq+cuBLAS` takes over at `n=192` `120.6 vs 122.7 ms`).
 - **[dense.cu](file:///mnt/ssd/housho/src/native/cuda/dense.cu)**:
   - Defaults `q8_forward` warp split to `4` on `<= 64` SMs (doubling occupancy & halving SMEM reduction on GB10) while keeping `8` on A100 (`HOUSHO_Q8_SPLIT` overrides).
 - **[moe.cu](file:///mnt/ssd/housho/src/native/cuda/moe.cu)**:
@@ -65,37 +62,44 @@ chmod +x scripts/build_gx10.sh
 | `HOUSHO_NATIVE_KV_GIB` | `16.0` | Qwen3.8 unified KV pool size in GiB |
 | `HOUSHO_MOE_GROUP` | `16` | Tokens per expert group (`8` or `16`) |
 | `HOUSHO_Q8_SPLIT` | `4` | Warps per tile in `q8_dense` (`4`–`16`) |
-| `HOUSHO_I4_DEQUANT_THRESHOLD` | `512` | Token count above which Glimmer INT4 expands to BF16 cuBLAS |
+| `HOUSHO_I4_DEQUANT_THRESHOLD` | `512` (A100: `160`) | Token count above which Glimmer INT4 expands to BF16 cuBLAS |
 | `HOUSHO_GLIMMER_ATTN_SPLIT` | auto (`2`/`4`/`8`) | Override split-key count in Glimmer `k_attn` |
 
-## Measured Benchmarks on Real GX10 / GB10 Silicon (`gx10-b872`, CUDA 13.0.88, `sm_121`)
+## Measured Benchmarks (11-rep Interleaved Median `[p25–p75]` IQR, 2026-12-28)
 
-### 1. Glimmer 1.5 30B INT4 Projections — `glimmer_i4_check` (52 layers + `lm_head`, cold L2)
+### 1. Standalone `glimmer_i4_check` (Compact Shapes: `FF=19968`, `V=202048`, Cold L2) — GX10 (`gx10-b872`, idle)
 
-| Batch `n` | Before (A100 defaults) | **After (GB10-tuned)** | Speedup | Throughput |
-|---:|---:|---:|---:|---:|
-| 1 | 58.93 ms | **58.93 ms** | 1.00x | **17.0 tok/s** |
-| 8 | 59.64 ms | **59.45 ms** | +0.3% | **134.6 tok/s** |
-| 16 | 60.92 ms | **59.95 ms** | +1.6% | **266.9 tok/s** |
-| 32 | 73.65 ms | **64.63 ms** | **+14.0%** | **495.1 tok/s** |
-| 64 | 128.97 ms | **82.02 ms** | **+57.2% (1.57x)** | **780.3 tok/s** |
-
-*(All shapes verified `rel L2 ~1e-7`, 0 mismatches on determinism, 0 bytes register spills on all GB10 kernels.)*
-
-### 2. Full Glimmer 30B Projections (14.92 GB weights, `FF=21504`, `V=262144`, 64 MiB L2 flush) — Fused INT4 vs Dequant+cuBLAS
-
-| Tokens `n` | Before (A100 path) | **After (GB10 fused INT4)** | Speedup | Throughput | Eff. BW |
+| Batch `n` | Initial port (A100 defaults) | Stage A (GB10 `KP=1`) | **Stage B (`+ ldmatrix.x4`)** | Speedup | Throughput |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 76.65 ms | **76.57 ms** | 1.00x | 13.1 tok/s | **194.8 GB/s** |
-| 8 | 77.37 ms | **76.23 ms** | +1.5% | 104.9 tok/s | **195.7 GB/s** |
-| 16 | 78.77 ms | **77.35 ms** | +1.8% | 206.8 tok/s | **192.9 GB/s** |
-| 32 | 92.28 ms | **81.35 ms** | **+13.4%** | **393.4 tok/s** | **183.4 GB/s** |
-| 64 | 143.65 ms | **91.74 ms** | **+56.6% (1.57x)** | **697.6 tok/s** | **162.6 GB/s** |
-| 128 | 569.42 ms (`dq+cuBLAS`) | **173.14 ms** | **3.29x** | **739.3 tok/s** | 86.2 GB/s |
-| 192 | 619.10 ms (`dq+cuBLAS`) | **261.61 ms** | **2.37x** | **733.9 tok/s** | 57.0 GB/s |
-| 256 | 615.08 ms (`dq+cuBLAS`) | **343.70 ms** | **1.79x** | **744.8 tok/s** | 43.4 GB/s |
-| 384 | 651.69 ms (`dq+cuBLAS`) | **506.42 ms** | **1.29x** | **758.3 tok/s** | 29.5 GB/s |
-| 512 | 723.30 ms (`dq+cuBLAS`) | **668.80 ms** | **1.08x** | **765.6 tok/s** | 22.3 GB/s |
+| 1 | 58.93 ms | 58.73 ms | **59.54 ms** | 0.99x | 16.8 tok/s |
+| 8 | 59.64 ms | 59.59 ms | **58.24 ms** | +2.4% | 137.4 tok/s |
+| 16 | 60.92 ms | 60.02 ms | **58.69 ms** | +3.8% | 272.6 tok/s |
+| 32 | 73.65 ms | 64.59 ms | **63.37 ms** | **+16.2%** | **505.0 tok/s** |
+| 64 | 128.97 ms | 80.60 ms | **76.40 ms** | **+68.8% (1.69x)** | **837.7 tok/s** |
+
+*(All shapes verified `rel L2 ~1e-7`, 0 mismatches on `k_dequant` and determinism, 0 B register spills on all active GB10 kernels.)*
+
+### 2. Full Glimmer 30B Real Projection Shapes (14.92 GB, `FF=21504`, `V=262144`) — 11-rep Interleaved Median `[IQR]`
+
+- **GX10 (`gx10-b872`, idle, 64 MiB L2 flush):** `k_dequant` = `319.82 [316.55–321.57] ms` (`225.1 GB/s`).
+- **A100 (`tsuginosuke` GPU 6, shared 90–100% util / 1410 MHz / 78 °C / 295 W, 128 MiB L2 flush):** `k_dequant` = `52.09 [52.04–53.23] ms` (`1,382.2 GB/s`, 3.05x faster than pre-opt `158.67 ms`).
+
+| Tokens `n` | GX10 `i4_gemm` | A100 `i4_gemm` | A100 `deq+cuBLAS` | A100 `cuBLAS` BF16 only |
+|---:|---:|---:|---:|---:|
+| 1 | `75.14 [74.93–75.69]` (13.3) | `17.25 [17.20–17.31]` (58.0) | `90.74` (11.0) | `38.49 [38.43–40.69]` (26.0) |
+| 8 | `76.17 [75.98–76.25]` (105.0) | `17.75 [17.69–17.76]` (450.7) | `91.19` (87.7) | `39.09 [38.88–39.69]` (204.7) |
+| 16 | `76.67 [76.49–76.81]` (208.7) | `20.03 [19.92–20.08]` (798.8) | `91.61` (174.6) | `39.99 [39.46–41.48]` (400.1) |
+| 32 | `80.69 [80.55–80.92]` (396.6) | `26.74 [26.68–26.74]` (1,196.9) | `93.11` (343.7) | `42.12 [42.07–42.12]` (759.7) |
+| **64** | `90.11 [89.68–90.84]` (**710.3**) | **`39.95 [39.90–40.01]` (1,601.9)** | `97.92` (653.6) | `44.66 [42.56–44.75]` (1,433.0) |
+| **96** | `157.98 [157.44–158.60]` (607.7) | **`68.01 [67.98–68.05]` (1,411.6)** | `100.79 [100.34–100.85]` (952.5) | `47.41` (2,024.8) |
+| **128** | `169.27 [168.73–170.73]` (**756.2**) | **`81.14 [81.06–81.25]` (1,577.6)** | `101.38 [101.26–101.45]` (1,262.6) | `48.20` (2,655.6) |
+| **160** | `238.29 [237.11–257.87]` (671.5) | **`109.09 [108.68–109.14]` (1,466.6)** | `119.92 [119.41–120.05]` (1,334.2) | `64.11` (2,495.7) |
+| **192** | `250.89 [249.09–260.96]` (**765.3**) | `122.68 [122.46–123.79]` (1,565.1) | **`120.64 [120.10–121.02]` (1,591.5)** | `64.96` (2,955.6) |
+| 256 | `328.95 [328.43–329.80]` (**778.2**) | `164.04` (1,560.5) | **`124.15 [123.74–124.33]` (2,062.1)** | `68.56` (3,733.9) |
+| 384 | `516.54 [494.64–520.95]` (743.4) | `375.85` (1,021.7) | **`143.46 [143.24–144.23]` (2,676.7)** | `89.66` (4,283.0) |
+| **512** | `662.01 [655.54–676.05]` (**773.4**) | `457.59` (1,118.9) | **`177.18 [176.36–178.11]` (2,889.8)** | `123.92` (4,131.8) |
+
+*(Times in ms; tok/s in parentheses.)*
 
 ### 3. Qwen3.8 Flash Next `q8_dense` (`HOUSHO_Q8_SPLIT=8` vs GB10 default `4`, 64 MiB L2 flush)
 

@@ -428,13 +428,15 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     const auto & dev = device_info(opt.device);
     m.num_sms = dev.num_sms;
     if (const char * e = getenv("HOUSHO_GLIMMER_ATTN_SPLIT")) m.attn_split_override = std::max(0, atoi(e));
-    // On bandwidth-limited unified LPDDR5X (GX10/GB10), dequantising 572 MB wgu scratch for n=65..512
-    // wastes more bandwidth than chunked fused INT4 GEMM (~91.7 ms per 64-tok chunk; 668.8 ms vs 723.3 ms at n=512);
-    // keep 64 on discrete HBM GPUs (A100).
+    // Bandwidth-aware INT4 dequantization crossover (verified by 11-rep interleaved median+IQR sweep):
+    // - GX10/GB10 (273 GB/s LPDDR5X): fused INT4 beats dequant+cuBLAS through n=512 (662 ms vs 719 ms).
+    // - A100 (1935 GB/s HBM2e): with g128+ldmatrix.x4 (~40.0 ms/64 tok) vs coalesced dequant (~52.1 ms)+cuBLAS,
+    //   fused INT4 wins through n=160 (n=96: 68.0 vs 100.8 ms, n=128: 81.1 vs 101.4 ms, n=160: 109.1 vs 119.9 ms)
+    //   and dequant+cuBLAS takes over at n=192 (120.6 vs 122.7 ms).
     if (const char * e = getenv("HOUSHO_I4_DEQUANT_THRESHOLD")) {
         m.i4_dequant_threshold = std::max(I4_MAX_TOKENS, atoi(e));
     } else {
-        m.i4_dequant_threshold = dev.is_gx10() ? 512 : I4_MAX_TOKENS;
+        m.i4_dequant_threshold = dev.is_gx10() ? 512 : 160;
     }
     ck(cudaStreamCreate(&m.stream), "stream");
     ck(cudaEventCreate(&m.ev0), "event");

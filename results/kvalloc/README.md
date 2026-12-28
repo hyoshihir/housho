@@ -170,13 +170,13 @@ Pending (slots `510` - `542`). Nothing is claimed until measured.
 |---|---:|---:|---:|---|
 | Global pool: 20,860 pages x 851,968 B | 16,948.8 | 16,948.8 | | ARITHMETIC from the logged pool sizes |
 | Local pool: 696 pages x 2,555,904 B | 1,696.5 | 1,696.5 | | ARITHMETIC from the logged pool sizes |
-| arena: 20,164 chunks x 2,555,904 B | | | 49,149.5 | ARITHMETIC from the logged arena size |
+| arena: 20,164 chunks x 2,555,904 B | | | 49,149.8 | ARITHMETIC from the logged arena size |
 | on the card before the process starts | 427 | 427 | 427 | MEASURED-GPU (sampler, idle) |
-| weights + workspace + CUDA context, not separated in these logs | 14,694.7 | 14,694.7 | 14,690.5 | remainder |
+| weights + workspace + CUDA context, not separated in these logs | 14,694.8 | 14,694.8 | 14,690.3 | remainder |
 | sampler's peak `memory.used` | 33,767 | 33,767 | 64,267 | MEASURED-GPU, same in 3 repetitions |
 
-Dynamic minus fixed: 30,500 MiB measured; arena minus the two fixed pools 30,504.2 MiB (ARITHMETIC); remainder
--4.2 MiB (0.014 %; page tables of the fixed pools and allocation granularity are candidates, not established).
+Dynamic minus fixed: 30,500 MiB measured; arena minus the two fixed pools 30,504.5 MiB (ARITHMETIC); remainder
+-4.5 MiB (0.015 %; page tables of the fixed pools and allocation granularity are candidates, not established).
 The difference is explained by "arena = whole budget, fixed Global pool capped at what the slots can reference":
 the declared mix does not change the capped pools (696 / 20,860 in both fixed arms). Cross-checks: gate cells
 35,599 - 22,191 = 13,408 MiB measured against 13,414 arithmetic; known workload at 48 GiB, where the fixed split

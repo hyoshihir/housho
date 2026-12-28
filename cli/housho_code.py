@@ -353,6 +353,7 @@ def main(argv=None) -> int:
     ap.add_argument("-c", "--continue", dest="cont", action="store_true", help="continue the latest session of this directory")
     ap.add_argument("-r", "--resume", nargs="?", const="", default=None, metavar="SESSION", help="resume a session (no argument: pick from a list)")
     ap.add_argument("--list-sessions", action="store_true")
+    ap.add_argument("--import-all", type=int, metavar="DAYS", default=None, help="store the Claude Code / Codex / Antigravity sessions of the last DAYS days as housho-code sessions (no model needed), then exit")
     ap.add_argument("--all", action="store_true", help="with --list-sessions: every directory")
     ap.add_argument("--dangerously-skip-permissions", action="store_true", help="never ask before running a tool")
     ap.add_argument("--permission-mode", choices=["default", "acceptEdits", "plan", "bypassPermissions"], default="default")
@@ -363,8 +364,8 @@ def main(argv=None) -> int:
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--reasoning", default="low", choices=["off", "low", "medium", "high"])
-    ap.add_argument("--context-budget", type=int, default=7000, help="tokens of an imported session to carry over")
-    ap.add_argument("--ctx-limit", type=int, default=9000, help="tokens of conversation kept before the oldest part is digested (server --ctx-per-seq minus ~7,000 for prompt and tools)")
+    ap.add_argument("--context-budget", type=int, default=int(os.environ.get("HOUSHO_IMPORT_BUDGET", "60000")), help="tokens of an imported session to carry over")
+    ap.add_argument("--ctx-limit", type=int, default=int(os.environ.get("HOUSHO_CTX_LIMIT", "900000")), help="tokens of conversation kept before the oldest part is digested (the server holds up to 1,048,576 per conversation when started with scripts/run_llm.sh of zelpm-home; lower it for a server with a smaller --ctx-per-seq)")
     ap.add_argument("--no-escalate", action="store_true", help="do not offer the escalate tool (agy)")
     ap.add_argument("--dry-run-import", action="store_true", help="print what -r would carry over and exit")
     a = ap.parse_args(argv)
@@ -372,6 +373,20 @@ def main(argv=None) -> int:
 
     if a.list_sessions:
         show_sessions(all_sessions(None if a.all else a.cwd, 40))
+        return 0
+
+    if a.import_all is not None:
+        have = {m.get("imported_from") for m in (load_own(p)[0] for p in globmod.glob(os.path.join(SESS_DIR, "*.jsonl")))}
+        n = skipped = 0
+        for s in S.list_sessions(limit=10**6):
+            if time.time() - s.mtime > a.import_all * 86400 or not s.messages:
+                continue
+            if s.ref() in have:
+                skipped += 1
+                continue
+            save(uuid.uuid4().hex, {"cwd": s.cwd or a.cwd, "created": s.mtime, "imported_from": s.ref(), "title": s.title}, S.handoff(s, a.context_budget))
+            n += 1
+        print(f"imported {n} sessions ({skipped} were already there) into {SESS_DIR}")
         return 0
 
     mode = "bypassPermissions" if a.dangerously_skip_permissions else a.permission_mode

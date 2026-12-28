@@ -24,11 +24,12 @@ Server: `--url` or `$HOUSHO_URL` (default `http://127.0.0.1:8400`). Our own sess
 | Antigravity | `~/.gemini/antigravity-cli/conversations/*.db` (`$ANTIGRAVITY_HOME`) | SQLite; every step is a protobuf blob that `sessions.py` decodes without a schema (step 14 user, 15 model, 132 tool result) |
 
 `-r <session>` reads the session, turns tool calls and results into text (the model need not know the other agent's tool
-names), fits it into `--context-budget` tokens (default 7,000: the newest turns word for word, the older ones as a digest of
+names), fits it into `--context-budget` tokens (default 60,000, `$HOUSHO_IMPORT_BUDGET`: the newest turns word for word, the older ones as a digest of
 requests, answers, touched files and commands) and continues it under a new id. The original is never changed. It also
 starts in the directory where that agent worked. `--dry-run-import` prints what would be carried over.
-The server's `--ctx-per-seq` bounds the conversation: with 16,384, about 7,000 tokens go to the system prompt and tools;
-during a run `--ctx-limit` (default 9,000) makes the oldest part a digest in the same way.
+The server's `--ctx-per-seq` bounds the conversation. Muse Glimmer supports 1,048,576 tokens; see "1M-token contexts" below.
+During a run `--ctx-limit` (default 900,000, `$HOUSHO_CTX_LIMIT`) makes the oldest part a digest in the same way; set it to the
+server's `--ctx-per-seq` minus ~10,000 (16,384 server: 6,000).
 
 ## Escalation to agy
 
@@ -48,3 +49,12 @@ refused without one, unless:
 
 Tests: `python3 -m pytest tests/test_cli_sessions.py` (synthetic sessions of the three agents, hand-over budget, tools,
 permissions, resume flow; no server needed).
+
+## 1M-token contexts
+
+The model's own limit is 1,048,576 tokens. Start the server with `--ctx-per-seq 1048576` and these environment variables
+(zelpm-home's `scripts/run_llm.sh` does): `HOUSHO_MUSE_KV_GLOBAL_PAGES=17000` (17,000 pages x 64 = 1.09M positions of
+global-attention K/V, about 14 GB), `HOUSHO_MUSE_KV_REF_CTX=32768` (size the window pools for many ~32k conversations),
+and **no host tier** (`HOUSHO_KV_HOST_GIB` unset: with one the server reports free room as the smaller pool and refuses prompts over ~53k).
+Since a72fb2a the sliding-window pool is no longer asked to hold the whole prompt. Measured: a 77k-token prompt, 157 s
+prefill (~490 tokens/s: attention grows with the length), the next turn 3 s from the cache, a question about the middle answered correctly.

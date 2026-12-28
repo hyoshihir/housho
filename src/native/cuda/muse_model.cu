@@ -165,7 +165,8 @@ MuseGpu::MuseGpu(const Gguf & g, const EngineOptions & o) : g_(g), c_(MuseConfig
         if (env_int("HOUSHO_MUSE_KV_SHARED") > 0 && n_local % n_global != 0) fprintf(stderr, "muse-glimmer: HOUSHO_MUSE_KV_SHARED ignored: a local page is not a whole number of global pages\n");
         if (env_int("HOUSHO_MUSE_KV_SHARED") > 0 && n_local % n_global == 0) {
             const int sub = n_local / n_global;
-            const long chunks = (long) o.kv_pages * c_.n_layer / n_local;
+            si.pages = o.kv_pages;
+            const long chunks = muse_kv_arena_chunks(si, env_int("HOUSHO_MUSE_KV_SHARED_CAP") > 0);       // _CAP=1 (default off): no more than both pools could ever reference
             const size_t kvb = (size_t) chunks * n_local * page_len * c_.kv_dim() * 2, ib = (size_t) chunks * n_local * page_len * idx_width_ * 2;
             ck(cudaMalloc(&arena_k_, kvb), "kv arena");
             ck(cudaMalloc(&arena_v_, kvb), "kv arena");

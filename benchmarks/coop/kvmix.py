@@ -31,9 +31,10 @@ ARMS = {
     "auto": ({}, ["--declare-mix"]),
     "auto_stale": ({"HOUSHO_MUSE_KV_SPLIT_AUTO": "2048:48"}, []),      # scenario shift: the mix of its first wave only
     "dynamic": ({"HOUSHO_MUSE_KV_SHARED": "1"}, []),
+    "dynamic_cap": ({"HOUSHO_MUSE_KV_SHARED": "1", "HOUSHO_MUSE_KV_SHARED_CAP": "1"}, []),      # arena no larger than both pools could reference
     "dynamic_affinity": ({"HOUSHO_MUSE_KV_SHARED": "1", "HOUSHO_MUSE_KV_SHARED_AFFINITY": "1"}, []),
 }
-SWITCHES = ["HOUSHO_MUSE_KV_REF_CTX", "HOUSHO_MUSE_KV_SPLIT_SURPLUS", "HOUSHO_MUSE_KV_SPLIT_AUTO", "HOUSHO_MUSE_KV_SHARED", "HOUSHO_MUSE_KV_SHARED_AFFINITY", "HOUSHO_KV_HOST_GIB"]
+SWITCHES = ["HOUSHO_MUSE_KV_SHARED_CAP", "HOUSHO_MUSE_KV_REF_CTX", "HOUSHO_MUSE_KV_SPLIT_SURPLUS", "HOUSHO_MUSE_KV_SPLIT_AUTO", "HOUSHO_MUSE_KV_SHARED", "HOUSHO_MUSE_KV_SHARED_AFFINITY", "HOUSHO_KV_HOST_GIB"]
 
 
 def sweep(argv):
@@ -41,7 +42,7 @@ def sweep(argv):
     opt = dict(zip(argv[3::2], argv[4::2]))
     budgets = opt.get("--budgets", "8,12,16,24,32,48").split(",")
     scen = opt.get("--scenarios", "many_short,few_long,shift").split(",")
-    arms = opt.get("--arms", ",".join(a for a in ARMS if a != "auto_stale")).split(",")
+    arms = opt.get("--arms", ",".join(a for a in ARMS if a not in ("auto_stale", "dynamic_cap"))).split(",")
     reps = int(opt.get("--reps", "1"))
     host = opt.get("--host-gib", "")
     material = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "material.txt")
@@ -66,7 +67,7 @@ def sweep(argv):
 
 COLS = ["engine", "scenario", "arm", "budget_gib", "host_tier_gib", "rep", "contexts", "completed", "refused", "refused_kv_full", "steps_refused_global_only", "steps_refused_local_only", "steps_refused_both",
         "generated_tokens", "generated_tok_s_wall", "wall_s", "ttft_p95_s", "wait_mean_s", "wait_p95_s", "mem_defers", "prompt_rows",
-        "global_kv_in_use_max_gb", "local_kv_in_use_max_gb", "total_kv_in_use_max_gb", "reserved_vram_peak_mib", "global_capacity_pages", "local_capacity_pages",
+        "global_kv_in_use_max_gb", "local_kv_in_use_max_gb", "total_kv_in_use_max_gb", "reserved_vram_peak_mib", "global_capacity_pages", "local_capacity_pages", "kv_reserved_arithmetic_gb",
         "frag_global_holes_max_share", "frag_global_hole_pages_max", "evicted_to_host_gb", "kv_mgmt_s", "arena_allocator_s", "sched_plan_s", "chunks_moved_to_global", "chunks_moved_to_local",
         "gpu_temp_start_c", "gpu_temp_min_c", "gpu_temp_max_c", "gpu_clock_mean_mhz", "gpu_clock_min_mhz", "gpu_power_mean_w", "replies_hash", "file"]
 
@@ -100,6 +101,9 @@ def row_of(path):
         r["kv_mgmt_s"] = "%.4f" % kv.get("kv_mgmt_s", 0)
         if not a:
             r["global_capacity_pages"], r["local_capacity_pages"] = g["pages_total"], l["pages_total"]
+            r["kv_reserved_arithmetic_gb"] = "%.3f" % ((g["pages_total"] * g["page_bytes"] + l["pages_total"] * l["page_bytes"]) / 1e9)      # pool sizes x page bytes: arithmetic, not memory.used
+        else:
+            r["kv_reserved_arithmetic_gb"] = "%.3f" % (a["chunks"] * a["chunk_bytes"] / 1e9)
     if a:
         r["frag_global_holes_max_share"], r["frag_global_hole_pages_max"] = "%.4f" % a["global_frag_max"], a["global_hole_pages_max"]
         r["arena_allocator_s"], r["chunks_moved_to_global"], r["chunks_moved_to_local"] = "%.4f" % a["allocator_s"], a["moved_to_global"], a["moved_to_local"]

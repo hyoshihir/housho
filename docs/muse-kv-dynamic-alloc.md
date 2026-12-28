@@ -89,6 +89,16 @@ the fixed path's wherever both complete (pass rule in `benchmarks/coop/PROTOCOL-
   pages in use and Local was refused 9,505 of 16,466 steps (MEASURED-CPU, `kv_arena_test --host 1 --affinity 1`,
   seed 3). The fix is that holes are always used before the pool grows; affinity only orders the free pages.
 
+* **Arena size.** The fixed split never allocates more than its pools could reference (`max_positions` per slot);
+  the first arena took the whole budget: few_long at 48 GiB, reserved VRAM 64,267 MiB against 33,767 MiB
+  (MEASURED-GPU) with the same 4.44 GB of K/V in use. `HOUSHO_MUSE_KV_SHARED_CAP=1` (default off, `kv_arena.h`
+  `muse_kv_arena_chunks`): chunks = min(budget, ceil(Gcap / 3) + Lcap), the two caps of the fixed split. Safe
+  because the Global pool grows only when every page it holds is in use, so it never holds more than
+  ceil(peak in use / 3) chunks. CPU: all slots at maximum length fit with 0 refused steps (negative control with
+  fewer chunks refuses); few_long at 48 GiB 19.553 GB of pools against 51.537 (ARITHMETIC; fixed 19.551). Not yet
+  measured on the GPU. With the host tier a page is not free until its event completes, so a transient shortfall
+  the uncapped arena would not have is possible in principle (0 in the CPU test at event lag 0 - 3).
+
 ## 5. What was prototyped first, and why
 
 1. **Scheme 1** first: sizes only, no new state, and it answers "is knowing the mix at start enough?".

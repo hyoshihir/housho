@@ -1,0 +1,46 @@
+engine,driver,step_ms,process,completed,contexts,wave1_completed,steps,steps_refused_local_only,wave2_minus_wave1_s
+cpu,"first (5 ms polling, 27bd9e1)",0,1,33,94,51,592,16533,0.01
+cpu,"first (5 ms polling, 27bd9e1)",0,2,36,94,48 49 50 51,718,14363,0.53
+cpu,"first (5 ms polling, 27bd9e1)",0,3,36,94,48 49 50 51,717,14383,0.48
+cpu,"first (5 ms polling, 27bd9e1)",1,1,32,94,,460,14452,0.01
+cpu,"first (5 ms polling, 27bd9e1)",1,2,36,94,48 49 50 51,715,14408,0.93
+cpu,"first (5 ms polling, 27bd9e1)",1,3,36,94,48 49 50 51,710,14221,0.93
+cpu,"first (5 ms polling, 27bd9e1)",3,1,36,94,48 49 50 51,712,14321,1.25
+cpu,"first (5 ms polling, 27bd9e1)",3,2,33,94,51,589,17967,0.01
+cpu,"first (5 ms polling, 27bd9e1)",3,3,33,94,51,588,17932,0.01
+cpu,"first (5 ms polling, 27bd9e1)",10,1,33,94,51,587,17926,0.01
+cpu,"first (5 ms polling, 27bd9e1)",10,2,33,94,51,587,17926,0.01
+cpu,"first (5 ms polling, 27bd9e1)",10,3,33,94,51,586,17893,0.01
+cpu,"first (5 ms polling, 27bd9e1)",30,1,33,94,51,587,17926,0.01
+cpu,"first (5 ms polling, 27bd9e1)",30,2,33,94,51,590,18034,0.01
+cpu,"first (5 ms polling, 27bd9e1)",30,3,33,94,51,586,17893,0.01
+cpu,"first (5 ms polling, 27bd9e1)",100,1,34,94,50 51,610,18797,0.01
+cpu,"first (5 ms polling, 27bd9e1)",100,2,33,94,51,588,17957,0.01
+cpu,"first (5 ms polling, 27bd9e1)",100,3,33,94,51,586,17893,0.01
+cpu,"first (5 ms polling, 27bd9e1)",300,1,33,94,51,590,18058,0.01
+cpu,"first (5 ms polling, 27bd9e1)",300,2,33,94,51,590,18035,0.01
+cpu,"first (5 ms polling, 27bd9e1)",300,3,33,94,51,586,17895,0.01
+cpu,step-indexed (d548917),0,1,36,94,48 49 50 51,716,14454,0.41
+cpu,step-indexed (d548917),0,2,36,94,48 49 50 51,716,14454,0.40
+cpu,step-indexed (d548917),0,3,36,94,48 49 50 51,716,14454,0.33
+cpu,step-indexed (d548917),1,1,36,94,48 49 50 51,716,14454,0.78
+cpu,step-indexed (d548917),1,2,36,94,48 49 50 51,716,14454,0.78
+cpu,step-indexed (d548917),1,3,36,94,48 49 50 51,716,14454,0.76
+cpu,step-indexed (d548917),3,1,36,94,48 49 50 51,716,14454,1.14
+cpu,step-indexed (d548917),3,2,36,94,48 49 50 51,716,14454,1.14
+cpu,step-indexed (d548917),3,3,36,94,48 49 50 51,716,14454,1.12
+cpu,step-indexed (d548917),10,1,36,94,48 49 50 51,716,14454,2.74
+cpu,step-indexed (d548917),10,2,36,94,48 49 50 51,716,14454,2.73
+cpu,step-indexed (d548917),10,3,36,94,48 49 50 51,716,14454,2.73
+cpu,step-indexed (d548917),30,1,36,94,48 49 50 51,716,14454,7.87
+cpu,step-indexed (d548917),30,2,36,94,48 49 50 51,716,14454,7.87
+cpu,step-indexed (d548917),30,3,36,94,48 49 50 51,716,14454,7.87
+cpu,step-indexed (d548917),100,1,36,94,48 49 50 51,716,14454,25.85
+cpu,step-indexed (d548917),100,2,36,94,48 49 50 51,716,14454,25.86
+cpu,step-indexed (d548917),100,3,36,94,48 49 50 51,716,14454,25.86
+cpu,step-indexed (d548917),300,1,36,94,48 49 50 51,716,14454,77.26
+cpu,step-indexed (d548917),300,2,36,94,48 49 50 51,716,14454,77.26
+cpu,step-indexed (d548917),300,3,36,94,48 49 50 51,716,14454,77.26
+gpu,"first (5 ms polling, binary kva2)",,1,34,94,50 51,614,18941,0.01
+gpu,"first (5 ms polling, binary kva2)",,2,34,94,50 51,614,18943,0.01
+gpu,"first (5 ms polling, binary kva2)",,3,35,94,49 50 51,683,14438,253.59

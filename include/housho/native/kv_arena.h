@@ -102,6 +102,20 @@ inline bool muse_kv_split_auto(const MuseKvSplitIn & in, const MuseKvMix & mix, 
     return true;
 }
 
+// Size of the shared arena in chunks (a chunk = one Local page). Without the cap: the whole budget. With it
+// (HOUSHO_MUSE_KV_SHARED_CAP=1, default off): at most what the two pools could ever reference together, the same two
+// caps the fixed split applies (Global: every slot at its maximum length + one spare page each; Local: every slot's
+// window + a step's headroom). A budget larger than that is then not allocated, as with the fixed split.
+inline long muse_kv_arena_chunks(const MuseKvSplitIn & in, bool cap) {
+    const long sub = in.n_local / in.n_global;
+    long chunks = in.pages * (in.n_local + in.n_global) / in.n_local;
+    if (cap) {
+        const long g_cap = (long) in.n_slots * in.max_pages_seq() + in.n_slots, l_cap = (long) in.n_slots * in.lps() + in.headroom();
+        chunks = std::min(chunks, (g_cap + sub - 1) / sub + l_cap);
+    }
+    return std::max(1L, chunks);
+}
+
 // One physical allocator for both pools. A chunk is the larger page (Local); client c cuts a chunk into sub(c) pages
 // of its own (Global: 3, Local: 1). The arena only records who has which chunk; the page managers keep their pages,
 // reference counts, tiers and events exactly as with a pool of their own, and hand a chunk back only when all of its

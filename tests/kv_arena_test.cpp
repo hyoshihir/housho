@@ -255,10 +255,39 @@ int main(int argc, char ** argv) {
     CHECK(!t.threw, "shared, tight: %s", t.what.c_str());
     const Outcome w = run_schedule(seed, ops, true, chunks * 3, host_pages, affinity, false, true);
     CHECK(!w.threw, "shared, wide: %s", w.what.c_str());
+    // the arena-size cap (HOUSHO_MUSE_KV_SHARED_CAP): no more chunks than both pools could ever reference
+    MuseKvSplitIn ci;
+    ci.n_local = Pools::PL, ci.n_global = Pools::PG, ci.n_slots = 24, ci.max_positions = 600, ci.max_tokens = 60, ci.page_len = Pools::PAGE, ci.window = Pools::WINDOW;
+    ci.pages = 1L << 30;
+    const long capped = muse_kv_arena_chunks(ci, true);
+    CHECK(capped == (24L * 75 + 24 + 2) / 3 + 24L * ci.lps() + ci.headroom(), "arena cap arithmetic");
+    ci.pages = 100;
+    CHECK(muse_kv_arena_chunks(ci, true) == muse_kv_arena_chunks(ci, false) && muse_kv_arena_chunks(ci, false) == 100 * 8 / 6, "a budget below the cap must not change");
+    for (const int n_ch : {(int) capped, 700}) {   // every slot grown to its maximum length at once (4 sequences x up to 15 rows a step): the capped arena must never refuse; 700 chunks (fewer than the 744 that this needs) must, or the test tests nothing
+        Pools P(24, 600, true, n_ch, 0, false, false);
+        for (int round = 0; round < 60; ++round) {
+            for (int s0 = 0; s0 < 24; s0 += 4) {
+                std::vector<int> sq, n;
+                for (int x = s0; x < s0 + 4; ++x) { const int add = std::min(15, 600 - P.len[(size_t) x]); if (add > 0) sq.push_back(x), n.push_back(add); }
+                if (!sq.empty()) P.step(sq, n);
+            }
+        }
+        P.check();
+        bool full = true;
+        for (int x = 0; x < 24; ++x) full = full && P.len[(size_t) x] == 600;
+        std::printf("cap: %d chunks%s; all 24 slots at 600 positions: %s, %ld steps refused, global %d + local %d pages in use, %d chunks free\n", n_ch, n_ch == (int) capped ? " (the cap)" : " (negative control)", full ? "reached" : "not reached", P.refused, (int) P.g->pages_in_use(), (int) P.l->pages_in_use(), P.arena->chunks_free());
+        if (n_ch == (int) capped) CHECK(full && P.refused == 0, "the capped arena could not hold every slot at its maximum length");
+        else CHECK(!full && P.refused > 0, "negative control: an arena that is too small held everything");
+        for (int x = 0; x < 24; ++x) P.release(x);
+    }
+    const Outcome cp = run_schedule(seed, ops, true, (int) capped, host_pages, affinity, false, true);
+    CHECK(!cp.threw, "shared, capped: %s", cp.what.c_str());
     std::printf("pools (seed %llu, %d operations, host tier %s, affinity %s, event lag %s):\n", (unsigned long long) seed, ops, host ? "on" : "off", affinity ? "on" : "off", getenv("HOUSHO_SHIM_EVENT_LAG") ? getenv("HOUSHO_SHIM_EVENT_LAG") : "0");
     std::printf("  fixed  (%4d chunks' bytes): %ld steps, %ld refused, %ld rows compared\n", chunks * 3, f.steps, f.refused, f.rows);
     std::printf("  shared (%4d chunks)       : %ld steps, %ld refused, %ld rows compared, %ld chunks changed pool\n", chunks, t.steps, t.refused, t.rows, t.moved);
     std::printf("  shared (%4d chunks)       : %ld steps, %ld refused, %ld rows compared, %ld chunks changed pool\n", chunks * 3, w.steps, w.refused, w.rows, w.moved);
+    std::printf("  shared (%4ld chunks, CAP)  : %ld steps, %ld refused, %ld rows compared, %ld chunks changed pool\n", capped, cp.steps, cp.refused, cp.rows, cp.moved);
+    CHECK(cp.refused <= w.refused, "the capped arena refused a step that the arena three times its size did not");
     CHECK(t.moved > 0, "the tight arena never moved a chunk between the pools: the test did not test that");
     CHECK(w.refused <= f.refused, "the shared arena refused more steps than the fixed pools with the same bytes");
     std::printf("%s\n", fails ? "FAILED" : "ALL PASS");

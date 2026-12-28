@@ -5,7 +5,7 @@ M=/home/shi3z/models/muse/gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
 Q="nvidia-smi -i 0 --query-gpu=temperature.gpu,clocks.sm,memory.used,power.draw --format=csv,noheader"
 OUT=$S/kva/raw; mkdir -p $OUT
 export HOUSHO_NATIVE_BATCH=1024 HOUSHO_DECODE_BATCH=128
-SW="HOUSHO_MUSE_KV_REF_CTX HOUSHO_MUSE_KV_SPLIT_SURPLUS HOUSHO_MUSE_KV_SPLIT_AUTO HOUSHO_MUSE_KV_SHARED HOUSHO_MUSE_KV_SHARED_AFFINITY HOUSHO_KV_HOST_GIB HOUSHO_PREFIX_AUTO_LCP"
+SW="HOUSHO_MUSE_KV_SHARED_CAP HOUSHO_MUSE_KV_REF_CTX HOUSHO_MUSE_KV_SPLIT_SURPLUS HOUSHO_MUSE_KV_SPLIT_AUTO HOUSHO_MUSE_KV_SHARED HOUSHO_MUSE_KV_SHARED_AFFINITY HOUSHO_KV_HOST_GIB HOUSHO_PREFIX_AUTO_LCP"
 cool() { for i in $(seq 90); do t=$(nvidia-smi -i 0 --query-gpu=temperature.gpu --format=csv,noheader); [ "$t" -le 68 ] && break; sleep 10; done; echo "$1: cooled: $($Q)"; }
 # run <binary> <tag> <timeout s> <"VAR=value ..." or ""> <arguments ...>: its own process from <= 68 C, GPU sampled every 5 s
 run() {
@@ -31,6 +31,7 @@ arm() {
     auto_stale) envs="HOUSHO_MUSE_KV_SPLIT_AUTO=2048:48" ;;
     dynamic) envs="HOUSHO_MUSE_KV_SHARED=1" ;;
     dynamic_affinity) envs="HOUSHO_MUSE_KV_SHARED=1 HOUSHO_MUSE_KV_SHARED_AFFINITY=1" ;;
+    dynamic_cap) envs="HOUSHO_MUSE_KV_SHARED=1 HOUSHO_MUSE_KV_SHARED_CAP=1" ;;
   esac
   run $BIN ${sc}__${a}__b${b}__r${r} $to "HOUSHO_NATIVE_KV_GIB=$b $envs" --mode kvmix --waves "$waves" --max-tokens 128 --deadline $((to - 60)) $extra $GREEDY $EXTRA
 }

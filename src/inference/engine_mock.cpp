@@ -84,7 +84,7 @@ struct MusePages {
         void * xs = host > 0 ? (void *) 1 : nullptr, * xl = host > 0 ? (void *) 2 : nullptr;
         if (env_int("HOUSHO_MUSE_KV_SHARED") > 0) {
             const int sub = kLocal / kGlobal;
-            const long chunks = si.pages * (kLocal + kGlobal) / kLocal;
+            const long chunks = muse_kv_arena_chunks(si, env_int("HOUSHO_MUSE_KV_SHARED_CAP") > 0);
             const size_t kvb = (size_t) chunks * kLocal * kPage * kWidth * 2;
             ak = malloc(kvb), av = malloc(kvb);
             if (!ak || !av) throw std::runtime_error("mock muse pages: no memory for the arena");

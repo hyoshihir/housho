@@ -1,41 +1,98 @@
 ## event lag 0, host tier 0, affinity 0, seed 1, 120 chunks
 arena: 200,000 random calls, invariants hold; takes 39928 / 40186, chunks that changed pool 19833 / 19838, refused 19882 / 20080
+split: fixed, reference 16,384: local 4640 global 46572 pages (GPU slot 3zzbf4zd: 4,640 / 46,572)
+split: automatic, mix 2048:120,32768:8                           local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 2048:128                                   local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 65536:8                                    local   1914 global  54748 pages, 100.0 % of the budget
+split: automatic, mix 2048:112,8192:8,16384:4,32768:3,65536:1    local   4640 global  46572 pages, 100.0 % of the budget
+cap: 784 chunks (the cap); all 24 slots at 600 positions: reached, 0 steps refused, global 1800 + local 120 pages in use, 64 chunks free
+cap: 700 chunks (negative control); all 24 slots at 600 positions: not reached, 143 steps refused, global 1640 + local 144 pages in use, 9 chunks free
+pools (seed 1, 30000 operations, host tier off, affinity off, event lag 0):
   fixed  ( 360 chunks' bytes): 16481 steps, 0 refused, 32813200 rows compared
   shared ( 120 chunks)       : 11015 steps, 5480 refused, 11059476 rows compared, 1441 chunks changed pool
   shared ( 360 chunks)       : 16481 steps, 0 refused, 32813200 rows compared, 7993 chunks changed pool
+  shared ( 784 chunks, CAP)  : 16481 steps, 0 refused, 32813200 rows compared, 7993 chunks changed pool
 ALL PASS
 ## event lag 0, host tier 1, affinity 0, seed 2, 120 chunks
 arena: 200,000 random calls, invariants hold; takes 40174 / 39774, chunks that changed pool 19762 / 19794, refused 19780 / 20513
+split: fixed, reference 16,384: local 4640 global 46572 pages (GPU slot 3zzbf4zd: 4,640 / 46,572)
+split: automatic, mix 2048:120,32768:8                           local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 2048:128                                   local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 65536:8                                    local   1914 global  54748 pages, 100.0 % of the budget
+split: automatic, mix 2048:112,8192:8,16384:4,32768:3,65536:1    local   4640 global  46572 pages, 100.0 % of the budget
+cap: 784 chunks (the cap); all 24 slots at 600 positions: reached, 0 steps refused, global 1800 + local 120 pages in use, 64 chunks free
+cap: 700 chunks (negative control); all 24 slots at 600 positions: not reached, 143 steps refused, global 1640 + local 144 pages in use, 9 chunks free
+pools (seed 2, 30000 operations, host tier on, affinity off, event lag 0):
   fixed  ( 360 chunks' bytes): 16341 steps, 0 refused, 32044720 rows compared
   shared ( 120 chunks)       : 15533 steps, 821 refused, 27083732 rows compared, 6895 chunks changed pool
   shared ( 360 chunks)       : 16341 steps, 0 refused, 32044720 rows compared, 7101 chunks changed pool
+  shared ( 784 chunks, CAP)  : 16341 steps, 0 refused, 32044720 rows compared, 7101 chunks changed pool
 ALL PASS
 ## event lag 3, host tier 1, affinity 0, seed 3, 120 chunks
 arena: 200,000 random calls, invariants hold; takes 40064 / 40277, chunks that changed pool 19973 / 19997, refused 19948 / 19558
+split: fixed, reference 16,384: local 4640 global 46572 pages (GPU slot 3zzbf4zd: 4,640 / 46,572)
+split: automatic, mix 2048:120,32768:8                           local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 2048:128                                   local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 65536:8                                    local   1914 global  54748 pages, 100.0 % of the budget
+split: automatic, mix 2048:112,8192:8,16384:4,32768:3,65536:1    local   4640 global  46572 pages, 100.0 % of the budget
+cap: 784 chunks (the cap); all 24 slots at 600 positions: reached, 0 steps refused, global 1800 + local 120 pages in use, 64 chunks free
+cap: 700 chunks (negative control); all 24 slots at 600 positions: not reached, 143 steps refused, global 1640 + local 144 pages in use, 9 chunks free
+pools (seed 3, 30000 operations, host tier on, affinity off, event lag 3):
   fixed  ( 360 chunks' bytes): 16451 steps, 0 refused, 31959860 rows compared
   shared ( 120 chunks)       : 15242 steps, 1216 refused, 24935184 rows compared, 3480 chunks changed pool
   shared ( 360 chunks)       : 16451 steps, 0 refused, 31959860 rows compared, 4085 chunks changed pool
+  shared ( 784 chunks, CAP)  : 16451 steps, 0 refused, 31959860 rows compared, 4085 chunks changed pool
 ALL PASS
 ## event lag 3, host tier 1, affinity 1, seed 3, 120 chunks
 arena: 200,000 random calls, invariants hold; takes 40064 / 40277, chunks that changed pool 19973 / 19997, refused 19948 / 19558
+split: fixed, reference 16,384: local 4640 global 46572 pages (GPU slot 3zzbf4zd: 4,640 / 46,572)
+split: automatic, mix 2048:120,32768:8                           local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 2048:128                                   local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 65536:8                                    local   1914 global  54748 pages, 100.0 % of the budget
+split: automatic, mix 2048:112,8192:8,16384:4,32768:3,65536:1    local   4640 global  46572 pages, 100.0 % of the budget
+cap: 784 chunks (the cap); all 24 slots at 600 positions: reached, 0 steps refused, global 1800 + local 120 pages in use, 64 chunks free
+cap: 700 chunks (negative control); all 24 slots at 600 positions: not reached, 143 steps refused, global 1640 + local 144 pages in use, 9 chunks free
+pools (seed 3, 30000 operations, host tier on, affinity on, event lag 3):
   fixed  ( 360 chunks' bytes): 16451 steps, 0 refused, 31959860 rows compared
   shared ( 120 chunks)       : 15187 steps, 1279 refused, 24597232 rows compared, 3266 chunks changed pool
   shared ( 360 chunks)       : 16451 steps, 0 refused, 31959860 rows compared, 3919 chunks changed pool
+  shared ( 784 chunks, CAP)  : 16451 steps, 0 refused, 31959860 rows compared, 3919 chunks changed pool
 ALL PASS
 ## event lag 0, host tier 0, affinity 1, seed 4, 120 chunks
 arena: 200,000 random calls, invariants hold; takes 39976 / 40035, chunks that changed pool 19865 / 19817, refused 20318 / 19849
+split: fixed, reference 16,384: local 4640 global 46572 pages (GPU slot 3zzbf4zd: 4,640 / 46,572)
+split: automatic, mix 2048:120,32768:8                           local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 2048:128                                   local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 65536:8                                    local   1914 global  54748 pages, 100.0 % of the budget
+split: automatic, mix 2048:112,8192:8,16384:4,32768:3,65536:1    local   4640 global  46572 pages, 100.0 % of the budget
+cap: 784 chunks (the cap); all 24 slots at 600 positions: reached, 0 steps refused, global 1800 + local 120 pages in use, 64 chunks free
+cap: 700 chunks (negative control); all 24 slots at 600 positions: not reached, 143 steps refused, global 1640 + local 144 pages in use, 9 chunks free
+pools (seed 4, 30000 operations, host tier off, affinity on, event lag 0):
   fixed  ( 360 chunks' bytes): 16631 steps, 14 refused, 33370952 rows compared
   shared ( 120 chunks)       : 10846 steps, 5821 refused, 10803856 rows compared, 1447 chunks changed pool
   shared ( 360 chunks)       : 16645 steps, 0 refused, 33426084 rows compared, 7781 chunks changed pool
+  shared ( 784 chunks, CAP)  : 16645 steps, 0 refused, 33426084 rows compared, 7781 chunks changed pool
 ALL PASS
 ## event lag 2, host tier 1, affinity 0, seed 6, 120 chunks
 arena: 200,000 random calls, invariants hold; takes 40204 / 39977, chunks that changed pool 19692 / 19773, refused 19662 / 20174
+split: fixed, reference 16,384: local 4640 global 46572 pages (GPU slot 3zzbf4zd: 4,640 / 46,572)
+split: automatic, mix 2048:120,32768:8                           local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 2048:128                                   local   4640 global  46572 pages, 100.0 % of the budget
+split: automatic, mix 65536:8                                    local   1914 global  54748 pages, 100.0 % of the budget
+split: automatic, mix 2048:112,8192:8,16384:4,32768:3,65536:1    local   4640 global  46572 pages, 100.0 % of the budget
+cap: 784 chunks (the cap); all 24 slots at 600 positions: reached, 0 steps refused, global 1800 + local 120 pages in use, 64 chunks free
+cap: 700 chunks (negative control); all 24 slots at 600 positions: not reached, 143 steps refused, global 1640 + local 144 pages in use, 9 chunks free
+pools (seed 6, 30000 operations, host tier on, affinity off, event lag 2):
   fixed  ( 360 chunks' bytes): 16487 steps, 0 refused, 32336964 rows compared
   shared ( 120 chunks)       : 15301 steps, 1192 refused, 25294216 rows compared, 3517 chunks changed pool
   shared ( 360 chunks)       : 16487 steps, 0 refused, 32336964 rows compared, 4467 chunks changed pool
+  shared ( 784 chunks, CAP)  : 16487 steps, 0 refused, 32336964 rows compared, 4467 chunks changed pool
 ALL PASS
 ## negative controls
+FAIL /home/shi3z/git/housho-kvalloc/tests/kv_arena_test.cpp:154: global row of slot 23 position 0 differs from what was written
 fault (a chunk given back with a page in use): with check(): caught (kv check: GPU page 47 is used here but its chunk belongs to nobody); without: caught by the row comparison or a later error
 NEGATIVE CONTROL OK
-fault (a chunk given back with a page in use): with check(): caught (kv check: GPU page 118 belongs to a handle and is also free, pending or another handle's); without: caught by the row comparison or a later error
+FAIL /home/shi3z/git/housho-kvalloc/tests/kv_arena_test.cpp:154: global row of slot 18 position 64 differs from what was written
+FAIL /home/shi3z/git/housho-kvalloc/tests/kv_arena_test.cpp:213: pages in use after the last release
+fault (a chunk given back with a page in use): with check(): caught (kv check: GPU page 135 is used here but its chunk belongs to nobody); without: caught by the row comparison or a later error
 NEGATIVE CONTROL OK

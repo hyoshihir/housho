@@ -39,12 +39,14 @@ GPU gate's job (section 2).
 the Global pool take 342 of 360 chunks with a quarter of its pages in use; Local was refused 9,505 of 16,466 steps
 where the fixed pools refused none. Cause found with the test above; holes are now always used before a pool grows.
 
-### 1.3 Mixed-context sweep (`cpu_sweep.csv`, 138 rows; `fig1_cpu_sweep.png`)
+### 1.3 Mixed-context sweep (`cpu_sweep.csv`, 148 rows; `fig1_cpu_sweep.png`)
 
 ![Figure 1](fig1_cpu_sweep.png)
 
-Contexts completed of contexts submitted, no host tier, one run per cell (the page model is deterministic up to the
-5 ms polling of the driver):
+Contexts completed of contexts submitted, no host tier, one run per cell. **All rows are from the step-indexed
+workload driver** (section 1.5; the earlier version of this table came from the first driver, whose wave changes
+raced with the scheduler: 10 cells of the two multi-wave scenarios differ from it, the one-wave scenarios do not).
+With this driver a cell is the same in every process and at every step time tried (0 - 300 ms).
 
 | scenario | budget | fixed default | fixed 16K | auto (declared) | auto (first wave) | dynamic |
 |---|---:|---:|---:|---:|---:|---:|
@@ -54,43 +56,94 @@ Contexts completed of contexts submitted, no host tier, one run per cell (the pa
 | many_short (72) | 48 GiB | 55 | 72 | 72 | | 72 |
 | few_long (12) | 8 GiB | 9 | 12 | 12 | | 12 |
 | few_long (12) | 12 - 48 GiB | 12 | 12 | 12 | | 12 |
-| shift (94) | 8 GiB | 22 | 82 | 94 | 93 | 94 |
-| shift (94) | 12 GiB | 33 | 94 | 94 | 94 | 94 |
+| shift (94) | 8 GiB | 26 | 82 | 94 | 86 | 94 |
+| shift (94) | 12 GiB | 36 | 94 | 94 | 94 | 94 |
 | shift (94) | 24 GiB | 81 | 94 | 94 | 94 | 94 |
-| shift_extreme (118) | 6 GiB | 32 | 49 | 111 | 85 | 117 |
-| shift_extreme (118) | 8 GiB | 41 | 93 | 118 | 109 | 118 |
+| shift_extreme (118) | 6 GiB | 36 | 54 | 111 | 111 | 117 |
+| shift_extreme (118) | 8 GiB | 44 | 93 | 118 | 118 | 118 |
 | short_only (96 x 2K) | 12 GiB | 96 | **45** | 96 | | 96 |
 | known 120 x 2K + 8 x 32K | 24 GiB | 51 | 88 | 128 | | 128 |
 
 Readings:
 
 * The fixed split is the limit, not the budget: in every refusing cell the steps refused were refused by ONE pool
-  while the other had room (columns `steps_refused_*`; e.g. many_short at 12 GiB, default: 11,991 Local-only, 0
+  while the other had room (columns `steps_refused_*`; e.g. many_short at 12 GiB, default: 12,049 Local-only, 0
   Global-only, 0 both; peak K/V in use 2.0 GB of 12).
 * **A 16K reference is not a safe constant**: on 96 x 2K with slots of 3,200 positions it completes 45 of 96 where
   the default reference completes all (the reference is then LONGER than any context and strands Global pages).
 * **Start-up automatic with the mix declared is within 0 - 6 contexts of dynamic everywhere**; the difference shows
   only where the phases of a run need opposite pools and the budget is under what either phase needs with the other
-  (shift_extreme at 6 GiB: 111 against 117). With an out-of-date mix (first wave only) it falls to 85.
+  (shift_extreme at 6 GiB: 111 against 117). With an out-of-date mix (first wave only) it loses 8 contexts in one
+  cell (shift at 8 GiB: 86 against 94) and nothing in the others. (The first driver gave 85 for shift_extreme at
+  6 GiB; that figure was an artefact of the race and is withdrawn.)
 * Dynamic needs no parameter and was never below any other arm in the sweep.
 * With a 16 GiB host tier (`--host-gib 16`; many_short and shift at 8 and 12 GiB) fixed 16K, auto and dynamic all
-  complete everything; bytes sent to host at 8 GiB, many_short: fixed 16K 3.63 GB, auto 1.81 GB, dynamic 2.11 GB;
-  shift: 1.27 GB, 0, 0. Eviction ACROSS pools is not implemented (design note, section 6).
+  complete everything (default: 34 / 36 of 72, 88 / 90 of 94); bytes sent to host at 8 GiB, many_short: fixed 16K
+  3.63 GB, auto 1.81 GB, dynamic 1.93 GB; shift: 1.18 GB, 0, 0. Eviction ACROSS pools is not implemented (design
+  note, section 6).
 
 ### 1.4 Fragmentation, movement, overhead
 
-| cell (dynamic) | chunks that changed pool (to Global / to Local) | Global holes, most (pages / share of its pages then) | page bookkeeping, host s (fixed default -> dynamic) | of it the arena |
+| cell (dynamic) | chunks that changed pool (to Global / to Local) | Global holes, most (pages / share of its pages then) | page bookkeeping, host s (other arm -> dynamic) | of it the arena |
 |---|---|---|---|---|
-| many_short, 12 GiB | 853 / 0 | 3 / 11.1 % | 0.0206 (auto) -> 0.0250 | 0.0006 |
-| shift, 12 GiB | 1,179 / 1,090 | 259 / 33.6 % | 0.0365 (auto) -> 0.0449 | 0.0023 |
-| shift_extreme, 6 GiB | 1,517 / 1,421 | 29 / 11.1 % | 0.0277 (auto) -> 0.0260 | 0.0009 |
-| known, 48 GiB | 1,452 / 0 | 3 / 0.7 % | 0.0917 (16K) -> 0.1008 | 0.0009 |
+| many_short, 12 GiB | 848 / 0 | 3 / 66.7 % | 0.0308 (auto) -> 0.0518 | 0.0014 |
+| shift, 12 GiB | 1,142 / 1,059 | 536 / 66.7 % | 0.0337 (auto) -> 0.0448 | 0.0025 |
+| shift_extreme, 6 GiB | 1,335 / 1,242 | 431 / 66.7 % | 0.0556 (auto) -> 0.0580 | 0.0027 |
+| known, 48 GiB | 1,448 / 0 | 3 / 66.7 % | 0.1564 (16K) -> 0.1897 | 0.0028 |
 
-The share is taken at the instant it was largest, which is when the Global pool is small; the stranded bytes are
-259 pages = 0.22 GB at most. `HOUSHO_MUSE_KV_SHARED_AFFINITY` changed neither completed counts nor the hole counts
-in any cell (rows `dynamic_affinity`): **not worth having**; by the protocol it is not run on the GPU.
-The bookkeeping time is host time of the real page-manager code without its CUDA calls: about 0.1 s over a run of
-38,000 fit checks and steps in the largest cell, +0.009 s for the arena.
+The share is taken at the instant it was largest, and 66.7 % is its ceiling (a held chunk with one page of three in
+use); it is reached whenever the pool is down to a few chunks. The stranded bytes matter: at most 536 pages =
+0.46 GB in shift at 12 GiB (the first driver, which submitted the next wave earlier in wall time, gave 259), and
+they are lost to Local only, never to Global. No completed count was lower for it in any cell.
+`HOUSHO_MUSE_KV_SHARED_AFFINITY` changed neither completed counts nor the hole counts in any cell (rows
+`dynamic_affinity`): **not worth having**; by the protocol it is not run on the GPU.
+The bookkeeping time is host time of the real page-manager code without its CUDA calls: under 0.2 s over a run of
+38,000 fit checks and steps in the largest cell, of which the arena is 0.003 s. These are host times of single
+runs on a loaded machine (other sweeps ran beside them), not a comparison between arms.
+
+### 1.5 Workload-driver defect (shift, default arm) and its fix
+
+GPU slots 520 - 522, default fixed arm of shift at 12 GiB: 34 / 34 / 35 of 94 completed, different refusal counts
+and waiting times. Cause, mechanism and the statements made before the re-run: `PROTOCOL-kvalloc.md` section 9.
+Table `driver_defect/shift_default_b12.csv`:
+
+| engine | driver | processes | completed (processes) | wave-1 contexts completed |
+|---|---|---:|---|---|
+| GPU | first (5 ms polling) | 3 | 34 (2), 35 (1) | 50 51; 49 50 51 |
+| CPU page model | first, step time 0 - 300 ms | 21 | 32 (1), 33 (14), 34 (1), 36 (5) | none; 51; 50 51; 48 - 51 |
+| CPU page model | step-indexed, step time 0 - 300 ms | 21 | 36 (21) | 48 - 51 |
+
+* The first driver submitted a wave and released the previous wave's idle contexts one call at a time from its own
+  thread; a scheduler step that ran in between saw long prompts beside idle contexts that still held the Local pool
+  and refused them. How many of the four long prompts were refused (4, 3, 2, 1 or 0) was thread timing.
+* The CPU table's 33 and the GPU's 34 - 35 are outcomes of the same race, reproduced on the CPU with one binary.
+* The 34 contexts completed in all three GPU repetitions have identical replies (0 different): no reply depended on
+  the run; the set the driver got admitted did. **Benchmark defect, not an engine finding.**
+* The step-indexed driver gives one result on the CPU model (36, 716 steps, 14,454 Local-only refused steps, wave
+  changes after 2,048 and 2,526 generated tokens) in 27 processes. The GPU re-run of the default arm
+  (`560_kva_shift_default_stepdriver.sh`) is pending; agreement there is a consequence to check, not the proof.
+* One-wave workloads (many_short, few_long, known, the identity slot) have no wave change and are unaffected. The
+  94 / 94 arms of shift on the GPU keep their completed sets; their waiting times carry the note "first driver".
+
+### 1.6 Arena-size cap (`HOUSHO_MUSE_KV_SHARED_CAP=1`, default off; CPU only so far)
+
+The uncapped arena allocates the whole budget (few_long at 48 GiB, MEASURED-GPU: reserved VRAM 64,267 MiB against
+33,767 MiB for the fixed split, same 4.44 GB of K/V in use). The cap limits the arena to what both pools could
+reference, the same bound the fixed split applies.
+
+| cell (CPU page model) | fixed default | dynamic | dynamic + cap |
+|---|---:|---:|---:|
+| few_long, 48 GiB: pool bytes (ARITHMETIC: pages x page bytes) | 19.551 GB | 51.537 GB | 19.553 GB |
+| few_long, 8 / 12 / 16 / 24 / 48 GiB: completed of 12 | 9 / 12 / 12 / 12 / 12 | 12 in all | 12 in all |
+| many_short, 8 / 12 / 16 / 24 / 48 GiB: completed of 72 | 11 / 15 / 20 / 29 / 55 | 64 / 72 / 72 / 72 / 72 | 64 / 72 / 72 / 72 / 72 |
+
+* Ownership test: with the capped arena all 24 slots reach their maximum length with 0 refused steps (an arena of
+  700 chunks, under the 744 needed, refuses 143: the check can fail); the random schedule gives the same steps,
+  rows and 0 refusals as the arena three times the tight one, in all 6 configurations (`cpu_ownership_test.log`).
+* The cap binds only when the budget exceeds what the slots can reference (few_long at 24 and 48 GiB here); in the other
+  cells it changes nothing, including the pool bytes.
+* Not measured on the GPU: the 19.553 GB is arithmetic, and reserved VRAM is a different quantity (it includes
+  weights and work buffers). No VRAM figure is claimed for the cap.
 
 ## 2. GPU results (MEASURED-GPU)
 

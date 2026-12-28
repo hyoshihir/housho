@@ -5,5 +5,5 @@
 source /home/shi3z/git/housho-kvalloc/scripts/gpu_slot/kvalloc/common.sh
 BIN=$S/kva/bin/hier_bench.kva3
 echo "start $(date -Is) gpu $($Q)"; sha256sum $BIN
-for r in d1 d2 d3; do arm shift fixed_default 12 $r 560; done
+for r in d1 d2 d3; do arm shift fixed_default 12 $r 800; done
 echo "end $(date -Is) gpu $($Q)"

@@ -262,6 +262,25 @@ void Engine::seq_remove(int seq) {
     native_->record(seq);
     native_->seq[seq] = Native::Seq();
 }
+// Session files: the scripted engine's "positional memory" is its token history, written as raw tokens.
+void Engine::seq_save(int seq, const std::string & path) const {
+    const auto & h = native_->seq[seq].hist;
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write((const char *) h.data(), (std::streamsize) (h.size() * sizeof(Token)));
+    if (!f) throw std::runtime_error("seq_save: cannot write " + path);
+}
+int Engine::seq_load(int seq, const std::string & path) {
+    Native & n = *native_;
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) throw std::runtime_error("seq_load: cannot read " + path);
+    const auto bytes = (size_t) f.tellg();
+    f.seekg(0);
+    n.record(seq);
+    n.seq[seq] = Native::Seq();
+    n.seq[seq].hist.resize(bytes / sizeof(Token));
+    f.read((char *) n.seq[seq].hist.data(), (std::streamsize) (n.seq[seq].hist.size() * sizeof(Token)));
+    return (int) n.seq[seq].hist.size();
+}
 int Engine::seq_pos_max(int seq) const { return (int) native_->seq[seq].hist.size() - 1; }
 size_t Engine::seq_state_bytes(int) const { return 0; }
 int64_t Engine::kv_free_positions() const { return native_->cap > 0 ? native_->cap - native_->used() : (int64_t) 1 << 40; }

@@ -737,6 +737,53 @@ std::vector<Token> Scheduler::history(CtxId id) {
     return call([this, id] { return collect(at(id)); });
 }
 
+bool Scheduler::save_ctx(CtxId id, const std::string & path) {
+    return call([this, id, &path] {
+        auto it = ctxs_.find(id);
+        if (it == ctxs_.end()) return false;
+        Ctx & c = *it->second;
+        if (c.len <= 0 || c.n_pending() > 1 || c.job) return false;     // one token may wait (the last sampled one)
+        try {
+            eng_.seq_save(c.seq, path);
+        } catch (const std::exception & e) {
+            fprintf(stderr, "housho: save context failed: %s\n", e.what());
+            return false;
+        }
+        return true;
+    });
+}
+
+bool Scheduler::load_ctx(CtxId id, const std::string & path, const std::vector<Token> & tokens) {
+    return call([this, id, &path, &tokens] {
+        auto it = ctxs_.find(id);
+        if (it == ctxs_.end()) return false;
+        Ctx & c = *it->second;
+        if (c.len != 0 || c.n_pending() != 0 || c.job || tokens.empty()) return false;
+        try {
+            const int pos = eng_.seq_load(c.seq, path);
+            if (pos != (int) tokens.size() && pos + 1 != (int) tokens.size()) {
+                eng_.seq_remove(c.seq);
+                return false;
+            }
+        } catch (const std::exception & e) {
+            fprintf(stderr, "housho: load context failed: %s\n", e.what());
+            try { eng_.seq_remove(c.seq); } catch (...) {}
+            return false;
+        }
+        auto s = std::make_shared<Span>();
+        s->base = 0;
+        s->cells = cells_;
+        const int pos = eng_.seq_pos_max(c.seq) + 1;
+        s->toks.assign(tokens.begin(), tokens.begin() + pos);
+        cells_->fetch_add((int64_t) pos);
+        c.tail = std::move(s);
+        c.len = pos;
+        c.pending.assign(tokens.begin() + pos, tokens.end());
+        c.pend_i = 0;
+        return true;
+    });
+}
+
 Stats Scheduler::stats() {
     return call([this] {
         tier_update(Clock::now());
@@ -754,6 +801,34 @@ Stats Scheduler::stats() {
         for (const auto & kv : ctxs_) s.cells_logical += kv.second->len;
         for (const auto & sn : snaps_) s.cells_logical += sn->len;
         return s;
+    });
+}
+
+std::vector<LiveCtx> Scheduler::live() {
+    return call([this] {
+        std::vector<LiveCtx> out;
+        const auto now = Clock::now();
+        for (const auto & kv : ctxs_) {
+            const Ctx & c = *kv.second;
+            LiveCtx l;
+            l.id = c.id, l.seq = c.seq, l.evaluated = c.len, l.pending = (int) c.n_pending();
+            l.has_job = c.job != nullptr, l.admitted = c.job && c.job->admitted, l.decoding = c.decoding, l.paused = c.paused;
+            l.mem_wait = c.mem_wait, l.mem_deferred = c.mem_deferred, l.seated = c.seated || !c.parked, l.parked = c.parked;
+            l.prefix_wait = c.pfx_waited && !c.pfx_alone && c.job != nullptr;
+            l.tier = c.tier;
+            if (c.job) {
+                l.generated = (int) c.job->r.tokens.size();
+                l.max_tokens = c.job->p.max_tokens;
+                const auto & gt = c.job->r.tokens;
+                if (!gt.empty()) l.tail = eng_.detokenize(std::vector<Token>(gt.end() - std::min<size_t>(gt.size(), 80), gt.end()), true);
+                l.job_age_s = std::chrono::duration<double>(now - c.job->t_submit).count();
+            } else {
+                l.idle_s = std::chrono::duration<double>(now - c.idle_since).count();
+            }
+            out.push_back(l);
+        }
+        std::sort(out.begin(), out.end(), [](const LiveCtx & a, const LiveCtx & b) { return a.seq < b.seq; });
+        return out;
     });
 }
 

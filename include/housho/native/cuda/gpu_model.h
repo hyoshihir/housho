@@ -24,6 +24,7 @@
 #include "housho/native/cuda/kv.h"
 #include "housho/native/gguf.h"
 
+#include <stdexcept>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -128,6 +129,8 @@ class GpuModel {
     virtual SlotTierStats slot_tier(int slot) const = 0;
 
     // Positional pages (every pool of the model together).
+    virtual void kv_save(int, const std::string &) const { throw std::runtime_error("this model cannot save a sequence to disk"); }   // positional rows to a file
+    virtual void kv_load(int, const std::string &) { throw std::runtime_error("this model cannot load a sequence from disk"); }
     virtual void kv_privatize(int slot) = 0;     // load tests: private copies of every page the slot shares
     virtual void kv_check() const = 0;           // bookkeeping invariants (throws); for tests
     virtual const KvTierStats & kv_tier() const = 0;

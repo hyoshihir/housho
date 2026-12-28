@@ -86,6 +86,9 @@ public:
     // ---- sequence memory (scheduler thread only) ----
     void seq_copy(int src, int dst);             // dst becomes a copy of src (attention KV, indexer keys, recurrent state)
     void seq_remove(int seq);
+    // A sequence's positional memory to a file and back into an empty sequence (Muse: no recurrent state). seq_load returns the position.
+    void seq_save(int seq, const std::string & path) const;
+    int  seq_load(int seq, const std::string & path);
     int  seq_pos_max(int seq) const;
     size_t seq_state_bytes(int seq) const;
     // Positions the shared KV pool can still take (scheduler thread); a very large number when the backend has no

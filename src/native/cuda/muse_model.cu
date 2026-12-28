@@ -478,7 +478,14 @@ int MuseGpu::kv_pages_free() const {
     return std::min(g, l);
 }
 bool MuseGpu::kv_step_fits(const std::vector<int> & slots, const std::vector<int> & new_positions) const {
-    return kv_->step_fits(slots, new_positions) && (!kvl_ || kvl_->step_fits(slots, new_positions));
+    if (!kvl_) return kv_->step_fits(slots, new_positions);
+    // The local (sliding-window) pool keeps the window only: positions older than it are dropped as the prompt is
+    // evaluated, chunk by chunk. A prompt of 1M positions therefore needs window + one step of local pages, not
+    // 1M / page_len of them; counting all of it (as the global pool must) refused every prompt longer than the local pool.
+    const int cap = c_.sliding_window + 2 * 64 + max_tokens_;
+    std::vector<int> local(new_positions);
+    for (int & n : local) n = std::min(n, cap);
+    return kv_->step_fits(slots, new_positions) && kvl_->step_fits(slots, local);
 }
 bool MuseGpu::kv_tiered() const { return kv_->tiered(); }
 const KvTierStats & MuseGpu::kv_tier() const {

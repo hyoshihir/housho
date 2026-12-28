@@ -6,13 +6,29 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
 
 namespace housho {
 
 GpuMonitor::GpuMonitor(int device) {
     if (nvmlInit_v2() != NVML_SUCCESS) return;
     nvmlDevice_t d;
-    if (nvmlDeviceGetHandleByIndex_v2(device, &d) != NVML_SUCCESS) return;
+    // CUDA's device 0 is the first entry of CUDA_VISIBLE_DEVICES, not NVML's device 0: without this the monitor read
+    // another GPU's utilisation, power and memory whenever the server ran on a GPU picked that way.
+    bool found = false;
+    if (const char * cv = getenv("CUDA_VISIBLE_DEVICES")) {
+        std::string list(cv), tok;
+        std::vector<std::string> items;
+        for (char c : list + ",") { if (c == ',') { items.push_back(tok); tok.clear(); } else tok += c; }
+        if (device >= 0 && device < (int) items.size() && !items[device].empty()) {
+            const std::string & e = items[device];
+            if (e.find_first_not_of("0123456789") == std::string::npos) found = nvmlDeviceGetHandleByIndex_v2((unsigned) atoi(e.c_str()), &d) == NVML_SUCCESS;
+            else found = nvmlDeviceGetHandleByUUID(e.c_str(), &d) == NVML_SUCCESS;
+        }
+    }
+    if (!found && nvmlDeviceGetHandleByIndex_v2(device, &d) != NVML_SUCCESS) return;
     dev_ = d;
     ok_ = true;
 }

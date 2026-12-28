@@ -27,6 +27,7 @@ struct ChatSess {
     std::atomic<bool> cancel{false};
     int64_t last_ms = 0;
     long requests = 0;
+    long saved_requests = -1;            // `requests` when the context was last written to disk
 };
 
 struct ChatState {
@@ -38,6 +39,86 @@ struct ChatState {
 };
 ChatState g_chat;
 
+// ---- sessions on disk (--session-dir): an idle session's context (KV rows, history, rendering) is written to a file and read back
+// when the id returns after the server restarted or the session gave its place away. Files: <dir>/<name>.kv and <name>.json.
+std::string g_session_dir;
+std::atomic<long> g_disk_saved{0}, g_disk_restored{0}, g_disk_failed{0};
+std::string chat_file(const std::string & sid) {
+    std::string n;
+    for (char ch : sid) n += (std::isalnum((unsigned char) ch) || ch == '-' || ch == '_') ? ch : '_';
+    if (n.size() > 60) n.resize(60);
+    char h[20];
+    std::snprintf(h, sizeof(h), "%016zx", std::hash<std::string>{}(sid));
+    return g_session_dir + "/" + n + "-" + h;
+}
+// The caller has marked the session busy (nobody else touches it) and it holds a valid context.
+bool chat_persist(Server & S, ChatSess & s) {
+    if (g_session_dir.empty() || s.id.empty() || s.ctx < 0 || !s.valid) return false;
+    const std::string base = chat_file(s.id);
+    try {
+        std::vector<Token> hist = S.sched->history(s.ctx);
+        if (!S.sched->save_ctx(s.ctx, base + ".kv.tmp")) { g_disk_failed++; return false; }
+        json m = {{"sid", s.id}, {"prompt", s.prompt}, {"n_messages", s.n_messages}, {"ended", s.ended}, {"tokens", hist}, {"saved_ms", unix_ms()}};
+        { std::ofstream f(base + ".json.tmp"); f << m.dump(); if (!f) { g_disk_failed++; return false; } }
+        std::rename((base + ".kv.tmp").c_str(), (base + ".kv").c_str());
+        std::rename((base + ".json.tmp").c_str(), (base + ".json").c_str());
+        s.saved_requests = s.requests;
+        g_disk_saved++;
+        return true;
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "housho-serve: saving session %s failed: %s\n", s.id.c_str(), e.what());
+        g_disk_failed++;
+        return false;
+    }
+}
+// The session holds a place and an empty context; fills it from disk. False: no file or it does not fit (the context stays empty).
+bool chat_restore(Server & S, ChatSess & s) {
+    if (g_session_dir.empty() || s.id.empty() || s.ctx < 0) return false;
+    const std::string base = chat_file(s.id);
+    std::ifstream f(base + ".json");
+    if (!f) return false;
+    try {
+        json m = json::parse(f);
+        if (m.value("sid", "") != s.id) return false;
+        std::vector<Token> toks = m["tokens"].get<std::vector<Token>>();
+        if (!S.sched->load_ctx(s.ctx, base + ".kv", toks)) { g_disk_failed++; return false; }
+        s.prompt = m["prompt"].get<std::string>();
+        s.n_messages = m["n_messages"].get<size_t>();
+        s.ended = m.value("ended", false);
+        s.valid = true;
+        s.saved_requests = s.requests;
+        g_disk_restored++;
+        return true;
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "housho-serve: restoring session %s failed: %s\n", s.id.c_str(), e.what());
+        g_disk_failed++;
+        return false;
+    }
+}
+// Idle sessions that changed since their last write are written, one at a time, as the session's own request would be waiting.
+void chat_persist_idle(Server & S, double idle_s) {
+    for (;;) {
+        std::shared_ptr<ChatSess> pick;
+        {
+            std::lock_guard<std::mutex> lk(g_chat.mu);
+            const int64_t now = unix_ms();
+            for (auto & kv : g_chat.sessions) {
+                auto & s = kv.second;
+                if (!s->busy && s->ctx >= 0 && s->valid && !s->id.empty() && s->saved_requests != s->requests && now - s->last_ms >= (int64_t) (idle_s * 1000)) { pick = s; break; }
+            }
+            if (!pick) return;
+            pick->busy = true;
+        }
+        const bool ok = chat_persist(S, *pick);
+        if (!ok) pick->saved_requests = pick->requests;          // not again until it changes
+        {
+            std::lock_guard<std::mutex> lk(g_chat.mu);
+            pick->busy = false;
+        }
+        g_chat.cv.notify_all();
+    }
+}
+
 // An idle chat session gives up its context. S.mu held. Returns whether one did.
 bool chat_evict_idle(Server & S) {
     std::lock_guard<std::mutex> lk(g_chat.mu);
@@ -45,6 +126,7 @@ bool chat_evict_idle(Server & S) {
     for (auto & kv : g_chat.sessions)
         if (!kv.second->busy && kv.second->ctx >= 0 && (!pick || kv.second->last_ms < pick->last_ms)) pick = kv.second;
     if (!pick) return false;
+    if (pick->valid && pick->saved_requests != pick->requests) chat_persist(S, *pick);      // its place goes; the conversation stays on disk
     S.sched->release(pick->ctx);
     pick->ctx = -1;
     pick->valid = false;
@@ -79,6 +161,11 @@ bool chat_close(Server & S, const std::string & id) {
         if (s->busy && s->ctx >= 0) S.sched->cancel(s->ctx);
         g_chat.cv.wait_for(lk, std::chrono::seconds(60), [&] { return !s->busy; });
         g_chat.sessions.erase(id);
+    }
+    if (!g_session_dir.empty() && !id.empty()) {                 // closing a session also removes what was written for it
+        std::error_code ec_;
+        std::filesystem::remove(chat_file(id) + ".kv", ec_);
+        std::filesystem::remove(chat_file(id) + ".json", ec_);
     }
     if (s->ctx >= 0) {
         S.sched->release(s->ctx);
@@ -191,6 +278,23 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         return bad(400, std::string("the chat template rejects these messages: ") + e.what());
     }
 
+    // "warm": true: put the conversation in memory so that the next request, which adds a user turn, starts from it. The messages
+    // must end with an assistant message; the context is made to hold them as if the model had written that last reply, so the next
+    // request continues in place (below) and evaluates only its new turn. Nothing is generated.
+    const bool warm = o.value("warm", false);                    // evaluate the conversation now, generate nothing
+    std::string warm_prev;
+    if (warm) {
+        if (o.value("session_id", std::string()).empty() || msgs.size() < 2 || msgs.back().role != "assistant") return bad(400, "warm needs a session_id and messages that end with an assistant message");
+        try {
+            warm_prev = fmt.render(std::vector<ChatMessage>(msgs.begin(), msgs.end() - 1), sys, true);
+            const std::string head = fmt.render(msgs, sys, false);
+            if (head.size() <= warm_prev.size() || head.compare(0, warm_prev.size(), warm_prev) != 0) return bad(400, "warm: the template does not extend the prompt by the last reply");
+            prompt = head;
+        } catch (const std::exception & e) {
+            return bad(400, std::string("the chat template rejects these messages: ") + e.what());
+        }
+    }
+
     // ---- sampling: the request's values, else the model file's
     const Engine::Sampling d = eng.default_sampling();
     GenParams p;
@@ -268,6 +372,29 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         g_chat.cv.notify_all();
     };
 
+    if (sess->ctx < 0 && !sid.empty() && !g_session_dir.empty() && fork_from.empty()) {       // gave its place away, or the server restarted
+        std::ifstream have(chat_file(sid) + ".json");
+        if (have.good()) {
+            have.close();
+            chat_take_place(S);
+            sess->ctx = sched.create();
+            if (chat_restore(S, *sess)) {
+                std::fprintf(stderr, "housho-serve: session %s read back from disk (%d tokens)\n", sid.c_str(), sched.length(sess->ctx));
+            } else {
+                sched.release(sess->ctx);
+                sess->ctx = -1;
+                sess->valid = false;
+                chat_give_place(S);
+            }
+        }
+    }
+    if (warm && sess->ctx >= 0 && sess->valid && sess->n_messages + 1 == msgs.size() && sess->prompt == warm_prev) {     // nothing to do
+        const int held = sched.length(sess->ctx);
+        leave(true);
+        res.set_content(json({{"warm", "already"}, {"context_tokens", held}}).dump(), "application/json");
+        return;
+    }
+
     // ---- what has to be evaluated: only the new turns when the context holds the conversation so far
     std::vector<Token> toks;
     bool continued = false;
@@ -296,6 +423,21 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         }
         sess->valid = false;
         sess->ctx = sched.create();
+        // A context that starts from nothing parks a snapshot after the system turn (instructions and tools), which
+        // every conversation with the same system turn shares: the next such request starts from the snapshot and
+        // evaluates only what follows (Scheduler::try_reuse). The snapshots take the places --snapshots reserves.
+        // The boundary is the system turn as rendered alone; it counts only if the tokens of the whole prompt
+        // begin with the tokens of that text.
+        if (!msgs.empty() && (msgs[0].role == "system" || msgs[0].role == "developer")) {
+            try {
+                const std::string head = fmt.render(std::vector<ChatMessage>(msgs.begin(), msgs.begin() + 1), sys, false);
+                if (!head.empty() && head.size() < prompt.size() && prompt.compare(0, head.size(), head) == 0) {
+                    const std::vector<Token> ht = eng.tokenize(head, false, true);
+                    if (!ht.empty() && ht.size() < toks.size() && std::equal(ht.begin(), ht.end(), toks.begin())) p.cache_prefix = (int) ht.size();
+                }
+            } catch (const std::exception &) {
+            }
+        }
     }
     if (reused + (int) toks.size() + 16 > eng.n_ctx_seq()) {
         const int n = reused + (int) toks.size();
@@ -303,6 +445,7 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         return bad(400, "context_length_exceeded: the prompt has " + std::to_string(n) + " tokens, the limit is " + std::to_string(eng.n_ctx_seq()));
     }
     p.max_tokens = std::max(1, std::min(p.max_tokens, eng.n_ctx_seq() - reused - (int) toks.size() - 8));
+    if (warm) p.max_tokens = 0;                                  // the scheduler then only evaluates the prompt
     g_chat.requests++;
     if (continued) { g_chat.continued++; g_chat.reused_tokens += reused; }
 
@@ -337,7 +480,7 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
 
     // The generation and what follows it; for a streamed reply this runs on a thread of its own.
     auto work = [&S, &eng, &sched, sess, sid, prompt, n_msgs = msgs.size(), toks, p, pipe, parser, emit, chunk, call_json, leave, cid, model, continued, reused, forked,
-                 fork_from, want_usage, seed_used, n_calls]() -> std::pair<int, json> {
+                 fork_from, want_usage, seed_used, n_calls, warm, warm_prev]() -> std::pair<int, json> {
         if (pipe) pipe->push(chunk({{"role", "assistant"}}, nullptr));
         const GenResult r = sched.generate(sess->ctx, toks, p).get();
         emit(parser->finish());
@@ -352,9 +495,9 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         const bool reusable = !sid.empty() && (r.reason == StopReason::Eog || r.reason == StopReason::MaxTokens);
         if (reusable) {
             sess->valid = true;
-            sess->prompt = prompt;
-            sess->n_messages = n_msgs;
-            sess->ended = r.reason == StopReason::Eog;
+            sess->prompt = warm ? warm_prev : prompt;
+            sess->n_messages = warm ? n_msgs - 1 : n_msgs;       // warm: the last message plays the reply the context holds
+            sess->ended = warm ? true : r.reason == StopReason::Eog;
         }
         const int n_prompt = reused + r.n_prompt, cached = reused + r.n_prompt_cached;
         const json usage = {{"prompt_tokens", n_prompt}, {"completion_tokens", r.tokens.size()}, {"total_tokens", n_prompt + (int) r.tokens.size()},

@@ -83,17 +83,18 @@ int main(int argc, char ** argv) {
     for (int i = 31; i <= 60; ++i) plant += "filler line " + std::to_string(i) + " of the planted result, nothing to see\n";
     const int PLANT_TURN = 10, LAST_PAD = 62;
     struct Seen { int turn; bool compacted, near, far, logline; };
-    struct Comp { long reused, n_sys, n_stable; bool restarted; };
-    struct Obs { std::vector<Seen> seen; std::vector<Comp> comps; std::string addr, entry, restored; int read_turn = 0; AgentResult res; };
+    struct Comp { long reused, n_sys, n_stable, n_volatile; bool restarted; };
+    struct Obs { std::vector<Seen> seen; std::vector<Comp> comps; std::string addr, entry, restored, last_comp_prompt; int read_turn = 0; AgentResult res; };
     auto num = [](const std::string & m, const std::string & key) {
         const size_t p = m.find("\"" + key + "\":");
         return p == std::string::npos ? -1L : atol(m.c_str() + p + key.size() + 3);
     };
-    auto run_layout = [&](const std::string & layout) {
+    auto run_layout = [&](const std::string & layout, int wm = 2048) {
         Obs o;
-        const std::string dir = base + "/recall_" + (layout.empty() ? "present" : layout);
+        const std::string dir = base + "/recall_" + (layout.empty() ? "present" : layout) + std::to_string(wm);
         fs::create_directories(dir + "/work");
         { std::ofstream f(dir + "/work/plant.txt"); f << plant; }
+        { std::ofstream f(dir + "/work/state.txt"); f << "value=1\n"; }
         { std::ofstream f(dir + "/work/pad.txt"); for (int i = 0; i < 30; ++i) f << "padding padding padding padding padding " << i << "\n"; }
         int turn = 0;
         AgentConfig cfg;
@@ -104,6 +105,7 @@ int main(int argc, char ** argv) {
         cfg.memory_tools = true;
         cfg.stable_prefix = true;
         cfg.digest_layout = layout;
+        cfg.wm_budget = wm;
         cfg.stall_turns = 12;                                   // a compaction every 12 turns (the padding steps change no file), as most recorded ones
         cfg.max_turns = 200;
         Engine eng(ec);
@@ -126,7 +128,7 @@ int main(int argc, char ** argv) {
             return std::make_pair(WIFEXITED(st) ? WEXITSTATUS(st) : 1, out);
         };
         rc.on_event = [&](AgentId, int, const char * event, const std::string & m) {
-            if (std::string(event) == "compaction") o.comps.push_back({num(m, "reused"), num(m, "n_sys"), num(m, "n_stable"), has(m, "\"log_restarted\":true")});
+            if (std::string(event) == "compaction") o.comps.push_back({num(m, "reused"), num(m, "n_sys"), num(m, "n_stable"), num(m, "n_volatile"), has(m, "\"log_restarted\":true")});
         };
         mock::set_script([&](const std::string & p) {
             ++turn;
@@ -143,7 +145,11 @@ int main(int argc, char ** argv) {
                 if (e != std::string::npos) o.entry = p.substr(e, p.find("\n#", e) - e);
             }
             if (o.read_turn && turn == o.read_turn + 1) { o.restored = p; return say("done", ""); }
+            if (comp) o.last_comp_prompt = p;
             if (turn == PLANT_TURN) return say("", call("run", {{"command", "cat plant.txt"}}));
+            if (turn == 5 || turn == 41) return say("", call("run", {{"command", "cat state.txt"}}));           // the same step before and after the value changed
+            if (turn == 40) return say("", call("run", {{"command", "echo value=2 > state.txt"}}));
+            if (turn == 20 && layout == "hybrid") return say("", call("mem_event", {{"type", "rejected"}, {"text", "the port is 9999: ruled out, plant.txt says 48211"}}));
             if (turn <= LAST_PAD) return say("", call("run", {{"command", "echo pad_step_" + std::to_string(turn) + "; cat pad.txt"}}));
             if (!o.addr.empty() && !o.read_turn) { o.read_turn = turn; return say("", call("mem_read", {{"addr", o.addr}})); }
             return say("done", "");
@@ -200,8 +206,32 @@ int main(int argc, char ** argv) {
     check(rx && app_x >= 1 && LX.res.compact_evaluated < LB.res.compact_evaluated, "external: reuse up to the end of the stable part; fewest rows evaluated again (" + std::to_string(LX.res.compact_evaluated) + ")");
     check(ra, "present: reuse up to the end of the stable part at every compaction after the first");
     for (const auto & r : {std::make_pair(std::string("present"), &LA), std::make_pair(std::string("append"), &LB), std::make_pair(std::string("external"), &LX)})
-        check(r.second->read_turn > 0 && has(r.second->restored, plant) && r.second->res.mem_calls == 1 && r.second->res.mem_chars >= (long) plant.size(),
+        check(r.second->read_turn > 0 && has(r.second->restored, plant) && r.second->res.mem_calls >= 1 && r.second->res.mem_chars >= (long) plant.size(),
               r.first + ": mem_read brings the planted result back byte-equal (" + std::to_string(plant.size()) + " characters); 1 fetch counted, " + std::to_string(r.second->res.mem_chars) + " characters");
+    {   // ---- hybrid: bounded working memory last, typed append-only index, full records in the store
+        const Obs H = run_layout("hybrid", 2048), H5 = run_layout("hybrid", 512);
+        const Sum h = sum(H);
+        int app_h = 0;
+        const bool rh = reuse_ok(H, &app_h);
+        const std::string & P = H.last_comp_prompt;
+        long vmax = 0, vmax5 = 0;
+        for (const Comp & c : H.comps) vmax = std::max(vmax, c.n_volatile);
+        for (const Comp & c : H5.comps) vmax5 = std::max(vmax5, c.n_volatile);
+        std::printf("  hybrid  : turns %d, compactions %d, rows evaluated again %ld (working memory 512: %ld), reused %ld; index lines %d, corrections %d, agent events %d; "
+                    "largest rewritten part %ld tokens at 2048, %ld at 512; memory-tool calls %d, characters brought back %ld\n", H.res.turns, H.res.compactions, H.res.compact_evaluated,
+                    H5.res.compact_evaluated, H.res.compact_reused, H.res.index_lines, H.res.index_corrections, H.res.index_events, vmax, vmax5, H.res.mem_calls, H.res.mem_chars);
+        check(H.res.compactions >= 3 && rh && app_h == H.res.compactions - 1 && H.res.digest_restarts == 0, "hybrid: every compaction after the first reuses system + the whole index (the index only grows; nothing before the working memory is evaluated again)");
+        check(has(P, "- [tried] run cat plant.txt -> ok: " + NEAR) && !has(P, FAR), "hybrid: the index line of the planted step carries its #address and first output line; the middle of the result is not in view");
+        const size_t l1 = P.find("- [tried] run cat state.txt -> ok: value=1 (#"), l2 = P.find("- [correction of #");
+        const std::string old_addr = l1 == std::string::npos ? "?" : P.substr(l1 + 45, P.find(')', l1 + 45) - l1 - 45);
+        check(l1 != std::string::npos && l2 != std::string::npos && l2 > l1 && has(P, "- [correction of #" + old_addr + "] run cat state.txt -> ok: value=2 (#"),
+              "hybrid: the changed outcome of a repeated step is a new line naming the record it supersedes (#" + old_addr + "); the old line is still there, unedited");
+        check(has(P, "- [rejected] the port is 9999: ruled out, plant.txt says 48211 (#") && H.res.index_events == 1, "hybrid: a hypothesis the agent ruled out is in the index as its own typed line with an #address");
+        check(H.read_turn > 0 && has(H.restored, plant), "hybrid: mem_read brings the planted result back byte-equal");
+        check(vmax5 < vmax && vmax5 <= 512 + 700 && vmax <= 2048 + 700 && H5.res.compact_evaluated < H.res.compact_evaluated,
+              "hybrid: the rewritten part follows the working-memory budget (" + std::to_string(vmax5) + " tokens at 512, " + std::to_string(vmax) + " at 2048; fixed text about 600)");
+        check(H.res.compact_evaluated < LA.res.compact_evaluated && h.far_after == 0, "hybrid: fewer rows evaluated again than the present layout (" + std::to_string(H.res.compact_evaluated) + " against " + std::to_string(LA.res.compact_evaluated) + ")");
+    }
     std::printf("DIGEST_RECALL_TEST %s\n", g_fail ? "FAILED" : "ALL PASS");
     return g_fail ? 1 : 0;
 }

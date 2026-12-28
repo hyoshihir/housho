@@ -289,6 +289,7 @@ const Tool * Runtime::find_tool(const std::string & name, const AgentConfig & cf
         if (t.name != name) continue;
         if (!cfg.memory_tools && t.name.rfind("mem_", 0) == 0) return nullptr;
         if (!cfg.output_ref && t.name.rfind("out_", 0) == 0) return nullptr;
+        if (t.name == "mem_event" && cfg.digest_layout != "hybrid") return nullptr;
         if (!(cfg.experience_tools && cfg_.experience) && t.name.rfind("exp_", 0) == 0) return nullptr;
         if (!cfg.can_spawn && (t.name == "spawn" || t.name == "fork" || t.name == "join" || t.name == "yield" || t.name == "cancel")) return nullptr;
         if (cfg_.sandbox_image.empty() && !cfg_.remote_exec && t.name == "run") return nullptr;
@@ -2679,6 +2680,7 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     std::string stable;
     const bool lay_append = cfg_.stable_prefix && cfg_.digest_layout == "append";
     const bool lay_external = cfg_.stable_prefix && cfg_.memory_tools && cfg_.digest_layout == "external";
+    const bool lay_hybrid = cfg_.stable_prefix && cfg_.memory_tools && cfg_.digest_layout == "hybrid";
     size_t digest_appended = 0;
     bool log_restarted = false;                                  // (event log only)
     if (cfg_.stable_prefix) {
@@ -2722,7 +2724,9 @@ void Agent::compact(const std::string & task, const std::string & notice) {
             }
             stable = dstream_head_ + dstream_;
         } else {
-            body += "\n\n# Activity log (every step so far, oldest first)\n" + log_;
+            body += lay_hybrid ? "\n\n# Index of everything so far (oldest first; it only grows). [tried] a step and how it ended, [result] a test or build outcome, [fact] / "
+                                 "[rejected] what you recorded, [correction of #N] the newer record replaces #N. mem_read #address shows the full record.\n" + log_
+                               : "\n\n# Activity log (every step so far, oldest first)\n" + log_;
             stable = body;
         }
         body.clear();
@@ -2781,7 +2785,9 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     }
     const size_t wm_chars = body.size();
     // newest turns that fit, oldest first
-    size_t budget = (size_t) cfg_.keep_recent * 3;
+    // Layout "hybrid": the state above and the newest steps below are the working memory (L1), bounded by wm_budget
+    // tokens and written last, behind the index, so that writing it again leaves everything before it reusable.
+    size_t budget = lay_hybrid ? (size_t) std::max<long>(0, (long) cfg_.wm_budget * 3 - (long) state_chars) : (size_t) cfg_.keep_recent * 3;
     std::vector<std::string> recent;
     Addr digest_first = 0;
     for (size_t i = turns_.size(); i > 0 && budget > 200 && !lay_append && !lay_external; --i) {
@@ -2793,12 +2799,15 @@ void Agent::compact(const std::string & task, const std::string & notice) {
         digest_first = turns_[i - 1];
     }
     if (!recent.empty()) {
-        body += "\n\n# Most recent activity (oldest first)";
+        body += lay_hybrid ? "\n\n# Working memory: your most recent steps (oldest first)" : "\n\n# Most recent activity (oldest first)";
         for (size_t i = recent.size(); i > 0; --i) body += "\n" + recent[i - 1];
     }
     // Digest layout "external": no step is shown in full; the log above names every step with its #address.
     if (lay_external) body += "\n\n# Recent steps\nNot shown here. Every step of the activity log is archived whole under its #address: mem_read brings back "
                               "any result you need again (exact text) - fetch it instead of running the step again.";
+    if (lay_hybrid) body += "\n\n# How your memory works\nEverything older than the steps above is in the index (one line per step, with its #address); the full text of "
+                            "every step is kept: mem_read #address returns it exactly. Keep goal, hypotheses, open problems and the next action in your notes (set_notes). "
+                            "Record what you find out with mem_event (fact, rejected, correction) - it joins the index and survives.";
     body += "\n\nContinue the current request from here. Do not redo what the activity above shows as done.";
     rt_.sched().release(ctx_);                                   // first: the new context can then take the same place
     ctx_ = rt_.sched().create();
@@ -3725,6 +3734,28 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                     for (const char * k : {"path", "command", "task", "key"}) if (c.args.count(k)) { what += " " + cut(arg(c.args, k), 70); break; }
                     for (char & ch : what) if (ch == '\n') ch = ' ';
                     std::string how = failed ? cut(out.substr(0, out.find('\n')), 90) : "ok";
+                    if (cfg_.digest_layout == "hybrid" && cfg_.memory_tools) {
+                        // Episodic index (L2): one typed line per step with the #address of the full record (L3). A run's line
+                        // carries its exit status and first output line; the same step with another outcome than
+                        // before is written as a correction that names the record it supersedes. Lines are never edited.
+                        if (c.name == "run") {
+                            size_t b = out.find('\n');
+                            std::string st = out.substr(0, b), first;
+                            while (b != std::string::npos && first.empty()) {
+                                const size_t e = out.find('\n', b + 1);
+                                first = trim(out.substr(b + 1, e == std::string::npos ? std::string::npos : e - b - 1));
+                                b = e;
+                            }
+                            how = (st == "exit status 0" ? "ok" : st) + (first.empty() ? "" : ": " + cut(first, 80));
+                            for (char & ch : how) if (ch == '\n') ch = ' ';
+                        }
+                        auto prev = index_last_.find(what);
+                        const bool corr = prev != index_last_.end() && prev->second.first != how;
+                        log_new_ += std::string("- [") + (corr ? "correction of #" + std::to_string(prev->second.second) : is_test ? "result" : "tried") + "] " + what + " -> " + how +
+                                    " (#" + std::to_string(a_res) + ")\n";
+                        index_last_[what] = {how, a_res};
+                        res_.index_lines++, res_.index_corrections += corr;
+                    } else
                     log_new_ += "- " + what + " -> " + how + (cfg_.memory_tools ? " (#" + std::to_string(a_res) + ")" : "") + "\n";
                 }
                 if (is_test) {
@@ -4228,6 +4259,18 @@ void Runtime::builtin_tools() {
     add_tool({"mem_release", "Unpin a segment.", {{"addr", "integer", "Address"}},
               [](const ToolArgs & a, Agent & ag) -> std::string {
                   return ag.pins().erase((Addr) atoll(arg(a, "addr").c_str())) ? "released" : "was not pinned";
+              }});
+    add_tool({"mem_event", "Add an event to your index: a fact you established, a hypothesis you ruled out (and why), or a correction of an earlier record. "
+                           "One short line; it stays visible after compaction.",
+              {{"type", "string", "fact, rejected or correction"}, {"text", "string", "One line"}, {"supersedes", "integer", "For a correction: the #address of the record it replaces", false}},
+              [this](const ToolArgs & a, Agent & ag) -> std::string {
+                  std::string type = arg(a, "type", "fact");
+                  if (type != "rejected" && type != "correction") type = "fact";
+                  const long sup = atol(arg(a, "supersedes", "0").c_str());
+                  const std::string text = arg(a, "text");
+                  const Addr addr = mem_.write(Kind::Note, ag.id(), ag.config().task, mem_.last_of(ag.id()), "[" + type + (sup > 0 ? " of #" + std::to_string(sup) : "") + "] " + text);
+                  ag.index_event(type + (type == "correction" && sup > 0 ? " of #" + std::to_string(sup) : ""), text, addr);
+                  return "recorded at #" + std::to_string(addr) + " (in your index)";
               }});
     add_tool({"mem_write", "Record something worth finding later (a decision, a plan, a note). Returns its address.",
               {{"kind", "string", "decision, plan or note"}, {"text", "string", "What to record"}},

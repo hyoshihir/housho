@@ -130,7 +130,10 @@ struct AgentConfig {
                                          // old behaviour; 0.5: half, so that the next compaction is further away)
     std::string digest_layout;           // where the per-step digest stands at a compaction (needs stable_prefix): "" behind the state,
                                          // written again every time; "append" in the stable part, growing at its end; "external" not in
-                                         // the context at all (needs memory_tools: the log names every step's #address for mem_read)
+                                         // the context at all (needs memory_tools: the log names every step's #address for mem_read);
+                                         // "hybrid" three tiers: bounded working memory last (wm_budget), typed append-only index
+                                         // (tried / result / fact / rejected / correction, each with its #address), full records in the store
+    int   wm_budget = 2048;              // digest_layout hybrid: tokens of the working memory (state + newest steps) written last
     bool  stable_prefix = false;         // the rebuilt context starts with a part that only ever grows at its end
                                          // (request, activity log); the scheduler keeps a snapshot at its end and the
                                          // next compaction evaluates only what follows it
@@ -333,6 +336,7 @@ struct AgentResult {
     int branch_adopted = -1;             // index of the branch adopted by the last fork
     int stalls = 0;                      // rebuilds after a stretch without progress
     long mem_chars = 0;                  // characters the memory tools returned (what fetches bring back into the context)
+    int index_lines = 0, index_corrections = 0, index_events = 0;   // digest_layout hybrid: index lines by the runtime, of them corrections; events the agent recorded
     int digest_restarts = 0;             // digest_layout append: the stream was started again (first build included)
     int stall_appends = 0;               // stalls answered by an appended notice (stall_append), no rebuild
     long avoided_read_chars = 0;         // text of file pages that were used without a read_file call
@@ -521,6 +525,12 @@ public:
     const AgentConfig & config() const { return cfg_; }
     std::set<Addr> & pins() { return pins_; }
     std::string & notes() { return notes_; }
+    void index_event(const std::string & type, const std::string & text, Addr addr) {   // digest_layout hybrid: an index line the agent recorded
+        std::string t = text.substr(0, 200);
+        for (char & ch : t) if (ch == '\n') ch = ' ';
+        log_new_ += "- [" + type + "] " + t + " (#" + std::to_string(addr) + ")\n";
+        res_.index_events++;
+    }
     AgentResult & result() { return res_; }
     std::map<std::string, Addr> & files() { return files_; }
     bool cancelled() const { return cancel_.load(); }
@@ -597,6 +607,7 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
+    std::map<std::string, std::pair<std::string, Addr>> index_last_;   // hybrid: last outcome and record of a step (for corrections)
     std::string dstream_, dstream_head_, dstream_header_; std::vector<Token> dstream_toks_; size_t dstream_upto_ = 0;   // digest_layout append
     bool prog_set_ = false;
     ProgressDetector prog_; TurnObs prog_turn_; ProgressVerdict prog_verdict_ = ProgressVerdict::Warmup;   // progress_info / progress_log

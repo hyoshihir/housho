@@ -167,7 +167,7 @@ json result_json(Server & S, Session & s) {
         {"lead_prompt_tokens", r.prompt_tokens}, {"lead_cached_tokens", r.cached_tokens}, {"worker_prefill_tokens", m.worker_prefill},
         {"fork_inherited_tokens", m.fork_inherited_tokens}, {"forks", m.forks}, {"spawns", m.spawns}, {"tasks", m.tasks}, {"tasks_done", m.tasks_done},
         {"tasks_failed", m.tasks_failed}, {"workers_peak", m.workers_peak}, {"compactions", r.compactions}, {"rereads", r.rereads},
-        {"budget_grows", r.budget_grows}, {"stalls", r.stalls}, {"stall_appends", r.stall_appends}, {"mem_chars", r.mem_chars}, {"digest_restarts", r.digest_restarts}, {"pages_used", r.pages_used}, {"pages_unused", r.pages_unused},
+        {"budget_grows", r.budget_grows}, {"stalls", r.stalls}, {"stall_appends", r.stall_appends}, {"mem_chars", r.mem_chars}, {"digest_restarts", r.digest_restarts}, {"index_lines", r.index_lines}, {"index_corrections", r.index_corrections}, {"index_events", r.index_events}, {"pages_used", r.pages_used}, {"pages_unused", r.pages_unused},
         {"files_kept", r.files_kept}, {"avoided_read_chars", r.avoided_read_chars}, {"out_refs", r.out_refs}, {"out_ref_hidden_chars", r.out_ref_hidden_chars}, {"out_ref_reads", r.out_ref_reads}, {"page_build_s", r.page_build_s}, {"rebuild_s", r.rebuild_s},
         {"btf_forks", r.btf_forks}, {"btf_skipped_no_budget", r.btf_skipped_no_budget}, {"btf_skipped_no_plan", r.btf_skipped_no_plan}, {"btf_branches", r.btf_branches},
         {"btf_rungs", r.btf_rungs}, {"btf_eliminated", r.btf_eliminated}, {"btf_adopt_solved", r.btf_adopt_solved}, {"btf_adopt_partial", r.btf_adopt_partial},
@@ -534,6 +534,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.compact_target = o.value("compact_target", 1.0f);
     ac.stable_prefix = o.value("stable_prefix", false);
     ac.digest_layout = o.value("digest_layout", std::string());
+    ac.wm_budget = o.value("wm_budget", 2048);
     ac.strip_thinking = o.value("strip_thinking", false);
     ac.think_budget_max = o.value("think_budget_max", 16000);
     ac.answer_budget_max = o.value("answer_budget_max", 12000);

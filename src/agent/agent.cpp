@@ -3621,7 +3621,15 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 }
             }
             const double dt = since(tt);
-            if (is_mem) { res_.mem_s += dt; res_.mem_calls++; res_.mem_chars += (long) out.size(); } else if (!blocks) { res_.tool_s += dt; }
+            if (is_mem) {
+                res_.mem_s += dt; res_.mem_calls++; res_.mem_chars += (long) out.size();
+                // measurement: which record a memory tool was asked for and the start of what it returned
+                std::string argv = c.args.count("addr") ? arg(c.args, "addr") : c.args.count("query") ? arg(c.args, "query") : c.args.count("type") ? arg(c.args, "type") : "";
+                std::string head = out.substr(0, 240);
+                auto esc = [](std::string v) { std::string o; for (char ch : v) { if (ch == '"' || ch == '\\') o += '\\', o += ch; else if ((unsigned char) ch < 0x20) o += ' '; else o += ch; } return o; };
+                emit_event("mem_call", "\"tool\":\"" + esc(c.name) + "\",\"arg\":\"" + esc(argv.substr(0, 80)) + "\",\"chars\":" + std::to_string(out.size()) +
+                                       ",\"s\":" + std::to_string(dt) + ",\"head\":\"" + esc(head) + "\"");
+            } else if (!blocks) { res_.tool_s += dt; }
             const bool failed = out.rfind("error:", 0) == 0;
             {   // for the next turn's thinking tier: a failure asks for cause analysis; a routine success for little
                 const bool bad_exit = c.name == "run" && out.rfind("exit status ", 0) == 0 && out.rfind("exit status 0", 0) != 0;

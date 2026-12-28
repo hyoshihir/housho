@@ -15,6 +15,8 @@ already archives every step under its #address, mem_read):
   C  differential: B, and a result equal to one already in the stream is written as a reference to it
   D  checkpoint + event log: at a restart the state is frozen into the checkpoint with the stream; afterwards
      only entries and state changes are appended (no state block written again)
+  H<n>  hybrid (three tiers): E's layout with a typed index (longer lines) and a working memory of n tokens (state +
+     the newest entries that fit) written last
   E  external: entries stay in the memory store only; the context keeps the one-line log and the state; a step is
      brought back with mem_read when wanted (cost per fetch given separately - how often an agent would fetch is
      not in the logs)
@@ -63,9 +65,11 @@ def main():
     ap.add_argument('--state-tokens', type=int, default=500)     # state + working memory behind the stable part (measured 1,400-2,300 characters)
     ap.add_argument('--log-tokens-per-turn', type=int, default=40)
     ap.add_argument('--per-job', action='store_true')
+    ap.add_argument('--index-extra', type=int, default=20)       # hybrid: tokens a typed index line is longer than a log line
     a = ap.parse_args()
     cpt, cap = a.chars_per_token, a.cap_chars / a.chars_per_token
-    REP = 'ABCDE'
+    HYB = [512, 1024, 2048, 4096, 8192]
+    REP = list('ABCDE') + ['H%d' % w for w in HYB]
     tot = collections.defaultdict(lambda: collections.Counter())
     for job in a.jobs:
         name = os.path.basename(job.rstrip('/'))
@@ -86,7 +90,7 @@ def main():
                 size_c.append(x / cpt)
             sys_n = min(int(e.get('reused', 0)) for e in ev) or 2400
             comp = sorted((min(n, int(e.get('turn', 0))), e) for e in ev)
-            st = {r: dict(front=0, last=0, base=0.0) for r in REP}                           # stream front (turn), last compaction turn, stable tokens then
+            st = {r: dict(front=0, last=0, base=0.0) for r in 'ABCDE'}                           # stream front (turn), last compaction turn, stable tokens then
             after = {r: [] for r in REP}
             T = tot[name]
             for k, (turn, e) in enumerate(comp):
@@ -124,6 +128,16 @@ def main():
                     aft[r] = sys_n + head + stream + (q.get('base_tail', 0) if r == 'D' else a.state_tokens)
                     in_view[r] = turn - q['front']
                     q['last'] = turn
+                for wmb in HYB:                                                              # hybrid: typed index (longer lines), working memory of wmb tokens last
+                    idx, pidx = stable + a.index_extra * turn, (prev_stable + a.index_extra * comp[k - 1][0]) if k else 0
+                    room, w2, j2 = max(0, wmb - a.state_tokens), 0.0, turn
+                    while j2 > 0 and w2 + size[j2 - 1] <= room:
+                        w2 += size[j2 - 1]
+                        j2 -= 1
+                    r = 'H%d' % wmb
+                    ev_rows[r] = idx - pidx + a.state_tokens + w2
+                    aft[r] = sys_n + idx + a.state_tokens + w2
+                    in_view[r] = turn - j2
                 ev_rows['E'] = (stable - prev_stable if k else stable) + a.state_tokens
                 aft['E'] = sys_n + stable + a.state_tokens
                 in_view['E'] = 0
@@ -171,7 +185,7 @@ def main():
             name, c, T['rec_rows'], T['A_rows'], T['A_rows'] / max(1, T['rec_rows']), T['rec_after'] / c, T['A_after'] / c))
         print('   mean entry tokens per turn %.0f (with references %.0f); mean turn of a compaction %.0f' % (T['entry_tokens'] / T['turns'], T['entry_tokens_c'] / T['turns'], T['turns_at'] / c))
         for r in REP:
-            print('   %s  rows again %8d (%5.1f %% of A)  mean length after %6d  mean context per generated token %6d (%5.1f %% of A)  steps in view after a compaction %5.1f  restarts %d' % (
+            print('   %-5s  rows again %8d (%5.1f %% of A)  mean length after %6d  mean context per generated token %6d (%5.1f %% of A)  steps in view after a compaction %5.1f  restarts %d' % (
                 r, T[r + '_rows'], 100.0 * T[r + '_rows'] / T['A_rows'], T[r + '_after'] / c, T[r + '_load'] / T['gen'], 100.0 * T[r + '_load'] / T['A_load'], T[r + '_view'] / c, T[r + '_restarts']))
 
 

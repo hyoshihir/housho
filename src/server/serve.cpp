@@ -138,6 +138,7 @@ std::string cut_utf8(const std::string & s, size_t n) {
 std::string clean(const std::string & s) { return json(s).dump(-1, ' ', false, json::error_handler_t::replace); }
 
 #include "serve_chat.inc"
+#include "live_ui.inc"
 
 json result_json(Server & S, Session & s) {
     // while the session runs: the runtime's live counters (the agent's own result arrives at the end)
@@ -1035,6 +1036,44 @@ int main(int argc, char ** argv) {
         if (it == S.ledgers.end()) return bad(res, 404, "no ledger record for that session");
         res.set_content(it->second.dump(), "application/json");
     });
+    // The live view: every context (one per sequence) with what it is doing, and who owns it. /ui is the page that draws it.
+    http.Get("/v1/live", [&](const httplib::Request &, httplib::Response & res) {
+        const std::vector<LiveCtx> lc = sched.live();
+        std::map<long, json> owner;                                  // ctx id -> who
+        {
+            std::lock_guard<std::mutex> lk(g_chat.mu);
+            for (auto & kv : g_chat.sessions)
+                if (kv.second->ctx >= 0) owner[(long) kv.second->ctx] = {{"kind", "chat"}, {"name", kv.first}, {"busy", kv.second->busy}, {"requests", kv.second->requests}};
+        }
+        {
+            std::lock_guard<std::mutex> lk(S.mu);
+            for (auto & kv : S.sessions) {
+                Session & s = *kv.second;
+                if (s.state != "running" || !s.rt) continue;
+                try {
+                    for (AgentId a : s.rt->agent_ids()) {
+                        const AgentControlBlock b = s.rt->acb(a);
+                        if (b.ctx >= 0) owner[(long) b.ctx] = {{"kind", "agent"}, {"name", kv.first}, {"agent", (long) a}, {"task", b.task_key}, {"agent_state", (int) b.state}};
+                    }
+                } catch (const std::exception &) {}
+            }
+        }
+        json arr = json::array();
+        for (const LiveCtx & l : lc) {
+            json o = {{"id", (long) l.id}, {"seq", l.seq}, {"evaluated", l.evaluated}, {"pending", l.pending}, {"generated", l.generated}, {"max_tokens", l.max_tokens},
+                      {"job", l.has_job}, {"admitted", l.admitted}, {"decoding", l.decoding}, {"paused", l.paused}, {"mem_wait", l.mem_wait}, {"mem_deferred", l.mem_deferred},
+                      {"parked", l.parked}, {"prefix_wait", l.prefix_wait}, {"tier", l.tier}, {"job_age_s", l.job_age_s}, {"idle_s", l.idle_s}};
+            auto it = owner.find((long) l.id);
+            if (it != owner.end()) o["owner"] = it->second;
+            arr.push_back(o);
+        }
+        int used;
+        { std::lock_guard<std::mutex> lk(S.mu); used = S.used; }
+        json out = {{"t", std::chrono::duration<double>(Clock::now() - S.t0).count()}, {"n_seq", eng.config().n_seq_max}, {"places", S.capacity}, {"places_used", used}, {"contexts", arr}};
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(out.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");
+    });
+    http.Get("/ui", [&](const httplib::Request &, httplib::Response & res) { res.set_content(kLiveUi, "text/html; charset=utf-8"); });
     http.Get("/v1/stats", [&](const httplib::Request &, httplib::Response & res) {
         const Stats st = sched.stats();
         const GpuMemory g = gpu.read();

@@ -154,6 +154,21 @@ struct CtxInfo {
     bool   has_job = false, admitted = false, decoding = false, paused = false;
 };
 
+// One context as the scheduler sees it right now (GET /v1/live).
+struct LiveCtx {
+    CtxId  id = -1;
+    int    seq = -1;
+    int    evaluated = 0;            // tokens in the KV stream
+    int    pending = 0;              // tokens still to evaluate (prompt left, or the one sampled token to feed)
+    int    generated = 0;            // tokens the running job has produced
+    int    max_tokens = 0;           // its limit
+    bool   has_job = false, admitted = false, decoding = false, paused = false;
+    bool   mem_wait = false, mem_deferred = false, seated = true, parked = false, prefix_wait = false;
+    int    tier = 2;                 // agent tier: 0 running, 1 ready, 2 blocked/idle, 3 dormant (as the scheduler numbers it)
+    double job_age_s = 0;            // since the job was submitted (0: no job)
+    double idle_s = 0;               // since its last job ended
+};
+
 struct StepRecord {
     double t;                        // seconds since scheduler start, at step end
     float  dur_ms;
@@ -374,6 +389,7 @@ public:
     std::vector<Token> history(CtxId id);       // the logical history itself
 
     Stats stats();
+    std::vector<LiveCtx> live();                // every context, for the live view (runs on the scheduler thread, like stats())
     std::vector<StepRecord> drain_trace();
     Engine & engine() { return eng_; }
     uint64_t generated() const { return generated_.load(std::memory_order_relaxed); }   // lock-free, for telemetry

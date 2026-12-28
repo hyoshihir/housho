@@ -757,6 +757,32 @@ Stats Scheduler::stats() {
     });
 }
 
+std::vector<LiveCtx> Scheduler::live() {
+    return call([this] {
+        std::vector<LiveCtx> out;
+        const auto now = Clock::now();
+        for (const auto & kv : ctxs_) {
+            const Ctx & c = *kv.second;
+            LiveCtx l;
+            l.id = c.id, l.seq = c.seq, l.evaluated = c.len, l.pending = (int) c.n_pending();
+            l.has_job = c.job != nullptr, l.admitted = c.job && c.job->admitted, l.decoding = c.decoding, l.paused = c.paused;
+            l.mem_wait = c.mem_wait, l.mem_deferred = c.mem_deferred, l.seated = c.seated || !c.parked, l.parked = c.parked;
+            l.prefix_wait = c.pfx_waited && !c.pfx_alone && c.job != nullptr;
+            l.tier = c.tier;
+            if (c.job) {
+                l.generated = (int) c.job->r.tokens.size();
+                l.max_tokens = c.job->p.max_tokens;
+                l.job_age_s = std::chrono::duration<double>(now - c.job->t_submit).count();
+            } else {
+                l.idle_s = std::chrono::duration<double>(now - c.idle_since).count();
+            }
+            out.push_back(l);
+        }
+        std::sort(out.begin(), out.end(), [](const LiveCtx & a, const LiveCtx & b) { return a.seq < b.seq; });
+        return out;
+    });
+}
+
 std::vector<StepRecord> Scheduler::drain_trace() {
     std::lock_guard<std::mutex> lk(trace_mu_);
     std::vector<StepRecord> out;

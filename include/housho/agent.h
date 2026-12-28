@@ -79,6 +79,9 @@ struct AgentConfig {
                                          // over the last stall_turns turns instead of "no file change, no new test
                                          // outcome"; a tool stoppage is reported as its own event and is not answered by a
                                          // compaction. Default off: the present rule stays until the evaluation is read.
+    int   progress_window = 0;           // detector window in turns; 0: stall_turns
+    double progress_points = 0;          // detector threshold in points; 0: the module's default (3)
+    bool  progress_diminish = false;     // detector variant: a program's outputs gain less each time
     bool  progress_log   = false;        // run the detector and log its per-turn verdict ("gain" events) without acting on it
     int   stall_turns    = 0;            // > 0: after this many turns without a file change or a new test outcome the
                                          // context is rebuilt from the runtime's state with a notice (0: off)
@@ -224,9 +227,6 @@ struct AgentConfig {
     // branches with different hypotheses (the budgeted fork: needs btf and branch isolation). "rewind": the agent goes
     // back to its state right after its last progress (a parked fork of it) and is told what the turns since tried.
     std::string stall_action;
-    // Parameters of the information-gain detector (housho/progress.h; progress_info / progress_log): its window is
-    // stall_turns; progress_min_points > 0 replaces the module's threshold (both are placeholders until the rated evaluation).
-    double progress_min_points = 0;
     std::shared_ptr<const ProgressDetector> progress_seed;      // set by the runtime for a branch: the detector of the agent it was forked from (what was seen stays seen)
     // stall_action "ladder": interventions in levels, one level up per unresolved reasoning-stall verdict, back to level 0
     // at progress. 1: the stall notice appended. 2: what was tried and what came back (the detector's record), a different
@@ -662,7 +662,7 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
-    std::map<std::string, std::pair<long, uint64_t>> env_seen_; uint64_t env_epoch_ = 1;   // environment fingerprint for the detector
+    bool prog_set_ = false;
     ProgressDetector prog_; TurnObs prog_turn_; ProgressVerdict prog_verdict_ = ProgressVerdict::Warmup;   // progress_info / progress_log
     bool stall_due() const;
     bool branched_ = false;
@@ -861,6 +861,7 @@ private:
     std::atomic<int> bg_seq_{0};
     std::map<std::string, std::map<std::string, int>> file_next_;
 public:
+    uint64_t env_fingerprint(const std::vector<std::string> & abs_paths);   // state a command is about to run in (progress detector)
     long fs_stamp(const std::string & abs);  // size and modification time in one number; 0: no such file
     bool remote() const { return (bool) cfg_.remote_exec; }
     bool fs_read_text(const std::string & abs, std::string * out) { return fs_read(abs, out); }

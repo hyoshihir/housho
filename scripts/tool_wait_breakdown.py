@@ -84,7 +84,7 @@ CATS = ["file", "search", "build", "test", "script", "network", "vm", "sleep", "
 SKIP_HEAD = {"cd", "export", "set", "unset", "fi", "done", "esac", "true", ":", "pushd", "popd", "source", ".", "ulimit", "umask", "shopt", "trap", "local", "}", "break", "continue", "exit", "return"}
 # runtime-generated commands (src/agent/agent.cpp: fs_read, fs_write, fs_stamp, fs_list, fs_remove, run_background)
 RUNTIME = [
-    ("fs_stamp",  re.compile(r"^stat -c '%s %Y' -- ")),
+    ("fs_stamp",  re.compile(r"^stat -c '%s %[Yy]' -- ")),
     ("fs_read",   re.compile(r"^test -f '.*' && head -c 4000000 -- ")),
     ("fs_write",  re.compile(r'^mkdir -p "\$\(dirname ')),
     ("fs_write",  re.compile(r"^printf %s '[A-Za-z0-9+/=]*' \| base64 -d >> ")),

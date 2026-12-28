@@ -114,6 +114,16 @@ uint64_t ProgressDetector::hash(const std::string & s) {         // FNV-1a
     return h ? h : 1;
 }
 
+ToolState ProgressDetector::run_state(const std::string & command, int exit, double dur_s, double limit_s) {
+    const size_t e = command.find_last_not_of(" \t\n;");
+    const bool background = (e != std::string::npos && command[e] == '&' && (e == 0 || command[e - 1] != '&')) || command.find("nohup ") != std::string::npos ||
+                            command.find(" & ") != std::string::npos;
+    if ((exit == 124 || exit == 137) && dur_s >= 0.9 * limit_s) return ToolState::TimedOut;
+    if (exit > 128) return ToolState::Stopped;
+    if (background && exit == 0) return ToolState::Running;
+    return ToolState::Done;
+}
+
 bool ProgressDetector::changes_state(const std::string & cmd) {
     if (command_class(cmd)[0] == 'b' || command_class(cmd)[0] == 'i') return true;
     for (const char * k : {"sed -i", "git apply", "git checkout", "git reset", "git stash"}) if (cmd.find(k) != std::string::npos) return true;

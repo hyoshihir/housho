@@ -486,6 +486,9 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.stall_append = o.value("stall_append", false);
     ac.progress_info = o.value("progress_info", false);
     ac.progress_log = o.value("progress_log", false);
+    ac.progress_window = o.value("progress_window", 0);
+    ac.progress_points = o.value("progress_points", 0.0);
+    ac.progress_diminish = o.value("progress_diminish", false);
     ac.thought_branches = o.value("thought_branches", 0);
     ac.branch_share_state = o.value("branch_share_state", true);
     ac.verifier_search = o.value("verifier_search", false);
@@ -498,7 +501,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.af_max_forks = o.value("af_max_forks", 2); ac.af_gap_turns = o.value("af_gap_turns", 6); ac.af_marker = o.value("af_marker", true);
     ac.af_verify = o.value("af_verify", 0); ac.af_verify_tokens = o.value("af_verify_tokens", 5000L); ac.af_net_shared = o.value("af_net_shared", false);
     ac.stall_action = o.value("stall_action", std::string()); ac.stall_branches = o.value("stall_branches", 2); ac.stall_max_forks = o.value("stall_max_forks", 2);
-    ac.progress_min_points = o.value("progress_min_points", 0.0); ac.ladder_fork = o.value("ladder_fork", false); ac.ladder_end = o.value("ladder_end", true);
+    ac.ladder_fork = o.value("ladder_fork", false); ac.ladder_end = o.value("ladder_end", true);
 
     ac.btf_rung_tokens = o.value("btf_rung_tokens", 3000L);
     ac.btf_think_budget = o.value("btf_think_budget", 0);

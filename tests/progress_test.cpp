@@ -94,6 +94,42 @@ int main() {
     }
     check(ProgressDetector::changes_state("cat > /app/x.py <<'EOF'") && !ProgressDetector::changes_state("ls 2>&1 > /dev/null") && !ProgressDetector::changes_state("python3 t.py > /tmp/o.txt") &&
           ProgressDetector::changes_state("sed -i s/a/b/ f") && ProgressDetector::changes_state("pip install numpy") && !ProgressDetector::changes_state("grep -n 'a->b' f.c"), "state-changing shell commands by text rules");
+    {   // the state of a run call, from command, exit status, duration and limit
+        typedef ProgressDetector P;
+        check(P::run_state("make -j4", 0, 12, 120) == ToolState::Done && P::run_state("make", 2, 3, 120) == ToolState::Done, "run_state: a command that returned (0 or an error status) is done");
+        check(P::run_state("pytest -x", 124, 120.2, 120) == ToolState::TimedOut && P::run_state("pytest -x", 137, 119, 120) == ToolState::TimedOut, "run_state: 124 / 137 at the limit is a time-out");
+        check(P::run_state("./crash", 137, 2, 120) == ToolState::Stopped && P::run_state("./crash", 139, 1, 120) == ToolState::Stopped && P::run_state("x", 143, 5, 120) == ToolState::Stopped,
+              "run_state: killed well before the limit, or another signal, is stopped (not a time-out)");
+        check(P::run_state("timeout 5 ./srv", 124, 5, 120) == ToolState::Done, "run_state: the command's own `timeout` (124 long before the limit) is its result, not the runtime's time-out");
+        check(P::run_state("./server --port 80 &", 0, 0.1, 120) == ToolState::Running && P::run_state("nohup ./server > log 2>&1", 0, 0.1, 120) == ToolState::Running &&
+              P::run_state("./server & sleep 1; curl localhost", 0, 1.2, 120) == ToolState::Running, "run_state: a command put in the background is running");
+        check(P::run_state("make && make test", 0, 3, 120) == ToolState::Done && P::run_state("a 2>&1 | tail", 0, 1, 120) == ToolState::Done && P::run_state("./server &", 1, 0.1, 120) == ToolState::Done,
+              "run_state: && and 2>&1 are not background; a background start that failed is done");
+    }
+    {   // environment fingerprint: the same command with the same output on another before-state is a legitimate re-run
+        ProgressDetector d;
+        one(d, 1, run("./check.sh", "3 failed\n", 1, 1001));
+        TurnVerdict same = one(d, 2, run("./check.sh", "3 failed\n", 1, 1001)), other = one(d, 3, run("./check.sh", "3 failed\n", 1, 2002)), back = one(d, 4, run("./check.sh", "3 failed\n", 1, 2002));
+        check(same.gain.repeats_same_state == 1 && same.gain.legit_reruns == 0 && same.gain.points == 0, "fingerprint unchanged: the repetition is a repeat on the same state, no points");
+        check(other.gain.legit_reruns == 1 && other.gain.repeats_same_state == 0, "fingerprint changed: the same command is a legitimate re-run");
+        check(back.gain.repeats_same_state == 1 && back.gain.points == 0, "fingerprint unchanged again: a repeat again");
+        ProgressDetector e;
+        one(e, 1, run("./check.sh", "3 failed\n", 1, 1001));
+        TurnVerdict changed = one(e, 2, run("./check.sh", "1 failed\n", 1, 2002));
+        check(changed.gain.legit_reruns == 1 && changed.gain.changed_outputs == 1 && changed.gain.points >= 1, "fingerprint changed and another output: full points of a re-run, not the damped same-state value");
+    }
+    {   // twelve turns of commands that are stopped: tool stoppage, not a reasoning stall; twelve running ones: no points, a stall
+        ProgressDetector d, r;
+        TurnVerdict v, w;
+        for (int i = 1; i <= 12; ++i) {
+            ToolObs o = run("./wait_for_service " + std::to_string(i), ""); o.exit = 143; o.state = ToolState::Stopped; o.dur_s = 20;
+            v = one(d, i, o);
+            ToolObs q = run("./server " + std::to_string(i) + " &", "started\n"); q.state = ToolState::Running; q.dur_s = 0.1;
+            w = one(r, i, q);
+        }
+        check(v.verdict == ProgressVerdict::ToolStoppage && v.window.tool_stopped == 12 && v.window.points == 0, "12 stopped calls: verdict tool_stoppage, no points");
+        check(w.verdict == ProgressVerdict::Stall && w.window.tool_running == 12 && w.window.points == 0, "12 background starts: counted as running, their output is no result, verdict stall");
+    }
     std::printf("PROGRESS_TEST %s\n", g_fail ? "FAILED" : "ALL PASS");
     return g_fail ? 1 : 0;
 }

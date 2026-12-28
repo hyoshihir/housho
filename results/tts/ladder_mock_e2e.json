@@ -8,7 +8,7 @@
   {
    "check": "K2: the detector's stall verdict is answered as before, by a rebuild",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.8771267730000001, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005278318, 'rebuild_stall_evaluated': 2380, 'rebuild_sta"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.87778315, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005280188000000001, 'rebuild_stall_evaluated': 2380, 'rebuild_st"
   },
   {
    "check": "K2: the stalls are the detector's verdicts (counted), no ladder level is used; without the option no verdict is counted",
@@ -16,14 +16,14 @@
    "detail": "({'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 0, 'tool_stoppage': 0, 'undecided': 0}, {'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0,"
   },
   {
-   "check": "parameters: the detector's threshold is a session option (the first window, one new output, is a stall at the default and progress at 0.5); the window is stall_turns",
+   "check": "parameters: the detector's threshold is a session option (the first window, one new output, is a stall at the default and progress at 0.5); the window is progress_window, else stall_turns",
    "ok": true,
    "detail": "({'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 11}, {'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0"
   },
   {
    "check": "K4: detector + stall_append: the notice is appended, nothing is rebuilt; the gain the detector then sees counts as recovery",
    "ok": true,
-   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173673857, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173856267, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "level 1: the first unresolved stall verdict is answered by the appended notice only",
@@ -53,7 +53,7 @@
   {
    "check": "level 2: the message holds the detector's record of what was tried and what came back; no generation was made to write it",
    "ok": true,
-   "detail": "(579, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.858981397, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002094915, 'rebuild_stall_evaluated': 945, 'rebuild_stall_g"
+   "detail": "(579, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.8607212500000001, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002111092, 'rebuild_stall_evaluated': 945, 'rebuild_"
   },
   {
    "check": "level 4: no state to return to -> a rebuild; unresolved again -> a rebuild; unresolved again -> the session ends",
@@ -63,7 +63,7 @@
   {
    "check": "K5: never a fork, never a sandbox",
    "ok": true,
-   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.858981397, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002094915, 'rebuild_stall_evaluated': 945, 'rebuild_stall_gpu_s'"
+   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.8607212500000001, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002111092, 'rebuild_stall_evaluated': 945, 'rebuild_stall"
   },
   {
    "check": "accounting: every verdict has exactly one counted intervention; unresolved stalls are counted as not recovered",
@@ -93,7 +93,7 @@
   {
    "check": "level 3: two branches, different hypotheses, a sandbox each; exactly one adopted (its state continues)",
    "ok": true,
-   "detail": "(['adopted: state and environment (finished, own test passed)', 'findings returned'], [('probe', 0), ('create', 1), ('create', 2), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('diff', 1), ('diff', 2), ('adopt', 1), ('drop', 1), ('drop', 2)])"
+   "detail": "(['adopted: state and environment (finished, own test passed)', 'findings returned'], [('probe', 0), ('create', 1), ('create', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('diff', 1), ('diff', 2), ('adopt', 1), ('drop', 1), ('drop', 2)]"
   },
   {
    "check": "level 3: the adopted branch counts as progress: the ladder is back at level 0 and level 4 is not reached",

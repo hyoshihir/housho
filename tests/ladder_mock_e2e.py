@@ -4,7 +4,8 @@
     tests/ladder_mock_e2e.py <housho-serve-mock> <muse model.gguf> [output.json]
 
 The detector is the information-gain module of the integration branch (include/housho/progress.h, option
-progress_info), with window = stall_turns = 3 here and the module's placeholder threshold. Nothing here says anything
+progress_info), with window = stall_turns = 3 here and the module's default threshold (session options progress_window,
+progress_points, progress_diminish set them; no setting is registered for the K arms yet). Nothing here says anything
 about a model's ability or about the detector's quality (that is the integration branch's rated evaluation). What is shown (arms K1..K6 of the protocol, addendum 5):
 
   K2          the detector's stall verdict, answered as before (rebuild); the threshold is a session parameter
@@ -100,9 +101,9 @@ try:
           "K2: the detector's stall verdict is answered as before, by a rebuild", sc(r2))
     check(ld(r2).get("reasoning_stall") == sc(r2).get("stalls") and ld(r1).get("reasoning_stall") == 0 and ld(r1).get("progress") == 0 and ld(r2).get("l1") == 0,
           "K2: the stalls are the detector's verdicts (counted), no ladder level is used; without the option no verdict is counted", (ld(r1), ld(r2)))
-    e = Env(); r3, _ = run(e, T_STALL, **dict(DET, progress_min_points=0.5)); e.close()
+    e = Env(); r3, _ = run(e, T_STALL, **dict(DET, progress_points=0.5)); e.close()
     check(ld(r2).get("progress") == 0 and ld(r3).get("progress", 0) >= 1,
-          "parameters: the detector's threshold is a session option (the first window, one new output, is a stall at the default and progress at 0.5); the window is stall_turns", (ld(r2), ld(r3)))
+          "parameters: the detector's threshold is a session option (the first window, one new output, is a stall at the default and progress at 0.5); the window is progress_window, else stall_turns", (ld(r2), ld(r3)))
 
     e = Env(); res, _ = run(e, T_STALL, **dict(DET, stall_append=True)); s = sc(res)
     check(res["status"] == "done" and s.get("appends") == 1 and s.get("rebuilds_stall") == 0 and res.get("compactions", 0) == 0 and ld(res).get("reasoning_stall") == 1 and s.get("recovered") == 1,

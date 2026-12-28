@@ -1075,12 +1075,17 @@ The information-gain detector is the module of the integration lane (`include/ho
 progress / stall / tool stoppage, reasons and gain counters out. This branch does not judge progress itself any
 more: the output-hash set of addendum 4.2 is removed; a branch of a fork continues a COPY of its lead's detector
 (what the lead saw stays seen) and its evidence (item 3 of 4.2: new information; item 2: an error that is gone)
-is what that detector counted for the branch. Parameters kept as session options, NOT fixed here: window =
-`stall_turns`, threshold = `progress_min_points` (module default 3.0). Both are placeholders until the
-integration lane's rated evaluation; known limits of the module at this commit (environment fingerprint, running
-tools not reported at run time) are theirs to fix and will be merged again. **No K-arm run is registered with
-final values in this addendum.** The run registration (set, seeds, parameter values, recomputed pass rates of the
-rule) is addendum 5a, written after the screen and after the evaluated values are passed on.
+is what that detector counted for the branch. Parameters are session options of the integration lane, NOT fixed
+here: `progress_window` (else `stall_turns`), `progress_points`, `progress_diminish` (merged with `muse-int`
+713944a, which also makes the environment fingerprint a real probe and classifies running / stopped / timed-out
+tools). State of the detector's own evaluation (`docs/muse-stall-survey.md`, the integration lane's result, not
+ours): at its chosen setting (window 6, 4 points, diminishing on) the held-out half gave 9 of 56 false positives
+against 22 of 56 for the present rule, but 3 of 11 misses against 1 of 11; by that lane's registered rule it is
+NOT called better, and a revised version will be evaluated on a fresh rated sample. The committed default
+(window 12, 3 points) flagged nothing there, i.e. it would switch stall handling off: it must not be used for
+K2 / K4 / K5 / K6. **No K-arm run is registered in this addendum, and the registration stays open until the
+revised detector has its evaluation.** The run registration (set, seeds, detector setting, recomputed pass rates
+of the rule) is addendum 5a.
 
 ## 5.2 The ladder (K5, K6), as implemented
 

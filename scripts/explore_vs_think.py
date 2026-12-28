@@ -10,7 +10,7 @@ those of failure_analysis.py. The runtime's own file plumbing is left out.
 import glob, json, os, re, sys, statistics as st
 
 WRITE = re.compile(r"printf %s '[A-Za-z0-9+/=]{8,}'|cat\s*>+\s*\S+\s*<<|\btee\b|\bsed -i\b|\bpatch\b|git apply|>\s*/(app|workspace|root|home)\S+\.\w+")
-PROBE = re.compile(r"^(mkdir -p \"\$\(dirname|test -f '|stat -c '%s %Y')")
+PROBE = re.compile(r"^(mkdir -p \"\$\(dirname|test -f '|stat -c '%s %[Yy]')")
 TEST = re.compile(r"\bpytest\b|\bunittest\b|\bctest\b|make\s+(test|check)|cargo test|go test|npm (run )?test|bun test|lake build|\blean\b|\./[\w./-]*test[\w.-]*|python3? \S*test\S*\.py|g\+\+ .*&&\s*\./|gcc .*&&\s*\./|\./a\.out|python3? (-c|-|\S+\.py)")
 SETUP = re.compile(r"\b(apt(-get)?|pip3?|conda|npm|opam|cargo|gem) (install|add|update)\b|\bsystemctl\b|\bservice \w+ (re)?start\b|\bnohup\b|&\s*$")
 INSPECT = re.compile(r"^\s*(cd \S+\s*(&&|;)\s*)?(ls|cat|head|tail|find|grep|rg|sed -n|wc|file|stat|which|type|echo|pwd|tree|du|df|ps|env|uname|id|git (status|log|diff|show)|less|awk|xxd|hexdump|strings|nl)\b")

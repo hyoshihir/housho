@@ -488,6 +488,24 @@ long Runtime::fs_stamp(const std::string & abs) {
     return file_stamp(abs);
 }
 
+// Fingerprint of the environment a command is about to run in: size and modification time of the working directory
+// (it changes when an entry is created, removed or renamed in it) and of the given files. One command on the remote
+// side; it starts like the freshness probe so that the trace tools file it with the runtime's own plumbing.
+uint64_t Runtime::env_fingerprint(const std::vector<std::string> & abs_paths) {
+    const std::string root = resolve(".");
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](const std::string & s) { for (unsigned char ch : s) h = (h ^ ch) * 1099511628211ull; };
+    if (cfg_.remote_exec) {
+        std::string cmd = "stat -c '%s %y' -- " + sh_quote(root.empty() ? "." : root);
+        for (const auto & p : abs_paths) if (!p.empty()) cmd += " " + sh_quote(p);
+        mix(rexec(cmd + " 2>/dev/null", 30).second);
+    } else {
+        mix(std::to_string(file_stamp(root)));
+        for (const auto & p : abs_paths) if (!p.empty()) mix(" " + std::to_string(file_stamp(p)));
+    }
+    return h | 1ull;
+}
+
 std::string Runtime::fs_list(const std::string & abs) {
     if (cfg_.remote_exec) {
         auto r = rexec("cd " + sh_quote(abs) + " && find . \\( -name .git -o -name __pycache__ -o -name node_modules -o -name .pytest_cache \\) -prune -o -type f -print 2>/dev/null"
@@ -3023,11 +3041,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         prog_ = *cfg_.progress_seed;
         prog_.reset_window();
         prog_base_ = prog_.total();
-    } else if (cfg_.progress_info || cfg_.progress_log) {
-        ProgressConfig pc;
-        if (cfg_.stall_turns > 0) pc.window = cfg_.stall_turns;
-        if (cfg_.progress_min_points > 0) pc.min_points = cfg_.progress_min_points;
-        prog_ = ProgressDetector(pc);
+        prog_set_ = true;
     }
     sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
     Addr last = mem.write(Kind::User, id_, cfg_.task, parent_ > 0 ? mem.last_of(parent_) : 0, task);
@@ -3753,6 +3767,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             const auto tt = Clock::now();
             std::string out, missing;
             bool repeat = false;
+            uint64_t env_before = 0;                               // environment fingerprint before a run call (progress detector)
             double tool_dur_s = 0;                                 // wall time of the call (progress detector)
             if (tool) {
                 for (const ToolParam & tp : tool->params) {
@@ -3777,6 +3792,11 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 rt_.met_.repeat_calls++;
             } else {
                 try {
+                    if ((cfg_.progress_info || cfg_.progress_log) && c.name == "run") {   // the environment BEFORE the call, one probe
+                        std::vector<std::string> tracked;
+                        for (const auto & kv : views_) if (tracked.size() < 64) tracked.push_back(rt_.resolve(kv.first));
+                        env_before = rt_.env_fingerprint(tracked);
+                    }
                     const auto t_tool = Clock::now();
                     out = tool->fn(c.args, *this);
                     tool_dur_s = since(t_tool);
@@ -3862,29 +3882,8 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 o.dur_s = tool_dur_s;
                 if (c.name == "run") {
                     if (out.rfind("exit status ", 0) == 0) o.exit = std::atoi(out.c_str() + 12);
-                    // The state of the call when the turn's record is taken. A command ended by the time limit (the
-                    // executor kills it: 124 / 137 after about the limit) timed out; one ended by another signal was
-                    // stopped; one the agent put in the background (trailing &, nohup) is still running - what it
-                    // printed so far is not its result.
-                    const double limit = std::atof(arg(c.args, "timeout", std::to_string(rt_.cfg_.run_timeout_s)).c_str());
-                    size_t e = o.command.find_last_not_of(" \t\n;");
-                    const bool background = (e != std::string::npos && o.command[e] == '&' && (e == 0 || o.command[e - 1] != '&')) || o.command.find("nohup ") != std::string::npos ||
-                                            o.command.find(" & ") != std::string::npos;
-                    if ((o.exit == 124 || o.exit == 137) && tool_dur_s >= 0.9 * limit) o.state = ToolState::TimedOut;
-                    else if (o.exit > 128) o.state = ToolState::Stopped;
-                    else if (background && o.exit == 0) o.state = ToolState::Running;
-                    // Cheap fingerprint of the environment before the call: a counter of the changes the runtime has
-                    // observed in the files it tracks for this agent - size / time stamp or content version of a file in
-                    // view differing from what was recorded for it (its own probes find changes made through the
-                    // shell), and files the agent wrote. A file seen for the first time is not a change.
-                    for (const auto & kv : views_) {
-                        const std::pair<long, uint64_t> now{kv.second.stamp, kv.second.hash};
-                        auto it = env_seen_.find(kv.first);
-                        if (it == env_seen_.end()) env_seen_[kv.first] = now;
-                        else if (it->second != now) it->second = now, env_epoch_++;
-                    }
-                    const uint64_t fp = env_epoch_;
-                    o.env = fp;
+                    o.state = ProgressDetector::run_state(o.command, o.exit, tool_dur_s, std::atof(arg(c.args, "timeout", std::to_string(rt_.cfg_.run_timeout_s)).c_str()));
+                    o.env = env_before;
                 }
                 o.content = c.args.count("content") ? arg(c.args, "content") : arg(c.args, "new_text");
                 o.old_content = arg(c.args, "old_text");
@@ -4024,10 +4023,14 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         turns_since_progress_++;
         live_stall_ = turns_since_progress_;
         if (cfg_.progress_info || cfg_.progress_log) {
-            if (prog_.total().calls == 0 && cfg_.stall_turns > 0 && prog_.config().window != cfg_.stall_turns) {
-                ProgressConfig pc = prog_.config();
-                pc.window = cfg_.stall_turns;
+            if (!prog_set_) {                                    // window: progress_window, else the stall rule's length
+                ProgressConfig pc;
+                const int w = cfg_.progress_window > 0 ? cfg_.progress_window : cfg_.stall_turns;
+                if (w > 0) pc.window = w;
+                if (cfg_.progress_points > 0) pc.min_points = cfg_.progress_points;
+                pc.diminish = cfg_.progress_diminish;
                 prog_ = ProgressDetector(pc);
+                prog_set_ = true;
             }
             prog_turn_.turn = res_.turns;
             const TurnVerdict pv = prog_.observe(prog_turn_);

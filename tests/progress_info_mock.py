@@ -24,6 +24,10 @@ def call(cmd):
 
 
 rules = [{"match": "LOOPTASK", "text": call("ls"), "end": "<|eot|>"}, {"match": "EXPLORETASK", "text": call("echo step_1_"), "end": "<|eot|>"}]
+# HANGTASK: every call runs into the runtime's time limit. ENVTASK: the same command with the same output every turn,
+# but it changes the working directory behind the detector's back (no word in the command says so).
+rules += [{"match": "HANGTASK", "text": call("sleep 30").replace('</atem:parameter>', '</atem:parameter>\n<atem:parameter name="timeout">1</atem:parameter>'), "end": "<|eot|>"},
+          {"match": "ENVTASK", "text": call("bash tick.sh"), "end": "<|eot|>"}]
 for i in range(1, 40):                                   # the output of step i asks for step i + 1
     rules.append({"match": "step_%d_" % i, "text": call(("echo step_%d_" if i % 2 else "printf 'step_%d_\\n'") % (i + 1)), "end": "<|eot|>"})
 json.dump(rules, open(os.path.join(tmp, "replies.json"), "w"))
@@ -40,12 +44,18 @@ try:
         except Exception:
             time.sleep(0.2)
     for task, wide, expect in (("LOOPTASK: keep listing the directory.", False, 12), ("LOOPTASK: keep listing the directory.", True, 12),
-                               ("EXPLORETASK: look around.", False, 12), ("EXPLORETASK: look around.", True, None)):
+                               ("EXPLORETASK: look around.", False, 12), ("EXPLORETASK: look around.", True, None),
+                               ("HANGTASK: wait for it.", True, None), ("ENVTASK: tick.", True, 12)):
         work = tempfile.mkdtemp(prefix="w_", dir=tmp)
         before = set(glob.glob(os.path.join(tmp, "data", "**", "*.events.jsonl"), recursive=True))
 
+        open(os.path.join(work, "tick.sh"), "w").write('date +%s%N > "f_$(date +%s%N)"; echo same\n')
+
         def execute(command, timeout_s):
-            p = subprocess.run(["bash", "-c", command], cwd=work, capture_output=True, text=True, timeout=30)
+            try:
+                p = subprocess.run(["bash", "-c", command], cwd=work, capture_output=True, text=True, timeout=min(30, timeout_s))
+            except subprocess.TimeoutExpired:
+                return 124, ""                           # what `timeout` reports for a command it had to end
             return p.returncode, p.stdout + p.stderr
         res, trace = run_session(url, task, execute, deadline_s=120, workspace=work, agents=1, memory_tools=False, max_tokens=200,
                                  max_turns=30, context_budget=48000, stall_turns=12, stall_append=True, progress_info=wide, progress_log=True, run_timeout_s=30)
@@ -54,7 +64,16 @@ try:
         stalls = [e for e in ev if e["event"] == "stall"]
         gains = [e for e in ev if e["event"] == "gain"]
         first = stalls[0]["turn"] if stalls else None
-        ok = first == expect and len(gains) >= 20
+        stops = [e for e in ev if e["event"] == "tool_stoppage"]
+        tot = lambda k: sum(g["gain"].get(k, 0) for g in gains)
+        ok = first == expect and len(gains) >= (10 if task.startswith("HANG") else 20)
+        if task.startswith("HANG"):                      # tool stoppage is reported as such, never as a stall
+            ok = ok and len(stops) >= 1 and stops[0]["turn"] == 12 and tot("tool_timeouts") == len(gains) and not stalls
+        if task.startswith("ENV"):                       # every repetition found another directory state: legitimate re-runs
+            ok = ok and tot("legit_reruns") == len(gains) - 1 and tot("repeats_same_state") == 0
+        if task.startswith("LOOP"):                      # nothing changed between the repetitions
+            ok = ok and tot("legit_reruns") == 0 and tot("repeats_same_state") == len(gains) - 1
+        print("      stoppage events %d, time-outs %d, legitimate re-runs %d, repeats on the same state %d" % (len(stops), tot("tool_timeouts"), tot("legit_reruns"), tot("repeats_same_state")))
         fail += not ok
         print("  [%s] %s progress_info %s: first stall after turn %s (expected %s); turns %s, stalls %d, gain events %d, window points at turn 12: %s" % (
             "PASS" if ok else "FAIL", task.split(":")[0], wide, first, expect, res.get("turns"), len(stalls), len(gains),

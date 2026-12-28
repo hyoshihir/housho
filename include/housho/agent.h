@@ -79,6 +79,9 @@ struct AgentConfig {
                                          // over the last stall_turns turns instead of "no file change, no new test
                                          // outcome"; a tool stoppage is reported as its own event and is not answered by a
                                          // compaction. Default off: the present rule stays until the evaluation is read.
+    int   progress_window = 0;           // detector window in turns; 0: stall_turns
+    double progress_points = 0;          // detector threshold in points; 0: the module's default (3)
+    bool  progress_diminish = false;     // detector variant: a program's outputs gain less each time
     bool  progress_log   = false;        // run the detector and log its per-turn verdict ("gain" events) without acting on it
     int   stall_turns    = 0;            // > 0: after this many turns without a file change or a new test outcome the
                                          // context is rebuilt from the runtime's state with a notice (0: off)
@@ -588,6 +591,7 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
+    bool prog_set_ = false;
     ProgressDetector prog_; TurnObs prog_turn_; ProgressVerdict prog_verdict_ = ProgressVerdict::Warmup;   // progress_info / progress_log
     bool stall_due() const;
     bool branched_ = false;

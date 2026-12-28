@@ -199,3 +199,63 @@ re-tuned after the held-out numbers are seen.
 its miss rate is not higher, by the point values; with overlapping ranges this is stated as "not separated at this
 sample size". A worse or mixed result is recorded as such. No default changes on this evaluation alone: a
 real-agent comparison at 48,000 with a rejection rule on the solved count comes after it.
+
+## Evaluation of the stall verdict: result (2026-12-28, run as registered; development logs, CPU replay)
+
+Labels frozen before the detector was run on any sampled session: three answer files of 135 lines, sha256
+prefixes e6ed0d6232761ea4 / 9eeac7f02bffe753 / c98044039cbe71ca. Raters: three LLM readers (Fable 5.2, Opus,
+Sonnet), not humans - the figures below are agreement between models and a two-of-three model label, not ground
+truth. Script: `scripts/stall_eval.py` (phases agreement, tune, final, run in that order, the final phase once).
+
+**Agreement.** Marginals `true_stall` 14 / 16 / 20 of 135; nobody used `tool_stoppage` or `undecidable`, so the
+four-label and the merged figures are the same: Fleiss' kappa 0.817; Cohen 0.925 / 0.732 / 0.808 (r1-r2, r1-r3,
+r2-r3); 127 of 135 windows with three equal labels; votes for intervention per window 0: 114, 1: 5, 2: 3, 3: 13.
+Reference labels: 119 `normal_exploration`, 16 `true_stall`, none without a label.
+
+**The present rule on the sample (its verdict is the half; no tuning involved).** Of its 63 flagged windows the
+reference calls 48 normal exploration and 15 true stall: 48 false positives of 63 verdicts (76 %). Of the 72
+unflagged windows the reference calls 1 a true stall (its one miss) and 71 normal.
+
+**Tuning half (odd ids; 68 windows: 5 reference stalls, 63 normal).** The detector's committed setting (window
+12, 3 points, diminishing off) flags nothing here: 0 false positives, 5 of 5 stalls missed - and so does every
+setting with diminishing off and a window of 10 or 12. Chosen by the registered criterion: **window 6, 4 points,
+diminishing on** (balanced accuracy 0.873; 16 false positives, 0 misses on the tuning half; present rule there 26
+false positives, 0 misses).
+
+**Held-out half (even ids; 67 windows: 11 reference stalls, 56 normal), evaluated once.**
+
+| rule | false positives | misses |
+|---|---|---|
+| present rule | 22/56 = 39.3 % (95 % 27.6-52.4) | 1/11 = 9.1 % (1.6-37.7) |
+| detector, window 6 / 4 points / diminishing on | 9/56 = 16.1 % (8.7-27.8) | 3/11 = 27.3 % (9.7-56.6) |
+| the same, weighted to the population (533 stall windows x 8.46, 423 non-overlapping unflagged windows x 5.88) | present 48.2 %, detector 17.7 % | present 6.5 %, detector 28.1 % |
+
+**Reading, by the registered rule: mixed - the detector is NOT called better.** Its false-positive rate is lower
+(ranges just overlap), its miss rate is higher by the point values. The miss rates rest on 11 reference stalls in
+the held-out half (16 in the whole sample): 1 against 3 missed windows, ranges wide and overlapping - not
+separated at this sample size. Of the 3 detector misses, 2 had been flagged by it earlier inside the same window
+and it read "progress" again at the window's last turn; 1 was not flagged inside the window at all.
+
+* `tool_stoppage`: no rater used the label, so the registered breakdown is empty. The survey's mechanical
+  criterion (a call at a time limit or >= 60 s, twice or half the tool time) marks 17 of the 135 windows - 2
+  flagged, 15 unflagged; all three raters call all 17 normal exploration. The detector calls 15 of them progress,
+  1 tool stoppage, 1 stall. On this sample "command not returning" windows are long builds and waits the raters
+  accept as work; the 27 such stalls of the population are represented by 2 windows, too few to say more.
+* time to intervention, 448 sessions (31 shorter than 12 turns), turn of the first verdict: present rule
+  (recorded) quartiles 12 / 12 / 16, 119 sessions never flagged; detector (replayed without resets) 10 / 14 / 21,
+  108 never flagged. Inside reference-stall windows the detector first flags at turn 1, 1, 1, 1, 1, 5, 6, 8, 9,
+  12 and not at all once (held-out half).
+* start-of-session windows: held-out half (28 normal, 2 stalls) present rule 12/28 false positives, 0/2 misses;
+  detector 7/28, 1/2. Whole sample, tuning half included (51 normal, 4 stalls): 19/51, 0/4 against 15/51, 1/4.
+  The detector still flags a quarter of the normal first windows.
+
+**Limits.** (1) The replay is fed from logs: no prose, environment fingerprint 0, outputs cut at 2,000 characters,
+the runtime's own re-reads counted as the agent's; a live session gives the detector more. (2) The chosen setting
+needs the program-level diminishing variant, which made sustained exploration a stall in the scripted check
+(the reason it is not the default). (3) Raters saw tool calls only, not the task or the agent's text. (4) One
+sample, 16 reference stalls.
+
+**Consequence.** No default changes. `progress_info` at its committed setting would in effect switch stall
+handling off (it flagged none of the tuning windows); the chosen setting is reachable with the session options
+`progress_window` 6, `progress_points` 4, `progress_diminish` true (all default off / module default); read it as "fewer false alarms, more misses, unproven". The owed next step is unchanged: a
+real-agent comparison at 48,000 with the rejection rule on the solved count.

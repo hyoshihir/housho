@@ -3757,10 +3757,14 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         turns_since_progress_++;
         live_stall_ = turns_since_progress_;
         if (cfg_.progress_info || cfg_.progress_log) {
-            if (prog_.total().calls == 0 && cfg_.stall_turns > 0 && prog_.config().window != cfg_.stall_turns) {
+            if (!prog_set_) {                                    // window: progress_window, else the stall rule's length
                 ProgressConfig pc;
-                pc.window = cfg_.stall_turns;
+                const int w = cfg_.progress_window > 0 ? cfg_.progress_window : cfg_.stall_turns;
+                if (w > 0) pc.window = w;
+                if (cfg_.progress_points > 0) pc.min_points = cfg_.progress_points;
+                pc.diminish = cfg_.progress_diminish;
                 prog_ = ProgressDetector(pc);
+                prog_set_ = true;
             }
             prog_turn_.turn = res_.turns;
             const TurnVerdict pv = prog_.observe(prog_turn_);

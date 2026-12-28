@@ -130,6 +130,21 @@ int main() {
         check(v.verdict == ProgressVerdict::ToolStoppage && v.window.tool_stopped == 12 && v.window.points == 0, "12 stopped calls: verdict tool_stoppage, no points");
         check(w.verdict == ProgressVerdict::Stall && w.window.tool_running == 12 && w.window.points == 0, "12 background starts: counted as running, their output is no result, verdict stall");
     }
+    {   // version 2, latch: a stall verdict is not taken back by one late turn that tips the window, only by fresh gain
+        ProgressConfig c; c.window = 4; c.min_points = 2; c.latch_points = 2;
+        ProgressConfig c0 = c; c0.latch_points = 0;
+        ProgressDetector d(c), p(c0);
+        std::string seq, seq0;
+        for (int i = 1; i <= 7; ++i) {                           // the same command and output four times, then three new ones (1 point each)
+            const std::string cmd = i <= 4 ? "probe" : "probe " + std::to_string(i), out = i <= 4 ? "same\n" : "new " + std::to_string(i) + "\n";
+            seq += to_string(one(d, i, run(cmd, out)).verdict)[0];
+            seq0 += to_string(one(p, i, run(cmd, out)).verdict)[0];
+        }
+        check(seq0 == "wwwsspp", "without latch the sliding window reads progress as soon as it holds 2 points: " + seq0);
+        check(seq == "wwwsssp", "with latch the verdict stays stall until 2 points were gained since the last stall verdict: " + seq);
+        d.reset_window();
+        check(one(d, 8, run("z", "z\n")).verdict == ProgressVerdict::Warmup, "reset_window clears the latch");
+    }
     std::printf("PROGRESS_TEST %s\n", g_fail ? "FAILED" : "ALL PASS");
     return g_fail ? 1 : 0;
 }

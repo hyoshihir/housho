@@ -81,6 +81,7 @@ struct AgentConfig {
                                          // compaction. Default off: the present rule stays until the evaluation is read.
     int   progress_window = 0;           // detector window in turns; 0: stall_turns
     double progress_points = 0;          // detector threshold in points; 0: the module's default (3)
+    double progress_latch = 0;           // detector version 2: points needed to take a stall verdict back; 0: off
     bool  progress_diminish = false;     // detector variant: a program's outputs gain less each time
     bool  progress_log   = false;        // run the detector and log its per-turn verdict ("gain" events) without acting on it
     int   stall_turns    = 0;            // > 0: after this many turns without a file change or a new test outcome the

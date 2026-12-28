@@ -3763,6 +3763,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 if (w > 0) pc.window = w;
                 if (cfg_.progress_points > 0) pc.min_points = cfg_.progress_points;
                 pc.diminish = cfg_.progress_diminish;
+                pc.latch_points = cfg_.progress_latch;
                 prog_ = ProgressDetector(pc);
                 prog_set_ = true;
             }

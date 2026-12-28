@@ -1,6 +1,6 @@
 // Replay of recorded turns through the information-gain progress detector (include/housho/progress.h): the same code
 // the agent runtime uses, fed from files. No model, no GPU.
-//   progress_replay [--window N] [--min-points X] [--diminish | --no-diminish] < turns.jsonl > verdicts.jsonl
+//   progress_replay [--window N] [--min-points X] [--diminish | --no-diminish] [--latch X] < turns.jsonl > verdicts.jsonl
 // Input, one turn per line: {"session": "id", "turn": n, "prose": "...", "reset": false, "tools": [{"tool": "run" |
 // "read_file" | "write_file" | "edit_file" | other, "path", "offset", "limit", "command", "env", "exit", "state":
 // "done" | "running" | "stopped" | "timeout", "dur_s", "output", "output_bytes", "content", "old_content", "refused"}]}
@@ -27,6 +27,7 @@ int main(int argc, char ** argv) {
         else if (!std::strcmp(argv[i], "--min-points") && i + 1 < argc) cfg.min_points = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--no-diminish")) cfg.diminish = false;
         else if (!std::strcmp(argv[i], "--diminish")) cfg.diminish = true;
+        else if (!std::strcmp(argv[i], "--latch") && i + 1 < argc) cfg.latch_points = std::atof(argv[++i]);
         else { std::cerr << "unknown argument " << argv[i] << "\n"; return 2; }
     }
     std::unique_ptr<ProgressDetector> d;

@@ -259,3 +259,50 @@ sample, 16 reference stalls.
 handling off (it flagged none of the tuning windows); the chosen setting is reachable with the session options
 `progress_window` 6, `progress_points` 4, `progress_diminish` true (all default off / module default); read it as "fewer false alarms, more misses, unproven". The owed next step is unchanged: a
 real-agent comparison at 48,000 with the rejection rule on the solved count.
+
+## Detector version 2 and a fresh sample (registered 2026-12-28, before the second sample is labelled)
+
+The held-out half of the first sample is used up. Everything below was fixed on the first sample (all 135 windows,
+16 reference stalls, 119 normal; tuning figures, not error estimates) before any label of the second sample exists.
+
+**What was tried.** A latch (`ProgressConfig::latch_points`, session option `progress_latch`, default off): after a
+stall verdict the verdict stays stall until that many points were gained since, so that one late turn cannot tip the
+window back. Grid on the whole first sample: window {6, 8, 10, 12} x threshold {2, 3, 4, 6} x diminishing off / on x
+latch {0, 1x, 2x threshold}, same criterion and ties as before (then the shorter latch).
+
+| setting (window / points / diminishing / latch) | false positives of 119 | misses of 16 | balanced accuracy |
+|---|---|---|---|
+| 8 / 6 / on / 0 (chosen: **version 2 primary**) | 32 | 2 | 0.803 |
+| 6 / 4 / on / 0 (version 1) | 25 | 3 | 0.801 |
+| 6 / 4 / on / 4 (latch variant) | 35 | 2 | 0.790 |
+| 8 / 6 / on / 6 | 43 | 1 | 0.788 |
+| present rule | 48 | 1 | - |
+
+Negative result, recorded: the latch does not improve the criterion - it removes one or two misses and adds ten or
+more false positives. The setting the criterion picks is a re-tuned window and threshold without latch, and its
+margin over version 1 (0.803 against 0.801) is nothing at 16 positives. The environment fingerprint and the agent's
+prose, which the replay lacked, are not in the recorded logs and cannot be supplied offline; they can only be
+judged on sessions recorded with `progress_log` on.
+
+**Second sample.** `scripts/stall_rating_packets2.py`, seed 20261229. Population: the 293 sessions (of at least 12
+turns) that gave no window to the first sample; 638 windows of 12 turns - every stall window of the present rule
+and the stretches outside them cut into non-overlapping windows. Enriched by strata, drawn round robin over tasks:
+
+| present rule | any of the three detector settings above flags at the window's end | population | drawn | weight |
+|---|---|---|---|---|
+| flagged | yes | 172 | 40 | 4.30 |
+| flagged | no | 175 | 30 | 5.83 |
+| not flagged | yes | 73 | 40 | 1.82 |
+| not flagged | no | 218 | 30 | 7.27 |
+
+140 packets, ids V001-V140, same renderer and same instructions as the first set (ids and count changed only), key
+with stratum and weight kept apart. Raters: three LLM readers again, run by the coordinator, different from the
+development of the rule; agreement is agreement between models.
+
+**Evaluation on the second sample, once, no tuning:** agreement and reference labels as registered for the first
+sample. Primary comparison: present rule against version 2 primary (8 / 6 / on / 0), verdict at the window's last
+turn, replay without resets: false-positive and miss rate, counts, unweighted with 95 % Wilson ranges (the sample
+is enriched: unweighted rates describe the sample) and weighted with the stratum weights (the population of these
+293 sessions). Secondary, descriptive only: version 1 and the latch variant in the same table. Reading rule as
+before: version 2 is called better only if its weighted false-positive rate is lower and its weighted miss rate is
+not higher than the present rule's; otherwise mixed or worse, recorded as such. No default changes on it.

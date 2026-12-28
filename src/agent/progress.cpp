@@ -188,6 +188,7 @@ void ProgressDetector::reset_window() {
     win_.clear();
     win_programs_.clear();
     since_gain_ = 0;
+    latched_ = false, latch_acc_ = 0;
 }
 
 TurnVerdict ProgressDetector::observe(const TurnObs & t) {
@@ -323,6 +324,14 @@ TurnVerdict ProgressDetector::observe(const TurnObs & t) {
     else if (v.window.tool_stopped + v.window.tool_timeouts >= cfg_.stoppage_calls || (v.window.tool_s > 0 && v.window.tool_stopped_s * 2 >= v.window.tool_s && v.window.tool_stopped_s > 0))
         v.verdict = ProgressVerdict::ToolStoppage;
     else v.verdict = ProgressVerdict::Stall;
+    if (cfg_.latch_points > 0) {                                 // a stall is taken back by fresh gain, not by one late turn tipping the window
+        if (latched_) latch_acc_ += g.points;
+        if (v.verdict == ProgressVerdict::Stall) latched_ = true, latch_acc_ = 0;
+        else if (latched_ && v.verdict == ProgressVerdict::Progress) {
+            if (latch_acc_ >= cfg_.latch_points) latched_ = false;
+            else v.verdict = ProgressVerdict::Stall, v.reasons.push_back("latched");
+        }
+    }
     return v;
 }
 

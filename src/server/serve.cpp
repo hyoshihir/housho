@@ -476,6 +476,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.progress_window = o.value("progress_window", 0);
     ac.progress_points = o.value("progress_points", 0.0);
     ac.progress_diminish = o.value("progress_diminish", false);
+    ac.progress_latch = o.value("progress_latch", 0.0);
     ac.thought_branches = o.value("thought_branches", 0);
     ac.branch_share_state = o.value("branch_share_state", true);
     ac.verifier_search = o.value("verifier_search", false);

@@ -55,8 +55,8 @@ def fleiss(rows):                                            # rows: per item th
     return (P - Pe) / (1 - Pe) if Pe < 1 else float('nan')
 
 
-def replay(binary, lines, window, points, dim):
-    out = subprocess.run([binary, '--window', str(window), '--min-points', str(points), '--diminish' if dim else '--no-diminish'],
+def replay(binary, lines, window, points, dim, latch=0):
+    out = subprocess.run([binary, '--window', str(window), '--min-points', str(points), '--diminish' if dim else '--no-diminish', '--latch', str(latch)],
                          input=lines, capture_output=True, text=True, check=True).stdout
     v = collections.defaultdict(dict)
     for l in out.splitlines():
@@ -71,7 +71,7 @@ def main():
     ap.add_argument('--key', required=True)
     ap.add_argument('--answers', required=True)
     ap.add_argument('--replay', required=True)
-    ap.add_argument('--phase', default='agreement', choices=['agreement', 'tune', 'final'])
+    ap.add_argument('--phase', default='agreement', choices=['agreement', 'tune', 'final', 'tune2'])
     a = ap.parse_args()
     key = {r['id']: r for r in csv.DictReader(open(a.key))}
     ids = sorted(key)
@@ -139,9 +139,29 @@ def main():
     samp = sorted(set((key[i]['job'], key[i]['session']) for i in ids))
     lines = ''.join(json.dumps({'session': '%s/%s' % k, 'turn': t + 1, 'prose': '', 'tools': tools_of(allses[k]['per_turn'][t], 120.0)}) + '\n' for k in samp for t in range(len(allses[k]['turns'])))
 
-    def new_verdicts(w, p, d):
-        v = replay(a.replay, lines, w, p, d)
+    def new_verdicts(w, p, d, latch=0):
+        v = replay(a.replay, lines, w, p, d, latch)
         return {i: v['%s/%s' % (key[i]['job'], key[i]['session'])][int(key[i]['first_turn']) + 12] for i in ids}
+    if a.phase == 'tune2':                                    # version 2 (latch), fixed on ALL windows of the first sample before a second sample is labelled
+        P, N = [i for i in usable if pos(i)], [i for i in usable if not pos(i)]
+        print('VERSION 2 TUNING, whole first sample: %d usable windows, reference positive %d, negative %d' % (len(usable), len(P), len(N)))
+        res = []
+        for w in (6, 8, 10, 12):
+            for p in (2, 3, 4, 6):
+                for d in (False, True):
+                    for lf in (0, 1, 2):
+                        nv = new_verdicts(w, p, d, lf * p)
+                        fp = sum(nv[i] in ('stall', 'tool_stoppage') for i in N)
+                        miss = sum(nv[i] not in ('stall', 'tool_stoppage') for i in P)
+                        ba = ((1 - fp / len(N)) + (1 - miss / len(P))) / 2
+                        res.append(((round(ba, 9), w, -p, not d, -lf), w, p, d, lf * p, fp, miss, ba))   # ties: longer window, lower threshold, diminishing off, shorter latch
+        res.sort(reverse=True)
+        for _, w, p, d, l, fp, miss, ba in res[:12]:
+            print('    window %2d  points %d  diminishing %-3s  latch %2d  false positives %2d/%d  misses %2d/%d  balanced accuracy %.3f' % (w, p, 'on' if d else 'off', l, fp, len(N), miss, len(P), ba))
+        print('  for comparison: version 1 setting (6 / 4 / on, no latch): %s; present rule: false positives %d/%d, misses %d/%d' % (
+            ['false positives %d/%d, misses %d/%d' % (r[5], len(N), r[6], len(P)) for r in res if r[1:5] == (6, 4, True, 0)][0], sum(old[i] for i in N), len(N), sum(not old[i] for i in P), len(P)))
+        print('  CHOSEN: window %d, threshold %d points, diminishing %s, latch %d points' % (res[0][1], res[0][2], 'on' if res[0][3] else 'off', res[0][4]))
+        return
     print('TUNING HALF (odd ids): %d usable windows, reference positive %d, negative %d' % (len(tune), sum(pos(i) for i in tune), sum(not pos(i) for i in tune)))
     best, grid = None, []
     for w in (6, 8, 10, 12):

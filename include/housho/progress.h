@@ -102,6 +102,7 @@ struct ProgressConfig {
     double w_read = 1.0, w_output = 1.0, w_rerun = 1.0, w_changed_same_state = 0.25, w_error = 1.0, w_cleared = 2.0;
     double w_outcome_first = 1.0, w_outcome_changed = 2.0, w_change = 2.0;
     bool diminish = false;            // variant for the evaluation: divide output points by 1 + earlier new outputs of the
+    double latch_points = 0;          // version 2: after a stall verdict the verdict stays stall until this many points were gained since (0: off)
                                       // same program in the window (off: sustained use of one program is ordinary work)
 };
 
@@ -135,6 +136,7 @@ private:
     std::map<std::string, uint64_t> last_content_;
     std::set<std::string> edits_;                              // path + old hash + new hash
     uint64_t epoch_ = 1;                                       // counts what changed the environment
+    bool latched_ = false; double latch_acc_ = 0;              // cfg.latch_points
     std::deque<Gain> win_;
     std::deque<std::map<std::string, int>> win_programs_;
     int since_gain_ = 0;

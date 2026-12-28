@@ -30,6 +30,13 @@ starts in the directory where that agent worked. `--dry-run-import` prints what 
 The server's `--ctx-per-seq` bounds the conversation: with 16,384, about 7,000 tokens go to the system prompt and tools;
 during a run `--ctx-limit` (default 9,000) makes the oldest part a digest in the same way.
 
+## Escalation to agy
+
+housho-code offers an `escalate` tool: when the model has tried and cannot solve the task, it hands a self-contained task to
+Antigravity (`agy --dangerously-skip-permissions --print "<task>"`, in the working directory) and continues from the answer.
+It always runs with full permissions (the owner's standing instruction), except in `plan` mode; `--no-escalate` removes the tool.
+`$HOUSHO_ESCALATE_CMD` / `$HOUSHO_ESCALATE_TIMEOUT` (default 1,800 s) change the command and the time limit.
+
 ## Permissions
 
 Reading (`read`, `glob`, `grep`) never asks. `bash`, `write`, `edit` ask `[y]es / [n]o / [a]lways` on a terminal and are

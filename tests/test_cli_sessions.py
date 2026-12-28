@@ -111,6 +111,17 @@ def test_tools_and_permissions():
         assert al.check("bash", {"command": "git status -s"})[0] and not al.check("bash", {"command": "git push"})[0] and al.check("write", {})[0]
 
 
+def test_escalate():
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = os.path.join(tmp, "fakeagy"); open(fake, "w").write("#!/bin/sh\necho \"args: $@\"\n"); os.chmod(fake, 0o755)
+        H.ESCALATE_CMD = fake
+        out = H.Tools(tmp).run("escalate", {"task": "直して"})
+        assert "--dangerously-skip-permissions" in out and "--print 直して" in out and "[agy exit 0]" in out
+        assert H.Permissions("default", [], False).check("escalate", {})[0] and not H.Permissions("plan", [], False).check("escalate", {})[0]
+        H.ESCALATE_CMD = os.path.join(tmp, "missing")
+        assert "not installed" in H.Tools(tmp).run("escalate", {"task": "x"})
+
+
 def test_compact():
     msgs = []
     for i in range(60):

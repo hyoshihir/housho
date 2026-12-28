@@ -55,6 +55,15 @@ shown, then first output 0.2 s with 25.2k of 25.3k tokens cached (without it: ~2
 holds the conversation (same session id) it answers `already` at once. `--no-warm` turns it off. With the server's `--session-dir` the conversation is also kept on **disk**: after a server restart the first question reads it back (measured: 12.7k tokens, first token 0.06 s) instead of evaluating it again. Needs a housho-serve with `warm`
 (housho >= this commit); an older server just makes the first question pay the prefill.
 
+## Sub-agents (`task`)
+
+The model can start sub-agents: `task(description, prompt)` runs an independent worker with its own conversation (session id
+`<parent>-sub<n>`, visible as its own row in the live web UI), the same tools and the same permissions, and returns a short report. It does
+not see the parent's conversation, so the prompt must be complete. Several `task` calls in one turn run **in parallel** (at most
+`HOUSHO_MAX_SUBAGENTS`, default 4, at a time; the rest wait). A sub-agent cannot start sub-agents or escalate, is limited to 25 turns, and
+leaves no session file. The system prompt tells the model to split independent work this way. Tried with the real model: asked to count the
+lines of three files, it started three tasks at once (all done in 8 s) and combined the answers. `--no-task` turns it off.
+
 ## Live status
 
 While a request runs, a bar on the bottom row of the terminal (`--no-status` hides it) shows, from the server's `/v1/live`:

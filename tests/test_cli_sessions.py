@@ -300,6 +300,39 @@ def test_warm_prefix_and_warmup():
     assert H.Warmup(A, "s", [m("user", "a")], {}, ui).start().th is None                      # nothing to warm
 
 
+def test_task_runs_subagents_in_parallel():
+    import threading, json as J
+    lock, seen, active, peak = threading.Lock(), [], [0], [0]
+    def fake_chat(url, body, timeout=600):
+        with lock:
+            seen.append(body)
+        sub = "You are a sub-agent" in body["messages"][0]["content"]
+        names = [x["function"]["name"] for x in body["tools"]]
+        if not sub and body["messages"][-1]["role"] == "user":
+            calls = [{"id": f"c{i}", "type": "function", "function": {"name": "task", "arguments": J.dumps({"description": f"part {i}", "prompt": f"look at part {i}"})}} for i in (1, 2)]
+            return {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": calls}}]}
+        if sub:
+            assert "task" not in names and "escalate" not in names
+            with lock:
+                active[0] += 1; peak[0] = max(peak[0], active[0])
+            time.sleep(0.3)
+            with lock:
+                active[0] -= 1
+            return {"choices": [{"message": {"role": "assistant", "content": "report: " + body["messages"][1]["content"]}}]}
+        return {"choices": [{"message": {"role": "assistant", "content": "all done"}}]}
+    H.chat = fake_chat
+    import types
+    A = types.SimpleNamespace(url="x", no_status=True, no_stream=True, cwd="/tmp", no_escalate=False, no_task=False, max_tokens=10, reasoning="low", max_turns=5, ctx_limit=10**6)
+    msgs = [{"role": "user", "content": "do both"}]
+    import contextlib, io
+    with contextlib.redirect_stderr(io.StringIO()):
+        out = H.run_turn(A, "parent", msgs, H.Tools("/tmp", {}), H.Permissions("bypassPermissions", [], False), {}, H.UI("text", False, color=False), {})
+    tool_msgs = [m for m in msgs if m["role"] == "tool"]
+    assert out == "all done" and [m["content"] for m in tool_msgs] == ["report: look at part 1", "report: look at part 2"]
+    assert peak[0] == 2                                   # they ran at the same time
+    assert not os.path.exists(H._own_path("parent-sub1"))  # sub-agents leave no session file
+
+
 def test_resume_flow(monkeypatch=None):
     with tempfile.TemporaryDirectory() as tmp:
         make_home(tmp)

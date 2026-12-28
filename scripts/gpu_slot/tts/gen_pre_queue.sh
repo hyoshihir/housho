@@ -51,5 +51,11 @@ case $B in
             wrap 6c$(printf %02d $i)_tts_stall_S2_T_s${sd}_arm$a.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "S2_T_s${sd}_arm$a $a token $sd $5"; done ;;
     S3) i=0; for x in 3303:SD 3303:SA 3303:SB 3303:SC 4404:SA 4404:SD 4404:SC 4404:SB 5505:SC 5505:SA 5505:SB 5505:SD; do i=$((i + 1)); sd=${x%%:*}; a=${x##*:};
             wrap 6d$(printf %02d $i)_tts_stall_S3_G_s${sd}_arm$a.sh "PRE_SET=pilot PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "S3_G_s${sd}_arm$a $a gpu $sd ${6:?G*}"; done ;;
+    # K-Ia (addenda 5, 5a part 2, 5b): equal wall clock, arms K1 K3 K4 K4L, three seeds; the four arms of a seed adjacent, arm order
+    # rotated over the seeds; each arm and seed is two slots of six (a: six comparison tasks; b: four + the two "first success" probe tasks)
+    K0) wrap 6k00_tts_K0_plumbing.sh "PRE_SET=pilot PRE_TASKS=large-scale-text-editing,qemu-startup PRE_WALL_S=700 PRE_TSTAR=${5:?T*}" "K0_plumbing K4L wall 7" ;;   # the detector on the native binary, in no table
+    K1) i=0; for x in 8101:K1 8101:K3 8101:K4 8101:K4L 8202:K3 8202:K4 8202:K4L 8202:K1 8303:K4 8303:K4L 8303:K1 8303:K3; do sd=${x%%:*}; a=${x##*:};
+            i=$((i + 1)); wrap 6k$(printf %02d $i)_tts_K1a_W_s${sd}_arm$a.sh "PRE_SET=devwide PRE_TASKS=mailman,custom-memory-heap-crash,rstan-to-pystan,fix-ocaml-gc,mteb-retrieve,path-tracing PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "KIa_W_s${sd}_arm${a}_a $a wall $sd"
+            i=$((i + 1)); wrap 6k$(printf %02d $i)_tts_K1a_W_s${sd}_arm$a.sh "PRE_SET=devwide PRE_TASKS=build-pov-ray,compile-compcert,protein-assembly,bn-fit-modify,dna-assembly,install-windows-3.11 PRE_WALL_S=$4 PRE_TSTAR=$5" "KIa_W_s${sd}_arm${a}_b $a wall $sd"; done ;;
     *) echo "unknown block $B"; exit 2 ;;
 esac

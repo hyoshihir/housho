@@ -569,6 +569,7 @@ class Tts:
         final = rec["counters"] == "final"
         rec["stall_cost"] = res.get("stall_cost") if final else None
         rec["rebuilds"] = {k: res.get(k) for k in ("compactions", "compact_evaluated", "compact_reused") if k in res} if final else None
+        rec["ladder"] = res.get("ladder") if final else None      # detector verdicts and ladder levels (counts; missing is None, never 0)
         if opts.get("btf") or opts.get("adaptive_fork") or opts.get("stall_action"):       # forks inside the session: counts and costs, no text
             rec["fork"] = fork_numbers(res if final else {}, led)
             rec["fork"]["counters"] = rec["counters"]
@@ -1046,6 +1047,8 @@ class Tts:
             raise RuntimeError("this housho-serve does not report the session option shared_notes (/v1/stats session_features): arms F and H need it")
         if self.options.get("stall_action") and "stall_action" not in feats:
             raise RuntimeError("this housho-serve does not report the session option stall_action (/v1/stats session_features): stalls would be answered by a rebuild")
+        if (self.options.get("progress_info") or self.options.get("stall_action") == "ladder") and not {"progress_info", "ladder"} <= set(feats):
+            raise RuntimeError("this housho-serve does not report the session options progress_info / ladder (/v1/stats session_features): stalls would be judged by the present rule")
         if self.options.get("adaptive_fork") and "adaptive_fork" not in feats:
             raise RuntimeError("this housho-serve does not report the session option adaptive_fork (/v1/stats session_features): it would run as the plain single agent")
         if "task_snapshot" not in feats:

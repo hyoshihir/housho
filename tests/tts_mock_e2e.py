@@ -198,6 +198,23 @@ try:
     check(rec["selection"]["rebuttal"] == {"verifier_verdict": "FAIL", "result": "DEFECTS", "defects": 1, "overruled_verifier": False} and ss["critic1"]["status"] == "done"
           and ss["critic1"]["sandbox"] not in (ss["attempt1"]["sandbox"], ss["attempt2"]["sandbox"], ss["retry1"]["sandbox"]) and rec["selection"]["retries"][0]["merged"] and cat(name) == "beta",
           "rebuttal: a critic session in its own copy of the chosen candidate confirms the defect; the retry is told it and the repaired copy is merged", (rec["selection"].get("rebuttal"), cat(name)))
+    # ---- stage K-Ia: the detector options reach the session and its verdict counts come back in the session record ----
+    sys.path.insert(0, os.path.join(W, "scripts", "gpu_slot", "tts"))
+    def kopts(arm):
+        return json.loads(subprocess.run([sys.executable, "-I", os.path.join(W, "scripts", "gpu_slot", "tts", "stall_options.py"), json.dumps(dict(OPT, context_budget=6000)), arm, "15000",
+                                          json.dumps({"stall_turns": 3, "progress_window": 3} if arm.startswith("K4") else {"stall_turns": 3})], capture_output=True, text=True, check=True).stdout)
+    name, execute, aexecute = container()
+    async def make(): return await asyncio.to_thread(Sandboxes, name, "shared")
+    recs = {}
+    for arm in ("K1", "K4"):
+        t = Tts(BASE, TASK, aexecute, "/app", kopts(arm), dict(wall_s=150, poll_s=2, seed=5, arm="A"), make_sandboxes=make)
+        recs[arm] = asyncio.run(t.run())[2]["sessions"][0]
+    l1, l4 = recs["K1"].get("ladder") or {}, recs["K4"].get("ladder") or {}
+    check(recs["K1"]["counters"] == recs["K4"]["counters"] == "final" and "reasoning_stall" in l1 and l1["progress"] + l1["reasoning_stall"] + l1["undecided"] == 0 and
+          l4["progress"] + l4["reasoning_stall"] + l4["undecided"] + l4["tool_stoppage"] == recs["K4"]["turns"] - 1 > 0,
+          "K arms through the orchestrator: K1 runs no detector (all verdict counts 0); in K4 every turn with tool calls has one counted verdict of the detector (the final answer has none)", (l1, l4, recs["K4"]["turns"]))
+    check(kopts("K4").get("progress_points") == 6 and kopts("K4L").get("progress_latch") == 4 and kopts("K3") == dict(kopts("K1"), stall_append=True) and "progress_info" not in kopts("K3"),
+          "K arms: K3 differs from K1 only by the appended notice; K4 / K4L add the detector at their registered settings", (kopts("K3"), kopts("K4L")))
 finally:
     srv.terminate()
     try: srv.wait(timeout=20)

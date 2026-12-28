@@ -8,12 +8,12 @@
   {
    "check": "SA: a stall is answered by a rebuild of the context and by nothing else",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.879187806, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005288793, 'rebuild_stall_evaluated': 2380, 'rebuild_stall_gpu_"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.878962887, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005279216, 'rebuild_stall_evaluated': 2380, 'rebuild_stall_gpu_"
   },
   {
    "check": "SA: the stalled stretch (turns, generated and prompt tokens, GPU seconds) and the rebuild (tokens evaluated again, GPU seconds) are charged",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.879187806, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005288793, 'rebuild_stall_evaluated': 2380, 'rebuild_stall_gpu_"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.878962887, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005279216, 'rebuild_stall_evaluated': 2380, 'rebuild_stall_gpu_"
   },
   {
    "check": "SA: no sandbox is asked for",
@@ -23,32 +23,32 @@
   {
    "check": "SB: the notice is appended, nothing is rebuilt, and the scripted agent acts on it",
    "ok": true,
-   "detail": "('done', 'beta', {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173844327, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
+   "detail": "('done', 'beta', {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.174060759, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
   },
   {
    "check": "SB: progress after the answered stall is counted as recovered",
    "ok": true,
-   "detail": "{'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173844327, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.174060759, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "SC: the stall is answered by the strategy-change instruction and the agent goes on itself",
    "ok": true,
-   "detail": "('done', {'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173797588, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0."
+   "detail": "('done', {'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173791536, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0."
   },
   {
    "check": "SC: no fork of the state, no sandbox, no rebuild",
    "ok": true,
-   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173797588, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173791536, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "SC: recovery after the instruction is counted",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173797588, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173791536, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "SD: the stall is answered by ONE fork of the inference state into two branches, and the task is finished after it",
    "ok": true,
-   "detail": "('done', 'beta', {'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173779914, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
+   "detail": "('done', 'beta', {'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173774418, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
   },
   {
    "check": "SD: the two branches have DIFFERENT hypotheses (never copies of one instruction)",
@@ -58,7 +58,7 @@
   {
    "check": "SD: every branch works in a sandbox of its own",
    "ok": true,
-   "detail": "[('probe', 0), ('create', 1), ('create', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('diff', 1), ('diff', 2), ('adopt', 1), ('drop', 1), ('drop', 2)]"
+   "detail": "[('probe', 0), ('create', 1), ('create', 2), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('diff', 1), ('diff', 2), ('adopt', 1), ('drop', 1), ('drop', 2)]"
   },
   {
    "check": "SD: while the branches worked the environment was untouched (out.txt did not exist in it)",
@@ -68,12 +68,12 @@
   {
    "check": "SD: exactly ONE branch is adopted, the one whose own check passed; the agent goes on in that branch's state (no K/V of two histories combined)",
    "ok": true,
-   "detail": "([{'artifact_dir': '/tmp/stall_e2e_r0x9yp1h/data/btf/s4/fork1_branch1', 'branch': 0, 'changes': [{'bytes': 5, 'change': 'added', 'in_patch': True, 'kind': 'file', 'path': '/app/out.txt'}], 'check': 'sh /app/check.sh # test', 'checks': [], 'checks_addr': 0, 'diff_addr': 29, 'facts': [], 'failed': [],"
+   "detail": "([{'artifact_dir': '/tmp/stall_e2e_am3l9f8v/data/btf/s4/fork1_branch1', 'branch': 0, 'changes': [{'bytes': 5, 'change': 'added', 'in_patch': True, 'kind': 'file', 'path': '/app/out.txt'}], 'check': 'sh /app/check.sh # test', 'checks': [], 'checks_addr': 0, 'diff_addr': 30, 'facts': [], 'failed': [],"
   },
   {
    "check": "SD: nothing is rebuilt: the fork takes the place of the compaction",
    "ok": true,
-   "detail": "(0, {'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173779914, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'r"
+   "detail": "(0, {'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173774418, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'r"
   },
   {
    "check": "SD: branches are judged by evidence (own check, cleared error, tool output not seen before), not by what they say of themselves",
@@ -83,17 +83,17 @@
   {
    "check": "SD: branches whose own check passed, and the recovery, are counted as the fork's yield",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173779914, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173774418, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "SD: plan and branches are charged to the fork and stay inside its bound",
    "ok": true,
-   "detail": "(386, 13340)"
+   "detail": "(331, 13340)"
   },
   {
    "check": "SE: four branches, four different hypotheses, four sandboxes",
    "ok": true,
-   "detail": "('done', 'beta', {'appends': 0, 'fork_adopted': 1, 'fork_branches': 4, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173625536, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
+   "detail": "('done', 'beta', {'appends': 0, 'fork_adopted': 1, 'fork_branches': 4, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173801376, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
   },
   {
    "check": "SE: one branch adopted, three not",
@@ -103,37 +103,37 @@
   {
    "check": "adaptive count: with budget, contexts and K/V to spare the first fork is four branches wide",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 1, 'fork_branches': 4, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.174023465, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 1, 'fork_branches': 4, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173945729, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "adaptive count: a smaller fork budget gives fewer branches",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173940361, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.173726017, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "cost: without budget for two branches no fork is made; the refusal and its reason are counted",
    "ok": true,
-   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 1, 'forks': 0, 'generated': 164, 'gpu_s': 0.174075446, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 1, 'forks': 0, 'generated': 164, 'gpu_s': 0.173770016, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "cost: the stall is then answered by the strategy-change instruction",
    "ok": true,
-   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 1, 'forks': 0, 'generated': 164, 'gpu_s': 0.174075446, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 1, 'forks': 0, 'generated': 164, 'gpu_s': 0.173770016, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "cost: without branch sandboxes no fork is made (file changes never share a work area)",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 1, 'forks': 0, 'generated': 164, 'gpu_s': 0.173833892, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 1, 'forks': 0, 'generated': 164, 'gpu_s': 0.173768415, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "SF: the stall is answered by a return to the parked state after the last progress, and the agent takes another way from there",
    "ok": true,
-   "detail": "('done', 'beta', {'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 109, 'gpu_s': 0.115706939, 'not_recovered': 0, 'open': 0, 'prompt': 56, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_"
+   "detail": "('done', 'beta', {'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 109, 'gpu_s': 0.115535063, 'not_recovered': 0, 'open': 0, 'prompt': 56, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_"
   },
   {
    "check": "SF: the turns since leave the context (tokens left behind > 0); the state comes from a parked fork, nothing is rebuilt",
    "ok": true,
-   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 109, 'gpu_s': 0.115706939, 'not_recovered': 0, 'open': 0, 'prompt': 56, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebuil"
+   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 109, 'gpu_s': 0.115535063, 'not_recovered': 0, 'open': 0, 'prompt': 56, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebuil"
   },
   {
    "check": "SF: the files are untouched by the return (no file was written in the turns left behind); no sandbox is needed",
@@ -143,32 +143,32 @@
   {
    "check": "SF: a stall before any progress has no state to return to: counted, answered by the strategy-change instruction",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173836515, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173723723, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "fruitless fork: no branch's check passed, none is adopted, the environment is untouched",
    "ok": true,
-   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 2, 'fork_passed': 0, 'fork_refused': 1, 'forks': 1, 'generated': 328, 'gpu_s': 0.348033918, 'not_recovered': 1, 'open': 0, 'prompt': 1993, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 2, 'fork_passed': 0, 'fork_refused': 1, 'forks': 1, 'generated': 328, 'gpu_s': 0.347507286, 'not_recovered': 1, 'open': 0, 'prompt': 1993, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "fruitless fork: at the next stall a second fork is NOT made (counted with its reason, no sandbox asked for)",
    "ok": true,
-   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 2, 'fork_passed': 0, 'fork_refused': 1, 'forks': 1, 'generated': 328, 'gpu_s': 0.348033918, 'not_recovered': 1, 'open': 0, 'prompt': 1993, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 0, 'fork_adopted': 0, 'fork_branches': 2, 'fork_passed': 0, 'fork_refused': 1, 'forks': 1, 'generated': 328, 'gpu_s': 0.347507286, 'not_recovered': 1, 'open': 0, 'prompt': 1993, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "fruitless fork: that stall is answered by the strategy-change instruction; the stall after the fork counts as not recovered",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 2, 'fork_passed': 0, 'fork_refused': 1, 'forks': 1, 'generated': 328, 'gpu_s': 0.348033918, 'not_recovered': 1, 'open': 0, 'prompt': 1993, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 2, 'fork_passed': 0, 'fork_refused': 1, 'forks': 1, 'generated': 328, 'gpu_s': 0.347507286, 'not_recovered': 1, 'open': 0, 'prompt': 1993, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebui"
   },
   {
    "check": "SF after a rebuild: the parked state belonged to the context that was replaced; it is released and never returned to (counted: no state to return to)",
    "ok": true,
-   "detail": "(9, {'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 1036, 'gpu_s': 1.107184537, 'not_recovered': 2, 'open': 1, 'prompt': 36962, 'rebuild_evaluated': 16146, 'rebuild_gpu_s': 0.009556198, 'rebuild_stall_evaluated': 5586, 'rebuild_stal"
+   "detail": "(9, {'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 1036, 'gpu_s': 1.107796857, 'not_recovered': 2, 'open': 1, 'prompt': 36962, 'rebuild_evaluated': 16146, 'rebuild_gpu_s': 0.009527529000000002, 'rebuild_stall_evaluated': 5586, 'reb"
   },
   {
    "check": "SF after a rebuild: the stall is answered by the strategy-change instruction, nothing is taken out of the context",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 1036, 'gpu_s': 1.107184537, 'not_recovered': 2, 'open': 1, 'prompt': 36962, 'rebuild_evaluated': 16146, 'rebuild_gpu_s': 0.009556198, 'rebuild_stall_evaluated': 5586, 'rebuild_stall_gp"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 1036, 'gpu_s': 1.107796857, 'not_recovered': 2, 'open': 1, 'prompt': 36962, 'rebuild_evaluated': 16146, 'rebuild_gpu_s': 0.009527529000000002, 'rebuild_stall_evaluated': 5586, 'rebuild"
   },
   {
    "check": "SF after a rebuild: no parked context is left behind when the session has ended",
@@ -178,7 +178,7 @@
   {
    "check": "stopped: a session stopped at its deadline is told to stop and its own final result is taken",
    "ok": true,
-   "detail": "{'status': 'timeout', 'counters': 'final', 'status_at_end': 'cancelled', 'stop_grace_s': 0.056}"
+   "detail": "{'status': 'timeout', 'counters': 'final', 'status_at_end': 'cancelled', 'stop_grace_s': 0.05}"
   },
   {
    "check": "stopped: its counters are the real ones (turns, generated tokens, tool calls), not zeros",
@@ -188,12 +188,12 @@
   {
    "check": "tts: arm A with the option is ONE session; its record holds the stall costs and says the counters are final",
    "ok": true,
-   "detail": "('done', 'final', {'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.17473107, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gp"
+   "detail": "('done', 'final', {'appends': 0, 'fork_adopted': 1, 'fork_branches': 2, 'fork_passed': 1, 'fork_refused': 0, 'forks': 1, 'generated': 164, 'gpu_s': 0.175340568, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_g"
   },
   {
    "check": "tts: branches are in the record by role with their tokens; the trial's total includes them",
    "ok": true,
-   "detail": "({'agents': 2, 'generated_tokens': 277, 'prompt_rows': 592, 'gpu_row_share_s': 0.154}, 142)"
+   "detail": "({'agents': 2, 'generated_tokens': 277, 'prompt_rows': 592, 'gpu_row_share_s': 0.16}, 142)"
   },
   {
    "check": "tts: a trial stopped by the wall budget (by the server's own limit or by the harness) still records its counters (final)",

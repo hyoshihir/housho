@@ -1210,3 +1210,67 @@ and the runtime calls it whenever a stall verdict is answered - which is at once
 K4L. A latch, which in the offline evaluation kept an earlier flag inside a window from being read as progress
 at the window's last turn, has nothing to hold at run time. The latch is therefore inert in K-Ia, and K4 vs K4L
 compares two sensitivities of the detector (8 turns / 6 points against 6 turns / 4 points, both diminishing on).
+
+# Addendum 5a, part 2 (2026-12-28, after the screen, before any K slot is queued): the run registration of K-Ia
+
+**Screen (MEASURED, option set SA = K1, W\* 1,700 s, seeds 6606 / 7707, one trial per task and pass; 36 trials,
+36 rewards).** Solved of 2 / stalls in pass 1, pass 2: mteb-retrieve 2 / 1, 1; path-tracing 0 / 3, 4;
+portfolio-optimization 2 / 0, 0; llm-inference-batching-scheduler 1 / 0, 0; build-pov-ray 2 / 3, 2;
+distribution-search 2 / 0, 0; reshard-c4-data 2 / 0, 0; compile-compcert 2 / 3, 2; feal-linear-cryptanalysis
+0 / 0, 0; feal-differential-cryptanalysis 2 / 0, 0; protein-assembly 0 / 3, 2; bn-fit-modify 2 / 0, 1;
+make-mips-interpreter 0 / 2, 2; mteb-leaderboard 0 / 3, MISSING; pilot tasks: mailman 1 / 3, 1;
+custom-memory-heap-crash 1 / 1, 2; rstan-to-pystan 2 / 2, 1; fix-ocaml-gc 2 / 2, 1. Total 22 of 36 (train 16 of
+28, pilot 6 of 8). Counters final in 35 of 36 sessions; the one MISSING (mteb-leaderboard, pass 2: the session
+did not return its result within the 90 s after the stop request; cause not established - the other five
+sessions of that slot ended within 0.04 s of their stop) is recorded as missing, not as zero; the task is not in
+the comparison set. Six slots, start 67-68 C after cool-down, steady mean 84 C, maximum 85-86 C, no anomaly by the
+automatic checks.
+
+**Selection by the rule of addendum 4a, applied as written:** step 1 (stalled, solved exactly 1 of 2): no train
+task (the only 1-of-2 train task never stalled). Step 2 (stalled, 2 of 2, pool order): mteb-retrieve,
+build-pov-ray, compile-compcert, bn-fit-modify. Step 3 (stalled, 0 of 2, most stalls first): path-tracing (7),
+protein-assembly (5). **Comparison set (10):** those six + mailman, custom-memory-heap-crash, rstan-to-pystan,
+fix-ocaml-gc.
+
+**Known before the runs:**
+
+* The pooled screen rate of the set is 14 of 20 = 70 %, at the upper edge of the 30-70 % band. Only two tasks
+  (mailman, custom-memory-heap-crash) sat at a middle rate on the screen; six were 2 of 2 and two 0 of 2. Two
+  runs per task are a weak estimate and regress to the mean.
+* The band is applied to K1's pooled rate MEASURED IN THE STAGE (30 trials). If it is outside 30-70 %, the
+  solved-count verdicts of the stage are reported as "not informative (ceiling / floor)", never as "no
+  difference".
+* The rule (4.7 in its form: an arm is "supported" against its reference if its solved count is at least the
+  reference's + N/6 = +5 of 30, it is not below the reference at any seed, and its successes per attributed GPU
+  hour are not below) simulated on this set (ARITHMETIC, 40,000 draws): with per-task rates 0.9 x 6, 0.5 x 2,
+  0.1 x 2 two identical arms pass the count part in 4.2 % of cases (about 12 % for at least one of the three
+  primary comparisons); an arm that really lifts the middle tasks to 0.8 and the floor tasks to 0.3 passes in
+  27 %, to 0.9 and 0.5 in 51 %. With rates 0.75 x 6, 0.5 x 2, 0.2 x 2: identical arms 7.5 %; +15 points on
+  every task 44 %, +25 points 81 %. The power on the solved count is LOW; every verdict states it, and a result
+  without a difference is never worded as equivalence.
+
+**Runs.** Arms K1, K3, K4, K4L as defined in addendum 5b; equal wall clock W\* = 1,700 s; official sampling;
+common session options `{"context_budget":48000,"context_budget_max":48000,"compact_target":0.25,
+"stable_prefix":true}`, `stall_turns` 12; six trials at once; seeds 8101, 8202, 8303 (new; never used before
+in this branch). Each arm and seed = two slots: (a) mailman, custom-memory-heap-crash, rstan-to-pystan,
+fix-ocaml-gc, mteb-retrieve, path-tracing; (b) build-pov-ray, compile-compcert, protein-assembly, bn-fit-modify
++ dna-assembly, install-windows-3.11 (the "first success" probe of 4a: same load in every slot; reported apart,
+in no rate and no rule). The eight slots of a seed are adjacent in this lane; arm order rotated over the seeds
+so that queue position and thermal state do not line up with an arm: 8101: K1, K3, K4, K4L; 8202: K3, K4, K4L,
+K1; 8303: K4, K4L, K1, K3 (queue names `6k01` ... `6k24`; other lanes' slots come between by round-robin, the
+same for every arm). 24 slots, about 13.4 GPU hours. Before them one plumbing slot `6k00` (K4L, two tasks
+outside every set, 700 s, about 0.25 GPU hours, in no table): the first run of the detector on the native
+binary. Native binary: built from 472cf8c, SHA-256
+3c4201254014ad14111ea0589f5c3a32d068cca11ce9d04cf9a5d5d5df4cf03a. Start temperature, clock, power and peak
+memory are recorded per slot. Stop rule: any anomaly in a slot (missing reward, harness exception, sandbox
+failure, server error line, helper left) moves the remaining K slots out of the queue until the cause is found.
+
+**Reported per arm, on every task whatever its rate** (primary: solved count, solved per attributed GPU hour;
+all others secondary, without a rule): stall verdicts; appended notices; rebuilds by cause (answer to a stall /
+context budget, the latter = all rebuilds minus those at a stall); rows evaluated again at rebuilds and their
+share of all prompt rows; attributed GPU seconds of rebuilds and their share of the session's (the "re-prefill
+share"; the share of wall clock is not measured directly and is not claimed); generated tokens, in stalled
+stretches and in all; attributed GPU time; stalls recovered / not / open; for K4 / K4L the detector's verdict
+counts. Counters of a session that did not return them are MISSING, never zero. K4 / K4L pay for the detector's
+environment probe (one extra command in the task's container before each run call) inside their wall clock;
+that is part of the arm.

@@ -19,6 +19,8 @@
 #   arm C2 C with the state copied only when a fork is due and more sensitive triggers (addendum 3c; exploratory)
 #   arms SA..SF  answers to a stall (addendum 4; the owner's arms A..F of 2026-12-28, NOT the arms A..D above):
 #           SA rebuild, SB notice appended, SC strategy change by the same agent, SD fork into 2, SE fork into 4, SF return to the last progress
+#   arms K1 K3 K4 K4L  stage K-Ia (addenda 5-5b): present rule + rebuild / present rule + appended notice / detector 8-6 + appended notice /
+#           detector 6-4 (latch variant's setting) + appended notice
 #   budget gpu <G>: equal attributed GPU seconds (gpu_row_share_s of all sessions of the trial), inside the wall budget
 #
 # The whole script fits in the shared queue's 3,600 s: cool-down (at most 600 s) + server start + budget (1,500 s)
@@ -61,7 +63,8 @@ o = {"1": {"arm": "A"},
      "5b": {"arm": "H", "k": k, "groups": 2, "lead_reasoning": "low", "select": "verify", "retry": 1, "rebut": True, "scout_share": 0.12, "plan_share": 0.08, "attempt_share": 0.45,
             "verify_share": 0.25, "rebut_share": 0.13, "retry_share": 0.13},
      "C": {"arm": "A"}, "D": {"arm": "A"}, "C2": {"arm": "A"},
-     "SA": {"arm": "A"}, "SB": {"arm": "A"}, "SC": {"arm": "A"}, "SD": {"arm": "A"}, "SE": {"arm": "A"}, "SF": {"arm": "A"}}[arm]
+     "SA": {"arm": "A"}, "SB": {"arm": "A"}, "SC": {"arm": "A"}, "SD": {"arm": "A"}, "SE": {"arm": "A"}, "SF": {"arm": "A"},
+     "K1": {"arm": "A"}, "K3": {"arm": "A"}, "K4": {"arm": "A"}, "K4L": {"arm": "A"}}[arm]
 o.update(wall_s=wall, seed=seed)
 if tok and sys.argv[6] == "gpu":
     o["gpu_budget_s"] = tok
@@ -77,7 +80,7 @@ print(json.dumps(o, separators=(",", ":")))
 EOF
 ) || { echo "unknown arm $ARM"; exit 2; }
 ROWS=$N; [ "$ARM" != 1 ] && ROWS=$((N * K))
-case $ARM in SA|SB|SC|SD|SE|SF)
+case $ARM in SA|SB|SC|SD|SE|SF|K1|K3|K4|K4L)
     # Answers to a stall (addendum 4): the single agent with one session option changed; SD / SE need PRE_TSTAR (the fork's bound)
     [ "${PRE_TSTAR:-0}" -gt 0 ] || { echo "the stall arms need PRE_TSTAR"; exit 2; }
     OPTIONS=$(python3 -I scripts/gpu_slot/tts/stall_options.py "${OPTIONS:-}" "$ARM" "$PRE_TSTAR" "${PRE_AF_EXTRA:-}") || exit 2 ;;
@@ -184,7 +187,7 @@ for f in sorted(glob.glob(f"{out}/{job}/harbor/*__*/agent/housho_tts.json")):
                      "candidates": [{k: c.get(k) for k in ("n", "status", "n_changes", "agreement", "verdict", "cross_pass", "cross_fail", "suite_on_own", "generated_tokens", "signature")} for c in sel.get("candidates") or []],
                      "rounds": sel.get("rounds"), "attempts": sel.get("attempts")},
                  "sessions": [{k: s.get(k) for k in ("role", "n", "status", "stopped_by", "granted_tokens", "t_start_s", "wall_s", "generated_tokens", "prompt_rows", "cached_tokens", "shared_levels", "shared_chars",
-                                                   "note_chars", "gpu_row_share_s", "gpu_step_s", "rows", "turns", "tool_calls", "stalls", "fork", "counters", "stop_grace_s", "stall_cost", "rebuilds")} for s in r.get("sessions") or []],
+                                                   "note_chars", "gpu_row_share_s", "gpu_step_s", "rows", "turns", "tool_calls", "stalls", "fork", "counters", "stop_grace_s", "stall_cost", "rebuilds", "ladder")} for s in r.get("sessions") or []],
                  "sandbox_ops": {"n": len(r.get("sandbox_ops") or []), "failed": sum(not o.get("ok") for o in r.get("sandbox_ops") or []), "seconds": round(sum(o.get("s", 0) for o in r.get("sandbox_ops") or []), 1)}})
 json.dump({"schema": "housho-tts-pre-slot-1", "slot": sid, "arm5": arm, "budget": mode, "seed": int(seed), "token_budget": int(tok), "tasks": tasks.split(","), "tasks_at_once": len(tasks.split(",")), "task_set": os.environ.get("PRE_SET", "tb41dev"), "session_options": os.environ.get("PRE_OPTIONS_USED", ""),
            "wall_budget_s": float(wall), "tts": json.loads(tts), "slot_wall_s": int(t1) - int(t0), "script_s": int(t1) - int(ts), "cooldown_s": int(t0) - int(ts), "run_exit": int(rc), "gpu": gpu,

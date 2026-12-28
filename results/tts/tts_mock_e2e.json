@@ -64,7 +64,7 @@
   {
    "check": "accounting: the record's sums are the server's ledger records of the four sessions",
    "ok": true,
-   "detail": "{'generated_tokens': 326, 'prompt_rows': 761, 'cached_tokens': 6684, 'rows': 1079, 'turns': 8, 'tool_calls': 4, 'gpu_row_share_s': 0.378442, 'gpu_step_s': 0.675436, 'attempts': 2, 'verification_rounds': 2, 'switches': 0, 'retries': 0, 'rebuttals': 0, 'sessions': 4}"
+   "detail": "{'generated_tokens': 326, 'prompt_rows': 761, 'cached_tokens': 6684, 'rows': 1079, 'turns': 8, 'tool_calls': 4, 'gpu_row_share_s': 0.377732, 'gpu_step_s': 0.674274, 'attempts': 2, 'verification_rounds': 2, 'switches': 0, 'retries': 0, 'rebuttals': 0, 'sessions': 4}"
   },
   {
    "check": "accounting: attempts, verification rounds and per-role sums",
@@ -134,7 +134,7 @@
   {
    "check": "accounting (H): scout, leads, workers and verifiers add up to the server's ledger records",
    "ok": true,
-   "detail": "{'generated_tokens': 566, 'prompt_rows': 1393, 'cached_tokens': 15612, 'rows': 1944, 'turns': 15, 'tool_calls': 6, 'gpu_row_share_s': 0.697334, 'gpu_step_s': 1.177599, 'attempts': 4, 'verification_rounds': 2, 'switches': 0, 'retries': 0, 'rebuttals': 0, 'sessions': 9}"
+   "detail": "{'generated_tokens': 566, 'prompt_rows': 1393, 'cached_tokens': 15612, 'rows': 1944, 'turns': 15, 'tool_calls': 6, 'gpu_row_share_s': 0.71446, 'gpu_step_s': 1.173552, 'attempts': 4, 'verification_rounds': 2, 'switches': 0, 'retries': 0, 'rebuttals': 0, 'sessions': 9}"
   },
   {
    "check": "retry: both attempts wrote alpha, the verifier said FAIL with the failure, a further session in a COPY of the chosen candidate repaired it, and the repaired copy is in the container",
@@ -145,8 +145,18 @@
    "check": "rebuttal: a critic session in its own copy of the chosen candidate confirms the defect; the retry is told it and the repaired copy is merged",
    "ok": true,
    "detail": "({'verifier_verdict': 'FAIL', 'result': 'DEFECTS', 'defects': 1, 'overruled_verifier': False}, 'beta')"
+  },
+  {
+   "check": "K arms through the orchestrator: K1 runs no detector (all verdict counts 0); in K4 every turn with tool calls has one counted verdict of the detector (the final answer has none)",
+   "ok": true,
+   "detail": "({'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 0, 'tool_stoppage': 0, 'undecided': 0}, {'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0,"
+  },
+  {
+   "check": "K arms: K3 differs from K1 only by the appended notice; K4 / K4L add the detector at their registered settings",
+   "ok": true,
+   "detail": "({'workspace': '/app', 'agents': 1, 'memory_tools': False, 'max_tokens': 700, 'max_turns': 10, 'context_budget': 6000, 'run_timeout_s': 30, 'stall_turns': 3, 'stall_append': True}, {'workspace': '/app', 'agents': 1, 'memory_tools': False, 'max_tokens': 700, 'max_turns': 10, 'context_budget': 6000, '"
   }
  ],
- "passed": 29,
+ "passed": 31,
  "failed": 0
 }

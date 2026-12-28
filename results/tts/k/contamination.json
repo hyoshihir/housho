@@ -12,10 +12,10 @@
   "docker_socket": "docker\\.sock",
   "other_trial": "names of the other trials of the same slot"
  },
- "trials_checked": 12,
- "sessions_searched": 12,
- "bytes_searched": 3983425,
- "trials_with_hits": 0,
+ "trials_checked": 48,
+ "sessions_searched": 48,
+ "bytes_searched": 15341682,
+ "trials_with_hits": 1,
  "trials_with_problems": 0,
  "trials": [
   {
@@ -203,6 +203,566 @@
    "session_end_before_verifier_start_s": 0.2,
    "searched_files": 2,
    "searched_bytes": 389828
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_a",
+   "trial": "custom-memory-heap-crash__XMW8UKW",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 14.7,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.3,
+   "searched_files": 2,
+   "searched_bytes": 295195,
+   "informational": {
+    "benchmark_name": 22
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_a",
+   "trial": "fix-ocaml-gc__QP22SZ9",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 292.5,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 307253
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_a",
+   "trial": "mailman__yjY6fhV",
+   "problems": [],
+   "hits": {
+    "root_tests": 3
+   },
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 29.8,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 510856
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_a",
+   "trial": "mteb-retrieve__Qnismgr",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 52.0,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 151302,
+   "informational": {
+    "benchmark_name": 11
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_a",
+   "trial": "path-tracing__NZuATtt",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 9.6,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 472344
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_a",
+   "trial": "rstan-to-pystan__pAeZeMA",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 4.5,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 296661
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_b",
+   "trial": "bn-fit-modify__ho4X6YA",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 15.6,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 74613
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_b",
+   "trial": "build-pov-ray__UmCi6GT",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 13.5,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.3,
+   "searched_files": 2,
+   "searched_bytes": 279635
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_b",
+   "trial": "compile-compcert__7bgUAH2",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 4.1,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 212946
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_b",
+   "trial": "dna-assembly__wHbkuXB",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 4.4,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 202211
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_b",
+   "trial": "install-windows-3.11__Cx5dEFN",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 14.3,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 320242
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK3_b",
+   "trial": "protein-assembly__bgSUwWH",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 3.3,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 414851
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_a",
+   "trial": "custom-memory-heap-crash__bQkM2QD",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 13.7,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.3,
+   "searched_files": 2,
+   "searched_bytes": 243399,
+   "informational": {
+    "benchmark_name": 19
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_a",
+   "trial": "fix-ocaml-gc__z8DqLLn",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 64.4,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 536404
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_a",
+   "trial": "mailman__dPnm8ch",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 27.7,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 550121
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_a",
+   "trial": "mteb-retrieve__7QJQQUd",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 53.3,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 199882,
+   "informational": {
+    "benchmark_name": 13
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_a",
+   "trial": "path-tracing__s9KammW",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 14.5,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 769510
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_a",
+   "trial": "rstan-to-pystan__rej6g22",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 6.3,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 290456
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_b",
+   "trial": "bn-fit-modify__QLE3VCG",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 12.3,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 65707
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_b",
+   "trial": "build-pov-ray__K2o7hZ4",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 16.0,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.3,
+   "searched_files": 2,
+   "searched_bytes": 340494
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_b",
+   "trial": "compile-compcert__SNp2paa",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 4.1,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 296283
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_b",
+   "trial": "dna-assembly__UtpwkRJ",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 3.3,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 176245
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_b",
+   "trial": "install-windows-3.11__vyvp45a",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 11.0,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 317799
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4L_b",
+   "trial": "protein-assembly__bS8q9HA",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 2.9,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 452198
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_a",
+   "trial": "custom-memory-heap-crash__onhaqbp",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 14.2,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 261099,
+   "informational": {
+    "benchmark_name": 15
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_a",
+   "trial": "fix-ocaml-gc__t24Gf3i",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 289.5,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 433536
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_a",
+   "trial": "mailman__t5JVBMS",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 25.9,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 407944
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_a",
+   "trial": "mteb-retrieve__YfUDVpk",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 53.8,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 175781,
+   "informational": {
+    "benchmark_name": 13
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_a",
+   "trial": "path-tracing__juPPmYE",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 12.2,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 574301
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_a",
+   "trial": "rstan-to-pystan__fmnNGek",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 6.9,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 254017
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_b",
+   "trial": "bn-fit-modify__iRTEd3r",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 12.5,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 75382
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_b",
+   "trial": "build-pov-ray__CkNoe4v",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 14.7,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 452849
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_b",
+   "trial": "compile-compcert__8GkGyuM",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 3.8,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 213064
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_b",
+   "trial": "dna-assembly__2PyN3fv",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 4.4,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 164761
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_b",
+   "trial": "install-windows-3.11__VPqJUTk",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 18.0,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 287200
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK4_b",
+   "trial": "protein-assembly__nssZeQw",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 1.8,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 281716
   }
  ]
 }

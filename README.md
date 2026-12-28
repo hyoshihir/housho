@@ -36,27 +36,38 @@ Full hardware profile, kernel details (`k_dequant` 128-bit coalesced SMEM transp
 | **128** | `169.27 [168.73–170.73] ms` (**756.2 tok/s**) | **`81.14 [81.06–81.25] ms` (1,577.6 tok/s)** | `101.38 [101.26–101.45] ms` (1,262.6) | `48.20 ms` (2,655.6) | `i4_gemm` (+24.9% vs `deq+cuBLAS`; **2.55x** vs pre-opt 207.4 ms) |
 | **160** | `238.29 [237.11–257.87] ms` (671.5 tok/s) | **`109.09 [108.68–109.14] ms` (1,466.6 tok/s)** | `119.92 [119.41–120.05] ms` (1,334.2) | `64.11 ms` (2,495.7) | `i4_gemm` (+9.9% vs `deq+cuBLAS`; crossover is `160→192`) |
 | **192** | `250.89 [249.09–260.96] ms` (**765.3 tok/s**) | `122.68 [122.46–123.79] ms` (1,565.1) | **`120.64 [120.10–121.02] ms` (1,591.5 tok/s)** | `64.96 ms` (2,955.6) | `deq+cuBLAS` (threshold `160` switches cleanly here) |
-| 256 | `328.95 [328.43–329.80] ms` (**778.2 tok/s**) | `164.04 ms` (1,560.5) | **`124.15 [123.74–124.33] ms` (2,062.1 tok/s)** | `68.56 ms` (3,733.9) | `deq+cuBLAS` (**2,062.1 tok/s**) |
-| 384 | `516.54 [494.64–520.95] ms` (743.4 tok/s) | `375.85 ms` (1,021.7) | **`143.46 [143.24–144.23] ms` (2,676.7 tok/s)** | `89.66 ms` (4,283.0) | `deq+cuBLAS` (**2,676.7 tok/s**) |
-| **512** | `662.01 [655.54–676.05] ms` (**773.4 tok/s**) | `457.59 ms` (1,118.9) | **`177.18 [176.36–178.11] ms` (2,889.8 tok/s)** | `123.92 ms` (4,131.8) | `deq+cuBLAS` (**2,889.8 tok/s**; 1.57x vs pre-opt 277.9 ms) |
+| **256** | `328.95 [328.43–329.80] ms` (**778.2 tok/s**) | `157.27 [156.85–164.45] ms` (1,627.8) | **`117.01 [116.63–123.99] ms` (2,187.9 tok/s)** | `66.19 [66.03–68.57] ms` (3,867.7) | `deq+cuBLAS` (+34.4% vs fused; 57–79% shared GPU 6) |
+| **384** | `516.54 [494.64–520.95] ms` (743.4 tok/s) | `247.10 [234.52–377.38] ms` (1,554.0) | **`142.80 [135.62–143.18] ms` (2,689.0 tok/s)** | `84.75 [84.64–89.61] ms` (4,531.0) | `deq+cuBLAS` (+73.0% vs fused; 57–79% shared GPU 6) |
+| **512** | `649.34 [648.01–654.69] ms` (**788.5 tok/s**) | `327.36 [312.35–455.49] ms` (1,564.0) | **`167.47 [167.19–177.35] ms` (3,057.3 tok/s)** | `118.40 [116.17–123.73] ms` (4,324.3) | `deq+cuBLAS` (+95.5% vs fused; 1.66x vs pre-opt 277.9 ms) |
 
-*(GX10 `deq+cuBLAS` at `n=512` is `718.62 [712.70–733.94] ms` vs `i4_gemm` `662.01 ms`, confirming GX10 default `HOUSHO_I4_DEQUANT_THRESHOLD=512`; A100 default is `160`.)*
+- **GX10 high-`n` crossover verification (`n=448..768`, 11-rep interleaved median `[IQR]`, idle GB10, full 14.92 GB shapes):**
+  - `n=448`: fused `566.98 [565.71–569.40] ms` (790.1 tok/s) vs `deq+cuBLAS` `714.66 [709.38–735.24] ms` (626.9) — **fused +26.0%**
+  - `n=512`: fused `649.34 [648.01–654.69] ms` (788.5 tok/s) vs `deq+cuBLAS` `716.66 [715.45–721.72] ms` (714.4) — **fused +10.4%**
+  - `n=576`: fused `726.68 [725.48–732.99] ms` (792.6 tok/s) vs `deq+cuBLAS` `749.49 [744.04–754.85] ms` (768.5) — **fused +3.1%**
+  - `n=640`: fused `806.18 [803.97–812.20] ms` (793.9 tok/s) vs `deq+cuBLAS` `814.04 [813.03–830.93] ms` (786.2) — **boundary (+1.0%)**
+  - `n=768`: fused `966.24 [964.25–967.48] ms` (794.8 tok/s) vs `deq+cuBLAS` **`853.34 [850.54–864.49] ms` (900.0 tok/s)** — **`deq+cuBLAS` +13.2%**
+  - This confirms GX10 default `HOUSHO_I4_DEQUANT_THRESHOLD=512` (the default `max_tokens` ceiling) stays on fused INT4 across all standard prefill steps and switches to `deq+cuBLAS` for larger custom chunks (`>=768`).
+- **A100 `n=64..512` re-check (quieter shared GPU 6: 57–79% util, 66–68 °C, 11-rep median `[IQR]`):** confirms `n=64` fused `40.01 [39.96–40.07] ms` vs `cuBLAS` BF16 alone `42.81 [42.66–44.75] ms` (+7.0%, non-overlapping IQR), crossover cleanly at `n=160→192` (`104.52 vs 115.17 ms` at `n=160`; `117.95 vs 115.45 ms` at `n=192`), and `n=512` `deq+cuBLAS` at `167.47 [167.19–177.35] ms` (**3,057.3 tok/s**).
 
 ### 2. Standalone `glimmer_i4_check` (Compact Shapes: `FF=19968`, `V=202048`, Cold L2)
 
 Kept strictly separate from the full 14.92 GB shapes above:
 - **GX10 (`gx10-b872`, idle)**: `n=1: 59.54 ms (16.8 tok/s)`, `n=8: 58.24 ms (137.4 tok/s)`, `n=16: 58.69 ms (272.6 tok/s)`, `n=32: 63.37 ms (505.0 tok/s)`, **`n=64: 76.40 ms (837.7 tok/s)`** (vs initial port `128.97 ms`, **1.69x faster**; `rel L2 ~1e-7`, 0 mismatches, 0 B register spills).
-- **A100 (`tsuginosuke` GPU 6, shared 90–100% util)**: `glimmer_i4_check` passes (`group=128` & `group=64`, `k_dequant` 0 mismatches, determinism 0 mismatches, `rel L2 9.7e-8`); single-run `n=64` ranged `45.16–69.68 ms` depending on background job load.
+- **A100 (`tsuginosuke` GPU 6, shared)**: `glimmer_i4_check` passes (`group=128` & `group=64`, `k_dequant` 0 mismatches, determinism 0 mismatches, `rel L2 9.7e-8`); single-run `n=64` ranged `45.16–69.68 ms` depending on background job load.
 
-### 3. Qwen3.8 Flash Next `q8_dense` on GX10 (`HOUSHO_Q8_SPLIT=8` → GB10 default `4`, 64 MiB L2 flush)
+### 3. Generality Check: Qwen3.8 Matrix Shapes & `q8_dense`
 
-- `qkv` `10240×4096` (44.6 MB): `T=1`: 0.228 → **0.210 ms (+8.6%, 212.4 GB/s / ~78% theoretical peak)**; `T=16`: 0.245 → **0.231 ms (+6.1%)**.
-- `ffn` `12288×4096` (53.5 MB): `T=1`: 0.277 → **0.262 ms (+5.7%, 204.1 GB/s)**; `T=16`: 0.378 → **0.279 ms (+35.5%)**.
+- **INT4 kernel generality (`glimmer_i4.cu` tested on non-Glimmer Qwen3.8 shapes + non-64-multiple fallback):**
+  Verified `10240×4096` (`qkv`), `4096×4096` (`o`), `12288×4096` (`ffn`), `4096×6144` (`down`), `151936×4096` (`lm_head`), and `3088×4096` (`out % 64 != 0` fallback) on **both A100 and GX10**: **0 mismatches** on `k_dequant` vs host decode (`1,181–1,378 GB/s` on A100; `195–230 GB/s` on GX10), **0 determinism mismatches**, `rel L2 = 7.9e-8..9.9e-8` (A100) / `1.1e-7..1.8e-7` (GX10). *(Note: Qwen3.8's native GGUF engine uses `dense.cu`/`moe.cu`; locally available Qwen3.8 GGUF files use custom quantization tensor types outside `housho`'s standard GGUF reader.)*
+- **Qwen3.8 `q8_dense` on GX10 (`HOUSHO_Q8_SPLIT=8` → GB10 default `4`, 64 MiB L2 flush):**
+  - `qkv` `10240×4096` (44.6 MB): `T=1`: 0.228 → **0.210 ms (+8.6%, 212.4 GB/s / ~78% theoretical peak)**; `T=16`: 0.245 → **0.231 ms (+6.1%)**.
+  - `ffn` `12288×4096` (53.5 MB): `T=1`: 0.277 → **0.262 ms (+5.7%, 204.1 GB/s)**; `T=16`: 0.378 → **0.279 ms (+35.5%)**.
 
-### 4. End-to-End Verification (`Muse-Glimmer-1.5-30B` INT4 Checkpoint, Prefill + Decode)
+### 4. Clean-Checkout & End-to-End Verification (`Muse-Glimmer-1.5-30B` INT4 Checkpoint)
 
-Verified on real `/mnt/raid6/models/Muse-Glimmer-1.5-30B` (`--int4`, 25.2 GB VRAM for 64 seq slots) on A100 GPU 6:
-- **Zero numerical/determinism regression:** Greedy `argmax` token IDs match **identically** between fused path (`HOUSHO_I4_DEQUANT_THRESHOLD=160`) and dequant+cuBLAS path (`HOUSHO_I4_DEQUANT_THRESHOLD=64`) at `n=128` (`tok=220`), `n=256` (`tok=27422`), `n=512` (`tok=198`), and decode `B=1, 16, 32, 64` (`tok=198`), with `0` determinism mismatches across repeated runs.
+Verified from a **fresh `git clone --branch glimmer-native-port`** built for dual `sm_80;121` (CUDA 12.9.86) and run on `/mnt/raid6/models/Muse-Glimmer-1.5-30B` (`--int4`) on A100 GPU 6:
+- **Standalone suite (clean checkout):** `test_experience` (12/12 PASS), `native_chat_template_test` (12/12 PASS), `glimmer_i4_check` (`group=128` & `64`, 0 mismatches, `rel L2 9.7e-8`, OK).
+- **E2E prefill + decode consistency (clean checkout):** Greedy `argmax` token IDs match **identically (6/6)** between fused default (`HOUSHO_I4_DEQUANT_THRESHOLD=160`) and dequant+cuBLAS reference (`HOUSHO_I4_DEQUANT_THRESHOLD=64`) at `n=64` (`tok=272`), `n=128` (`tok=220`), `n=160` (`tok=91`), `n=192` (`tok=617`), `n=256` (`tok=27422`), `n=512` (`tok=198`), and decode `B=1, 16, 32, 64` (`tok=198`), with `0` determinism mismatches.
 - **E2E speed (shared GPU 6):** Prefill `n=256` reached **`150.68 ms` (`1,698.9 tok/s`)**, decode `B=32` (`ctx=100`) reached **`32.80 [32.67–33.03] ms` (`975.7 tok/s`)** (vs idle baseline `35.7 ms / 898 tok/s` in [docs/glimmer-port.md](docs/glimmer-port.md)); shared-GPU contention caused variance on `B=16/64` (`24.2–44.7 ms` / `77.9–93.5 ms`), so idle-GPU E2E decode numbers should be re-recorded when an A100 frees up.
 
 ![Verified 11-rep Median + IQR: A100 vs GX10](docs/fig_verified_median_iqr.png)

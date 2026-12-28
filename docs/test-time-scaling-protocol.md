@@ -1274,3 +1274,14 @@ stretches and in all; attributed GPU time; stalls recovered / not / open; for K4
 counts. Counters of a session that did not return them are MISSING, never zero. K4 / K4L pay for the detector's
 environment probe (one extra command in the task's container before each run call) inside their wall clock;
 that is part of the arm.
+
+**Note to addendum 5a (2026-12-28, after the plumbing slot `6k00`, before the first K-Ia slot started): the last
+turn of a session has no verdict.** In the plumbing slot both sessions show 22 turns and 21 counted verdicts.
+The turn counter is raised when a generation ends; the verdict (and equally the present rule's count of turns
+without progress) is taken after the turn's tool calls were executed. A session's last turn never gets there:
+either its generation was cut by the budget (nothing of it is executed; both plumbing sessions ended with status
+`budget` and 482 / 431 discarded tokens, the mark of a cut generation), or it is the final answer (no tool call;
+seen in the CPU check). This is the same code path in every arm, before any arm-specific option is read: K1 and
+K3 do not count that turn for the present rule either. So verdicts per session = turns - 1 in K4 / K4L, and no
+arm loses or gains a stall verdict by it. Established from the code and the slot's counters; no session trace was
+opened.

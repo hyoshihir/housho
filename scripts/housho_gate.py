@@ -16,12 +16,17 @@ The gateway keeps the session bookkeeping of housho-serve (one request at a time
 session exists, cancel, close), and adds the "housho" block to every reply, from llama-server's timings.
 
 Endpoints: POST /v1/chat/completions (+ session_id, fork_from), POST /v1/chat/cancel {"session_id"},
-DELETE /v1/chat/sessions/<id> and /v1/sessions/<id>, GET /v1/chat/sessions, GET /v1/stats, GET /v1/models, GET /health.
+DELETE /v1/chat/sessions/<id> and /v1/sessions/<id>, GET /v1/chat/sessions, GET /v1/stats, GET /v1/models, GET /health,
+and housho-serve's agent sessions: POST /v1/sessions, GET /v1/sessions/<id>[/next], POST /v1/sessions/<id>/result,
+POST /v1/sessions/<id>/stop (scripts/housho_gate_agent.py).
 
 Usage: housho_gate.py [--port 20561] [--upstream http://127.0.0.1:20563] [--state serve-data/gate_sessions.json]
 """
-import argparse, http.client, json, re, threading, time, urllib.parse
+import argparse, http.client, json, os, re, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I leaves the script's directory out
+from housho_gate_agent import Sessions                             # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="127.0.0.1")
@@ -31,6 +36,7 @@ ap.add_argument("--state", default="", help="file the session table is kept in a
                                              "llama-server keeps the contexts too)")
 args = ap.parse_args()
 UP = urllib.parse.urlsplit(args.upstream)
+AGENTS = Sessions(UP)
 
 
 class Sess:
@@ -131,6 +137,16 @@ class H(BaseHTTPRequestHandler):
         c.close()
 
     def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        m = re.fullmatch(r"/v1/sessions/([A-Za-z0-9]+)(/next)?", u.path)
+        if m:
+            s = AGENTS.get(m.group(1))
+            if not s:
+                return self.reply(404, {"error": "no such session"})
+            if m.group(2):
+                wait = int(urllib.parse.parse_qs(u.query).get("wait", ["30"])[0])
+                return self.reply(200, s.next_event(wait))
+            return self.reply(200, s.info())
         if self.path in ("/health", "/v1/models", "/slots", "/metrics"):
             return self.passthrough(self.path)
         if self.path == "/v1/chat/sessions":
@@ -140,7 +156,7 @@ class H(BaseHTTPRequestHandler):
                                                      for s in SESS.values()]})
         if self.path == "/v1/stats":
             with LOCK:
-                st = dict(STATS, sessions=len(SESS), busy_sessions=sum(s.busy for s in SESS.values()))
+                st = dict(STATS, sessions=len(SESS), busy_sessions=sum(s.busy for s in SESS.values()), **AGENTS.stats())
             st["draft_acceptance"] = round(st["draft_accepted"] / st["draft_tokens"], 3) if st["draft_tokens"] else None
             try:
                 c, r = upstream("GET", "/slots", timeout=10)
@@ -156,6 +172,8 @@ class H(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/v1/(?:chat/)?sessions/([^/]+)", self.path)
         if not m:
             return self.reply(404, {"error": "not found"})
+        if self.path.startswith("/v1/sessions/") and AGENTS.forget(m.group(1)):
+            return self.reply(200, {})
         with LOCK:
             s = SESS.pop(urllib.parse.unquote(m.group(1)), None)
             if s and s.cancel: s.cancel()
@@ -164,6 +182,21 @@ class H(BaseHTTPRequestHandler):
         self.reply(200 if s else 404, {} if s else {"error": "no such session"})
 
     def do_POST(self):
+        if self.path == "/v1/sessions":
+            return self.reply(*AGENTS.open(self.body()))
+        m = re.fullmatch(r"/v1/sessions/([A-Za-z0-9]+)/(result|stop)", self.path)
+        if m:
+            s = AGENTS.get(m.group(1))
+            if not s:
+                return self.reply(404, {"error": "no such session"})
+            if m.group(2) == "stop":
+                s.cancel()
+                return self.reply(200, {})
+            o = self.body()
+            if not isinstance(o, dict) or "call_id" not in o:
+                return self.reply(400, {"error": "body must be JSON with call_id"})
+            s.post_result(o)
+            return self.reply(200, {})
         if self.path == "/v1/chat/cancel":
             o = self.body() or {}
             with LOCK:

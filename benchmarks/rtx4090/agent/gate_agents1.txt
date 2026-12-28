@@ -1,0 +1,43 @@
+{
+ "status": "done",
+ "wall_s": 37.009,
+ "turns": 7,
+ "tool_calls": 8,
+ "lead_generated": 5294,
+ "worker_generated": 0,
+ "lead_prompt_tokens": 34976,
+ "lead_cached_tokens": 32643,
+ "worker_prefill_tokens": 0,
+ "worker_cached_tokens": 0,
+ "fork_inherited_tokens": 0,
+ "forks": 0,
+ "spawns": 0,
+ "tasks": 0,
+ "tasks_done": 0,
+ "tasks_failed": 0,
+ "workers_peak": 0,
+ "compactions": 0,
+ "draft_tokens": 7512,
+ "draft_accepted": 4038,
+ "think_tokens": 0,
+ "cutoffs": 0,
+ "repeat_calls": 0,
+ "generated_tokens": 5294,
+ "draft_acceptance": 0.538,
+ "llm_s": 36.071,
+ "exec_s": 0.937,
+ "exec_calls": 12,
+ "errors": [],
+ "backend": "llama.cpp",
+ "unsupported_options": [],
+ "check_exit": 0
+}
+Created a standard-library-only project in `/app`:
+
+- **`inventory.py`**: `Inventory` with `add` (existing names increase qty and replace price), `remove` (`KeyError` for unknown, `ValueError` if exceeding stock, deletes at 0), `total_value() -> float`, and sorted `low_stock(threshold)`.
+- **`report.py`**: `markdown_table(inv)` producing the specified header/separator, rows sorted by name, price/value formatted to 2 decimals.
+- **`tests/test_inventory.py`** (14 tests) and **`tests/test_report.py`** (6 tests) using `unittest`, covering add/replace, removal errors/deletion, totals, low-stock boundaries, and table formatting/sorting.
+
+Verification: `python -m unittest discover -s tests` — **20 tests passed**.
+check: 0 CHECK OK
+

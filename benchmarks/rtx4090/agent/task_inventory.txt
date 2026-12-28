@@ -1,0 +1,5 @@
+Create a small Python project in /app (standard library only: there is no network and no pip).
+1. inventory.py: class Inventory with add(name: str, qty: int, price: float) (adding an existing name increases its qty and replaces its price), remove(name: str, qty: int) (raises KeyError for an unknown name and ValueError if qty exceeds the stock; an item that reaches 0 is removed), total_value() -> float, and low_stock(threshold: int) -> list of the names whose qty is below threshold, sorted.
+2. report.py: function markdown_table(inv) -> str: a Markdown table with the header `| name | qty | price | value |`, the separator line, then one row per item sorted by name, with price and value written with 2 decimals.
+3. tests/test_inventory.py and tests/test_report.py with unittest. `python -m unittest discover -s tests` must pass.
+Finish with a short report.

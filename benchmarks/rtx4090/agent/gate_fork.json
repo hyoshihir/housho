@@ -1,0 +1,167 @@
+{
+ "result": {
+  "status": "done",
+  "final_text": "Created the project in `/app` (standard library only):\n\n- **`inventory.py`** \u2014 `Inventory` with `add` (existing names increase qty and replace price), `remove` (`KeyError` for unknown names, `ValueError` when qty exceeds stock, items removed at 0), `total_value()`, `low_stock(threshold)` (sorted), plus a sorted `items()` accessor for reporting.\n- **`report.py`** \u2014 `markdown_table(inv)` producing the required header/separator and name-sorted rows with price and value formatted to 2 decimals.\n- **`tests/test_inventory.py`** and **`tests/test_report.py`** \u2014 17 `unittest` cases covering add/remove edge cases, totals, low stock, sorting, and formatting.\n\nVerified: `python -m unittest discover -s tests` passes (17 tests, OK).",
+  "wall_s": 29.53,
+  "turns": 6,
+  "tool_calls": 16,
+  "lead_generated": 2410,
+  "worker_generated": 3190,
+  "lead_prompt_tokens": 25212,
+  "lead_cached_tokens": 21623,
+  "worker_prefill_tokens": 2468,
+  "worker_cached_tokens": 48861,
+  "fork_inherited_tokens": 0,
+  "forks": 2,
+  "spawns": 0,
+  "tasks": 2,
+  "tasks_done": 2,
+  "tasks_failed": 0,
+  "workers_peak": 2,
+  "compactions": 0,
+  "draft_tokens": 7494,
+  "draft_accepted": 4342,
+  "think_tokens": 0,
+  "cutoffs": 0,
+  "repeat_calls": 0,
+  "generated_tokens": 5600,
+  "draft_acceptance": 0.579,
+  "llm_s": 40.351,
+  "exec_s": 0.801,
+  "exec_calls": 16,
+  "errors": [],
+  "backend": "llama.cpp",
+  "unsupported_options": [],
+  "check_exit": 0
+ },
+ "trace": [
+  {
+   "t": 15.122,
+   "dur_s": 0.052,
+   "command": "cd '/app' && find . \\( -name .git -o -name __pycache__ -o -name node_modules -o -name .pytest_cache \\) -prune -o -type f -print 2>/dev/null | head -n 300 | sed 's|^\\./||' | sort",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 18.759,
+   "dur_s": 0.038,
+   "command": "cd '/app/.' && find . \\( -name .git -o -name __pycache__ -o -name node_modules -o -name .pytest_cache \\) -prune -o -type f -print 2>/dev/null | head -n 300 | sed 's|^\\./||' | sort",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 18.797,
+   "dur_s": 0.037,
+   "command": "cd '/app' && pwd; ls -la /app 2>&1 | head -n 50",
+   "exit_code": 0,
+   "output_bytes": 100,
+   "output_head": "/app\ntotal 8\ndrwxr-xr-x 2 root root 4096 Dec 28 12:01 .\ndrwxr-xr-x 1 root root 4096 Dec 28 12:01 ..\n"
+  },
+  {
+   "t": 20.283,
+   "dur_s": 0.038,
+   "command": "mkdir -p \"$(dirname '/app/report.py')\" && : > '/app/report.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 20.321,
+   "dur_s": 0.032,
+   "command": "printf %s 'IiIiTWFya2Rvd24gcmVwb3J0aW5nIGZvciBhbiBJbnZlbnRvcnkuIiIiCgoKZGVmIG1hcmtkb3duX3RhYmxlKGludikgLT4gc3RyOgogICAgIiIiUmV0dXJuIGEgTWFya2Rvd24gdGFibGUgb2YgdGhlIGludmVudG9yeSBpdGVtcy4KCiAgICBVc2VzIGBgaW52Lml0ZW1zKClgYCwgYSBsaXN0IG9mIGBgKG5hbWUsIHF0eSwgcHJpY2UpYGAgdHVwbGVzIHNvcnRlZAogICAgYnkgbmFtZS4gUHJpY2UgYW5kIHZhbHVlIChgYHF0eSAqIHByaWNlYGApIGFyZSB3cml0dGVuIHdpdGggMiBkZWNpbWFscy4KICAgICIiIgogICAgbGluZXMgPSBbCiAgICAgICAgInwgbmFtZSB8IHF0eSB8IHByaWNlIHwgdmFsdWUgfCIsCiAgICAgICAgInwgLS0tIHwgLS0tIHwgLS0tIHwgLS0tIHwiLAogICAgXQogICAgZm9yIG5hbWUsIHF0eSwgcHJpY2UgaW4gaW52Lml0ZW1zKCk6CiAgICAgICAgdmFsdWUgPSBxdHkgKiBwcmljZQogICAgICAgIGxpbmVzLmFwcGVuZChmInwge25hbWV9IHwge3F0eX0gfCB7cHJpY2U6LjJmfSB8IHt2YWx1ZTouMmZ9IHwiKQogICAgcmV0dXJuICJcbiIuam9pbihsaW5lcykK' | base64 -d >> '/app/report.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 22.782,
+   "dur_s": 0.035,
+   "command": "mkdir -p \"$(dirname '/app/inventory.py')\" && : > '/app/inventory.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 22.817,
+   "dur_s": 0.031,
+   "command": "printf %s 'IiIiU2ltcGxlIGludmVudG9yeSBtYW5hZ2VtZW50LiIiIgoKCmNsYXNzIEludmVudG9yeToKICAgICIiIkEgc21hbGwgaW52ZW50b3J5IG9mIG5hbWVkIGl0ZW1zIHdpdGggcXVhbnRpdHkgYW5kIHVuaXQgcHJpY2UuIiIiCgogICAgZGVmIF9faW5pdF9fKHNlbGYpIC0+IE5vbmU6CiAgICAgICAgIyBuYW1lIC0+IFtxdHksIHByaWNlXQogICAgICAgIHNlbGYuX2l0ZW1zOiBkaWN0W3N0ciwgbGlzdF0gPSB7fQoKICAgIGRlZiBhZGQoc2VsZiwgbmFtZTogc3RyLCBxdHk6IGludCwgcHJpY2U6IGZsb2F0KSAtPiBOb25lOgogICAgICAgICIiIkFkZCBgYHF0eWBgIHVuaXRzIG9mIGBgbmFtZWBgIGF0IGBgcHJpY2VgYC4KCiAgICAgICAgSWYgYGBuYW1lYGAgYWxyZWFkeSBleGlzdHMsIGl0cyBxdWFudGl0eSBpbmNyZWFzZXMgYnkgYGBxdHlgYAogICAgICAgIGFuZCBpdHMgcHJpY2UgaXMgcmVwbGFjZWQgYnkgYGBwcmljZWBgLgogICAgICAgICIiIgogICAgICAgIGlmIG5hbWUgaW4gc2VsZi5faXRlbXM6CiAgICAgICAgICAgIHNlbGYuX2l0ZW1zW25hbWVdWzBdICs9IHF0eQogICAgICAgICAgICBzZWxmLl9pdGVtc1tuYW1lXVsxXSA9IHByaWNlCiAgICAgICAgZWxzZToKICAgICAgICAgICAgc2VsZi5faXRlbXNbbmFtZV0gPSBbcXR5LCBwcmljZV0KCiAgICBkZWYgcmVtb3ZlKHNlbGYsIG5hbWU6IHN0ciwgcXR5OiBpbnQpIC0+IE5vbmU6CiAgICAgICAgIiIiUmVtb3ZlIGBgcXR5YGAgdW5pdHMgb2YgYGBuYW1lYGAuCgogICAgICAgIFJhaXNlczoKICAgICAgICAgICAgS2V5RXJyb3I6IGlmIGBgbmFtZWBgIGlzIG5vdCBpbiB0aGUgaW52ZW50b3J5LgogICAgICAgICAgICBWYWx1ZUVycm9yOiBpZiBgYHF0eWBgIGV4Y2VlZHMgdGhlIGN1cnJlbnQgc3RvY2suCgogICAgICAgIEFuIGl0ZW0gd2hvc2UgcXVhbnRpdHkgcmVhY2hlcyAwIGlzIHJlbW92ZWQgZW50aXJlbHkuCiAgICAgICAgIiIiCiAgICAgICAgaWYgbmFtZSBub3QgaW4gc2VsZi5faXRlbXM6CiAgICAgICAgICAgIHJhaXNlIEtleUVycm9yKG5hbWUpCiAgICAgICAgaWYgcXR5ID4gc2VsZi5faXRlbXNbbmFtZV1bMF06CiAgICAgICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoCiAgICAgICAgICAgICAgICBmImNhbm5vdCByZW1vdmUge3F0eX0gb2Yge25hbWUhcn06IG9ubHkgIgogICAgICAgICAgICAgICAgZiJ7c2VsZi5faXRlbXNbbmFtZV1bMF19IGluIHN0b2NrIgogICAgICAgICAgICApCiAgICAgICAgc2VsZi5faXRlbXNbbmFtZV1bMF0gLT0gcXR5CiAgICAgICAgaWYgc2VsZi5faXRlbXNbbmFtZV1bMF0gPT0gMDoKICAgICAgICAgICAgZGVsIHNlbGYuX2l0ZW1zW25hbWVdCgogICAgZGVmIHRvdGFsX3ZhbHVlKHNlbGYpIC0+IGZsb2F0OgogICAgICAgICIiIlJldHVybiB0aGUgdG90YWwgdmFsdWUgKHN1bSBvZiBxdHkgKiBwcmljZSkgb2YgYWxsIGl0ZW1zLiIiIgogICAgICAgIHJldHVybiBmbG9hdChzdW0ocXR5ICogcHJpY2UgZm9yIHF0eSwgcHJpY2UgaW4gc2VsZi5faXRlbXMudmFsdWVzKCkpKQoKICAgIGRlZiBsb3dfc3RvY2soc2VsZiwgdGhyZXNob2xkOiBpbnQpIC0+IGxpc3Rbc3RyXToKICAgICAgICAiIiJSZXR1cm4gc29ydGVkIG5hbWVzIG9mIGl0ZW1zIHdob3NlIHF0eSBpcyBiZWxvdyBgYHRocmVzaG9sZGBgLiIiIgogICAgICAgIHJldHVybiBzb3J0ZWQoCiAgICAgICAgICAgIG5hbWUgZm9yIG5hbWUsIChxdHksIF9wcmljZSkgaW4gc2VsZi5faXRlbXMuaXRlbXMoKSBpZiBxdHkgPCB0aHJlc2hvbGQKICAgICAgICApCgogICAgZGVmIGl0ZW1zKHNlbGYpIC0+IGxpc3RbdHVwbGVbc3RyLCBpbnQsIGZsb2F0XV06CiAgICAgICAgIiIiUmV0dXJuIGBgKG5hbWUsIHF0eSwgcHJpY2UpYGAgdHVwbGVzIGZvciBhbGwgaXRlbXMsIHNvcnRlZCBieSBuYW1lLiIiIgogICAgICAgIHJldHVybiBbCiAgICAgICAgICAgIChuYW1lLCBxdHksIHByaWNlKQogICAgICAgICAgICBmb3IgbmFtZSwgKHF0eSwgcHJpY2UpIGluIHNvcnRlZChzZWxmLl9pdGVtcy5pdGVtcygpKQogICAgICAgIF0K' | base64 -d >> '/app/inventory.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 22.849,
+   "dur_s": 0.032,
+   "command": "mkdir -p \"$(dirname '/app/tests/test_inventory.py')\" && : > '/app/tests/test_inventory.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 22.88,
+   "dur_s": 0.032,
+   "command": "printf %s 'aW1wb3J0IG9zCmltcG9ydCBzeXMKaW1wb3J0IHVuaXR0ZXN0CgpzeXMucGF0aC5pbnNlcnQoMCwgb3MucGF0aC5kaXJuYW1lKG9zLnBhdGguZGlybmFtZShvcy5wYXRoLmFic3BhdGgoX19maWxlX18pKSkpCgpmcm9tIGludmVudG9yeSBpbXBvcnQgSW52ZW50b3J5CgoKY2xhc3MgVGVzdEludmVudG9yeUFkZCh1bml0dGVzdC5UZXN0Q2FzZSk6CiAgICBkZWYgdGVzdF9hZGRfbmV3X2l0ZW0oc2VsZik6CiAgICAgICAgaW52ID0gSW52ZW50b3J5KCkKICAgICAgICBpbnYuYWRkKCJhcHBsZSIsIDMsIDEuNTApCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChpbnYuaXRlbXMoKSwgWygiYXBwbGUiLCAzLCAxLjUwKV0pCgogICAgZGVmIHRlc3RfYWRkX2V4aXN0aW5nX2luY3JlYXNlc19xdHlfYW5kX3JlcGxhY2VzX3ByaWNlKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYXBwbGUiLCAzLCAxLjUwKQogICAgICAgIGludi5hZGQoImFwcGxlIiwgMiwgMi4wMCkKICAgICAgICBzZWxmLmFzc2VydEVxdWFsKGludi5pdGVtcygpLCBbKCJhcHBsZSIsIDUsIDIuMDApXSkKCiAgICBkZWYgdGVzdF9hZGRfbXVsdGlwbGVfaXRlbXNfc29ydGVkX2luX2l0ZW1zKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYmFuYW5hIiwgMiwgMC43NSkKICAgICAgICBpbnYuYWRkKCJhcHBsZSIsIDMsIDEuNTApCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbCgKICAgICAgICAgICAgaW52Lml0ZW1zKCksIFsoImFwcGxlIiwgMywgMS41MCksICgiYmFuYW5hIiwgMiwgMC43NSldCiAgICAgICAgKQoKCmNsYXNzIFRlc3RJbnZlbnRvcnlSZW1vdmUodW5pdHRlc3QuVGVzdENhc2UpOgogICAgZGVmIHRlc3RfcmVtb3ZlX3BhcnRpYWwoc2VsZik6CiAgICAgICAgaW52ID0gSW52ZW50b3J5KCkKICAgICAgICBpbnYuYWRkKCJhcHBsZSIsIDUsIDEuNTApCiAgICAgICAgaW52LnJlbW92ZSgiYXBwbGUiLCAyKQogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwoaW52Lml0ZW1zKCksIFsoImFwcGxlIiwgMywgMS41MCldKQoKICAgIGRlZiB0ZXN0X3JlbW92ZV90b196ZXJvX2RlbGV0ZXNfaXRlbShzZWxmKToKICAgICAgICBpbnYgPSBJbnZlbnRvcnkoKQogICAgICAgIGludi5hZGQoImFwcGxlIiwgMywgMS41MCkKICAgICAgICBpbnYucmVtb3ZlKCJhcHBsZSIsIDMpCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChpbnYuaXRlbXMoKSwgW10pCiAgICAgICAgIyBUaGUgaXRlbSBpcyBnb25lLCBzbyByZW1vdmluZyBhZ2FpbiByYWlzZXMgS2V5RXJyb3IuCiAgICAgICAgd2l0aCBzZWxmLmFzc2VydFJhaXNlcyhLZXlFcnJvcik6CiAgICAgICAgICAgIGludi5yZW1vdmUoImFwcGxlIiwgMSkKCiAgICBkZWYgdGVzdF9yZW1vdmVfdW5rbm93bl9yYWlzZXNfa2V5X2Vycm9yKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgd2l0aCBzZWxmLmFzc2VydFJhaXNlcyhLZXlFcnJvcik6CiAgICAgICAgICAgIGludi5yZW1vdmUoIm1pc3NpbmciLCAxKQoKICAgIGRlZiB0ZXN0X3JlbW92ZV9tb3JlX3RoYW5fc3RvY2tfcmFpc2VzX3ZhbHVlX2Vycm9yKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYXBwbGUiLCAyLCAxLjUwKQogICAgICAgIHdpdGggc2VsZi5hc3NlcnRSYWlzZXMoVmFsdWVFcnJvcik6CiAgICAgICAgICAgIGludi5yZW1vdmUoImFwcGxlIiwgMykKICAgICAgICAjIFN0b2NrIGlzIHVuY2hhbmdlZCBhZnRlciB0aGUgZmFpbGVkIHJlbW92YWwuCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChpbnYuaXRlbXMoKSwgWygiYXBwbGUiLCAyLCAxLjUwKV0pCgoKY2xhc3MgVGVzdEludmVudG9yeVRvdGFsc0FuZExvd1N0b2NrKHVuaXR0ZXN0LlRlc3RDYXNlKToKICAgIGRlZiB0ZXN0X3RvdGFsX3ZhbHVlX2VtcHR5KHNlbGYpOgogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwoSW52ZW50b3J5KCkudG90YWxfdmFsdWUoKSwgMC4wKQoKICAgIGRlZiB0ZXN0X3RvdGFsX3ZhbHVlKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYXBwbGUiLCAzLCAxLjUwKSAgIyA0LjUwCiAgICAgICAgaW52LmFkZCgiYmFuYW5hIiwgMiwgMC43NSkgICMgMS41MAogICAgICAgIHNlbGYuYXNzZXJ0QWxtb3N0RXF1YWwoaW52LnRvdGFsX3ZhbHVlKCksIDYuMCkKCiAgICBkZWYgdGVzdF90b3RhbF92YWx1ZV91c2VzX3JlcGxhY2VkX3ByaWNlKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYXBwbGUiLCAyLCAxLjAwKQogICAgICAgIGludi5hZGQoImFwcGxlIiwgMSwgMi4wMCkKICAgICAgICBzZWxmLmFzc2VydEFsbW9zdEVxdWFsKGludi50b3RhbF92YWx1ZSgpLCA2LjApCgogICAgZGVmIHRlc3RfbG93X3N0b2NrKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYmFuYW5hIiwgMiwgMC43NSkKICAgICAgICBpbnYuYWRkKCJhcHBsZSIsIDUsIDEuNTApCiAgICAgICAgaW52LmFkZCgiY2hlcnJ5IiwgMSwgMy4wMCkKICAgICAgICBzZWxmLmFzc2VydEVxdWFsKGludi5sb3dfc3RvY2soMyksIFsiYmFuYW5hIiwgImNoZXJyeSJdKQogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwoaW52Lmxvd19zdG9jaygxKSwgW10pCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChpbnYubG93X3N0b2NrKDYpLCBbImFwcGxlIiwgImJhbmFuYSIsICJjaGVycnkiXSkKCiAgICBkZWYgdGVzdF9sb3dfc3RvY2tfZW1wdHkoc2VsZik6CiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChJbnZlbnRvcnkoKS5sb3dfc3RvY2soMTApLCBbXSkKCgppZiBfX25hbWVfXyA9PSAiX19tYWluX18iOgogICAgdW5pdHRlc3QubWFpbigpCg==' | base64 -d >> '/app/tests/test_inventory.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 23.522,
+   "dur_s": 0.227,
+   "command": "cd '/app' && cd /app && python -m unittest discover -s tests -v 2>&1 | head -n 100; echo \"---\"; ls -R /app",
+   "exit_code": 0,
+   "output_bytes": 1586,
+   "output_head": "test_add_existing_increases_qty_and_replaces_price (test_inventory.TestInventoryAdd.test_add_existing_increases_qty_and_replaces_price) ... ok\ntest_add_multiple_items_sorted_in_items (test_inventory.TestInventoryAdd.test_add_multiple_items_sorted_in_items) ... ok\ntest_add_new_item (test_inventory.TestInventoryAdd.test_add_new_item) ... ok\ntest_remove_more_than_stock_raises_value_error (test_inventory.TestInventoryRemove.test_remove_more_than_stock_raises_value_error) ... ok\ntest_remove_partial (test_inventory.TestInventoryRemove.test_remove_partial) ... ok\ntest_remove_to_zero_deletes_item (test_inventory.TestInventoryRemove.test_remove_to_zero_deletes_item) ... ok\ntest_remove_unknown_raises_key_error (test_inventory.TestInventoryRemove.test_remove_unknown_raises_key_error) ... ok\ntest_low_stock (test_inventory.TestInventoryTotalsAndLowStock.test_low_stock) ... ok\ntest_low_stock_empty (test_inventory.TestInventoryTotalsAndLowStock.test_low_stock_empty) ... ok\ntest_total_value (test_inventory.TestInventoryTotalsAndLowStock.test_total_value) ... ok\ntest_total_value_empty (test_inventory.TestInventoryTotalsAndLowStock.test_total_value_empty) ... ok\ntest_total_value_uses_replaced_price (test_inventory.TestInventoryTotalsAndLowStock.test_total_value_uses_replaced_price) ... ok\n\n----------------------------------------------------------------------\nRan 12 tests in 0.001s\n\nOK\n---\n/app:\n__pycache__\ninventory.py\nreport.py\ntests\n\n/app/__pycache__:\ninventory.cpython-312.pyc\n\n/app/tests:\n__pycache__\ntest_inventory.py\n\n/app/tests/__pycache__:\ntest_inventory.cpython-312.pyc\n"
+  },
+  {
+   "t": 24.009,
+   "dur_s": 0.036,
+   "command": "mkdir -p \"$(dirname '/app/tests/test_report.py')\" && : > '/app/tests/test_report.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 24.045,
+   "dur_s": 0.032,
+   "command": "printf %s 'aW1wb3J0IG9zCmltcG9ydCBzeXMKaW1wb3J0IHVuaXR0ZXN0CgpzeXMucGF0aC5pbnNlcnQoMCwgb3MucGF0aC5kaXJuYW1lKG9zLnBhdGguZGlybmFtZShvcy5wYXRoLmFic3BhdGgoX19maWxlX18pKSkpCgpmcm9tIGludmVudG9yeSBpbXBvcnQgSW52ZW50b3J5CmZyb20gcmVwb3J0IGltcG9ydCBtYXJrZG93bl90YWJsZQoKCmNsYXNzIFRlc3RNYXJrZG93blRhYmxlKHVuaXR0ZXN0LlRlc3RDYXNlKToKICAgIGRlZiB0ZXN0X2VtcHR5X2ludmVudG9yeShzZWxmKToKICAgICAgICBpbnYgPSBJbnZlbnRvcnkoKQogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwoCiAgICAgICAgICAgIG1hcmtkb3duX3RhYmxlKGludiksCiAgICAgICAgICAgICJ8IG5hbWUgfCBxdHkgfCBwcmljZSB8IHZhbHVlIHxcbnwgLS0tIHwgLS0tIHwgLS0tIHwgLS0tIHwiLAogICAgICAgICkKCiAgICBkZWYgdGVzdF9zaW5nbGVfaXRlbShzZWxmKToKICAgICAgICBpbnYgPSBJbnZlbnRvcnkoKQogICAgICAgIGludi5hZGQoImFwcGxlIiwgMywgMS41KQogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwoCiAgICAgICAgICAgIG1hcmtkb3duX3RhYmxlKGludiksCiAgICAgICAgICAgICJ8IG5hbWUgfCBxdHkgfCBwcmljZSB8IHZhbHVlIHxcbiIKICAgICAgICAgICAgInwgLS0tIHwgLS0tIHwgLS0tIHwgLS0tIHxcbiIKICAgICAgICAgICAgInwgYXBwbGUgfCAzIHwgMS41MCB8IDQuNTAgfCIsCiAgICAgICAgKQoKICAgIGRlZiB0ZXN0X211bHRpcGxlX2l0ZW1zX3NvcnRlZF9ieV9uYW1lKHNlbGYpOgogICAgICAgIGludiA9IEludmVudG9yeSgpCiAgICAgICAgaW52LmFkZCgiYmFuYW5hIiwgMiwgMC43NSkKICAgICAgICBpbnYuYWRkKCJhcHBsZSIsIDEwLCAxLjApCiAgICAgICAgaW52LmFkZCgiY2hlcnJ5IiwgMSwgMi41KQogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwoCiAgICAgICAgICAgIG1hcmtkb3duX3RhYmxlKGludiksCiAgICAgICAgICAgICJ8IG5hbWUgfCBxdHkgfCBwcmljZSB8IHZhbHVlIHxcbiIKICAgICAgICAgICAgInwgLS0tIHwgLS0tIHwgLS0tIHwgLS0tIHxcbiIKICAgICAgICAgICAgInwgYXBwbGUgfCAxMCB8IDEuMDAgfCAxMC4wMCB8XG4iCiAgICAgICAgICAgICJ8IGJhbmFuYSB8IDIgfCAwLjc1IHwgMS41MCB8XG4iCiAgICAgICAgICAgICJ8IGNoZXJyeSB8IDEgfCAyLjUwIHwgMi41MCB8IiwKICAgICAgICApCgogICAgZGVmIHRlc3RfdHdvX2RlY2ltYWxfZm9ybWF0dGluZ19hbmRfcm91bmRpbmcoc2VsZik6CiAgICAgICAgaW52ID0gSW52ZW50b3J5KCkKICAgICAgICBpbnYuYWRkKCJ3aWRnZXQiLCAzLCAxLjk5OSkgICMgcHJpY2UgLT4gMi4wMCwgdmFsdWUgNS45OTcgLT4gNi4wMAogICAgICAgIGludi5hZGQoImdhZGdldCIsIDcsIDAuMSkgICMgdmFsdWUgMC43MDAwLi4uIC0+IDAuNzAKICAgICAgICBsaW5lcyA9IG1hcmtkb3duX3RhYmxlKGludikuc3BsaXRsaW5lcygpCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChsaW5lc1swXSwgInwgbmFtZSB8IHF0eSB8IHByaWNlIHwgdmFsdWUgfCIpCiAgICAgICAgc2VsZi5hc3NlcnRFcXVhbChsaW5lc1sxXSwgInwgLS0tIHwgLS0tIHwgLS0tIHwgLS0tIHwiKQogICAgICAgIHNlbGYuYXNzZXJ0RXF1YWwobGluZXNbMl0sICJ8IGdhZGdldCB8IDcgfCAwLjEwIHwgMC43MCB8IikKICAgICAgICBzZWxmLmFzc2VydEVxdWFsKGxpbmVzWzNdLCAifCB3aWRnZXQgfCAzIHwgMi4wMCB8IDYuMDAgfCIpCgogICAgZGVmIHRlc3RfcmVmbGVjdHNfdXBkYXRlcyhzZWxmKToKICAgICAgICBpbnYgPSBJbnZlbnRvcnkoKQogICAgICAgIGludi5hZGQoImFwcGxlIiwgNSwgMi4wKQogICAgICAgIGludi5yZW1vdmUoImFwcGxlIiwgMikKICAgICAgICBzZWxmLmFzc2VydEVxdWFsKAogICAgICAgICAgICBtYXJrZG93bl90YWJsZShpbnYpLnNwbGl0bGluZXMoKVstMV0sCiAgICAgICAgICAgICJ8IGFwcGxlIHwgMyB8IDIuMDAgfCA2LjAwIHwiLAogICAgICAgICkKCgppZiBfX25hbWVfXyA9PSAiX19tYWluX18iOgogICAgdW5pdHRlc3QubWFpbigpCg==' | base64 -d >> '/app/tests/test_report.py'",
+   "exit_code": 0,
+   "output_bytes": 0,
+   "output_head": ""
+  },
+  {
+   "t": 25.477,
+   "dur_s": 0.064,
+   "command": "cd '/app' && python -m unittest discover -s tests -v 2>&1; echo \"---exit:$?---\"; ls -la; python3 -c \"\nfrom report import markdown_table\nclass Fake:\n    def items(self): return [('banana',2,0.75),('apple',10,1.0)]\nprint(markdown_table(Fake()))\nprint(repr(markdown_table(type('E',(),{'items':lambda s: []})())))\n\"",
+   "exit_code": 0,
+   "output_bytes": 2348,
+   "output_head": "test_add_existing_increases_qty_and_replaces_price (test_inventory.TestInventoryAdd.test_add_existing_increases_qty_and_replaces_price) ... ok\ntest_add_multiple_items_sorted_in_items (test_inventory.TestInventoryAdd.test_add_multiple_items_sorted_in_items) ... ok\ntest_add_new_item (test_inventory.TestInventoryAdd.test_add_new_item) ... ok\ntest_remove_more_than_stock_raises_value_error (test_inventory.TestInventoryRemove.test_remove_more_than_stock_raises_value_error) ... ok\ntest_remove_partial (test_inventory.TestInventoryRemove.test_remove_partial) ... ok\ntest_remove_to_zero_deletes_item (test_inventory.TestInventoryRemove.test_remove_to_zero_deletes_item) ... ok\ntest_remove_unknown_raises_key_error (test_inventory.TestInventoryRemove.test_remove_unknown_raises_key_error) ... ok\ntest_low_stock (test_inventory.TestInventoryTotalsAndLowStock.test_low_stock) ... ok\ntest_low_stock_empty (test_inventory.TestInventoryTotalsAndLowStock.test_low_stock_empty) ... ok\ntest_total_value (test_inventory.TestInventoryTotalsAndLowStock.test_total_value) ... ok\ntest_total_value_empty (test_inventory.TestInventoryTotalsAndLowStock.test_total_value_empty) ... ok\ntest_total_value_uses_replaced_price (test_inventory.TestInventoryTotalsAndLowStock.test_total_value_uses_replaced_price) ... ok\ntest_empty_inventory (test_report.TestMarkdownTable.test_empty_inventory) ... ok\ntest_multiple_items_sorted_by_name (test_report.TestMarkdownTable.test_multiple_items_sorted_by_name) ... ok\ntest_reflects_updates (test_report.TestMarkdownTable.test_reflects_updates) ... ok\ntest_single_item (test_report.TestMarkdownTable.test_single_item) ... ok\ntest_two_decimal_formatting_and_rounding (test_report.TestMarkdownTable.test_two_decimal_formatting_and_rounding) ... ok\n\n----------------------------------------------------------------------\nRan 17 tests in 0.001s\n\nOK\n---exit:0---\ntotal 24\ndrwxr-xr-x 4 root root 4096 Dec 28 12:02 .\ndrwxr-xr-x 1 root root 4096 Dec 28 12:01 ..\ndrwxr-xr-x 2 root root 4096 Dec 2"
+  },
+  {
+   "t": 27.283,
+   "dur_s": 0.056,
+   "command": "cd '/app' && cd /app && python -m unittest discover -s tests -v; echo EXIT:$?; ls -R .",
+   "exit_code": 0,
+   "output_bytes": 2110,
+   "output_head": "EXIT:0\n.:\n__pycache__\ninventory.py\nreport.py\ntests\n\n./__pycache__:\ninventory.cpython-312.pyc\nreport.cpython-312.pyc\n\n./tests:\n__pycache__\ntest_inventory.py\ntest_report.py\n\n./tests/__pycache__:\ntest_inventory.cpython-312.pyc\ntest_report.cpython-312.pyc\ntest_add_existing_increases_qty_and_replaces_price (test_inventory.TestInventoryAdd.test_add_existing_increases_qty_and_replaces_price) ... ok\ntest_add_multiple_items_sorted_in_items (test_inventory.TestInventoryAdd.test_add_multiple_items_sorted_in_items) ... ok\ntest_add_new_item (test_inventory.TestInventoryAdd.test_add_new_item) ... ok\ntest_remove_more_than_stock_raises_value_error (test_inventory.TestInventoryRemove.test_remove_more_than_stock_raises_value_error) ... ok\ntest_remove_partial (test_inventory.TestInventoryRemove.test_remove_partial) ... ok\ntest_remove_to_zero_deletes_item (test_inventory.TestInventoryRemove.test_remove_to_zero_deletes_item) ... ok\ntest_remove_unknown_raises_key_error (test_inventory.TestInventoryRemove.test_remove_unknown_raises_key_error) ... ok\ntest_low_stock (test_inventory.TestInventoryTotalsAndLowStock.test_low_stock) ... ok\ntest_low_stock_empty (test_inventory.TestInventoryTotalsAndLowStock.test_low_stock_empty) ... ok\ntest_total_value (test_inventory.TestInventoryTotalsAndLowStock.test_total_value) ... ok\ntest_total_value_empty (test_inventory.TestInventoryTotalsAndLowStock.test_total_value_empty) ... ok\ntest_total_value_uses_replaced_price (test_inventory.TestInventoryTotalsAndLowStock.test_total_value_uses_replaced_price) ... ok\ntest_empty_inventory (test_report.TestMarkdownTable.test_empty_inventory) ... ok\ntest_multiple_items_sorted_by_name (test_report.TestMarkdownTable.test_multiple_items_sorted_by_name) ... ok\ntest_reflects_updates (test_report.TestMarkdownTable.test_reflects_updates) ... ok\ntest_single_item (test_report.TestMarkdownTable.test_single_item) ... ok\ntest_two_decimal_formatting_and_rounding (test_report.TestMarkdownTable.test_two_decimal_formatting_and_roundi"
+  },
+  {
+   "t": 28.177,
+   "dur_s": 0.03,
+   "command": "test -f '/app/inventory.py' && head -c 4000000 -- '/app/inventory.py'",
+   "exit_code": 0,
+   "output_bytes": 2028,
+   "output_head": "\"\"\"Simple inventory management.\"\"\"\n\n\nclass Inventory:\n    \"\"\"A small inventory of named items with quantity and unit price.\"\"\"\n\n    def __init__(self) -> None:\n        # name -> [qty, price]\n        self._items: dict[str, list] = {}\n\n    def add(self, name: str, qty: int, price: float) -> None:\n        \"\"\"Add ``qty`` units of ``name`` at ``price``.\n\n        If ``name`` already exists, its quantity increases by ``qty``\n        and its price is replaced by ``price``.\n        \"\"\"\n        if name in self._items:\n            self._items[name][0] += qty\n            self._items[name][1] = price\n        else:\n            self._items[name] = [qty, price]\n\n    def remove(self, name: str, qty: int) -> None:\n        \"\"\"Remove ``qty`` units of ``name``.\n\n        Raises:\n            KeyError: if ``name`` is not in the inventory.\n            ValueError: if ``qty`` exceeds the current stock.\n\n        An item whose quantity reaches 0 is removed entirely.\n        \"\"\"\n        if name not in self._items:\n            raise KeyError(name)\n        if qty > self._items[name][0]:\n            raise ValueError(\n                f\"cannot remove {qty} of {name!r}: only \"\n                f\"{self._items[name][0]} in stock\"\n            )\n        self._items[name][0] -= qty\n        if self._items[name][0] == 0:\n            del self._items[name]\n\n    def total_value(self) -> float:\n        \"\"\"Return the total value (sum of qty * price) of all items.\"\"\"\n        return float(sum(qty * price for qty, price in self._items.values()))\n\n    def low_stock(self, threshold: int) -> list[str]:\n        \"\"\"Return sorted names of items whose qty is below ``threshold``.\"\"\"\n        return sorted(\n            name for name, (qty, _price) in self._items.items() if qty < threshold\n        )\n\n    def items(self) -> list[tuple[str, int, float]]:\n        \"\"\"Return ``(name, qty, price)`` tuples for all items, sorted by name.\"\"\"\n        return [\n            (name, qty, price)\n            for name, (qty, price) in sorted(sel"
+  },
+  {
+   "t": 28.208,
+   "dur_s": 0.03,
+   "command": "test -f '/app/report.py' && head -c 4000000 -- '/app/report.py'",
+   "exit_code": 0,
+   "output_bytes": 558,
+   "output_head": "\"\"\"Markdown reporting for an Inventory.\"\"\"\n\n\ndef markdown_table(inv) -> str:\n    \"\"\"Return a Markdown table of the inventory items.\n\n    Uses ``inv.items()``, a list of ``(name, qty, price)`` tuples sorted\n    by name. Price and value (``qty * price``) are written with 2 decimals.\n    \"\"\"\n    lines = [\n        \"| name | qty | price | value |\",\n        \"| --- | --- | --- | --- |\",\n    ]\n    for name, qty, price in inv.items():\n        value = qty * price\n        lines.append(f\"| {name} | {qty} | {price:.2f} | {value:.2f} |\")\n    return \"\\n\".join(lines)\n"
+  }
+ ]
+}

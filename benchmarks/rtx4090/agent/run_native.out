@@ -1,0 +1,6 @@
+cron paused 16:45:34
+VRAM before: 1104 MiB
+native_agents1: {'status': 'done', 'check_exit': 0, 'wall_s': 112.647313822, 'turns': 6, 'tool_calls': 7, 'generated_tokens': 4035, 'forks': 0, 'spawns': 0, 'tasks_done': 0, 'draft_acceptance': None}
+native_agents3: {'status': 'done', 'check_exit': 0, 'wall_s': 147.183757419, 'turns': 7, 'tool_calls': 8, 'generated_tokens': 5140, 'forks': 0, 'spawns': 0, 'tasks_done': 0, 'draft_acceptance': None}
+Terminated
+cron restored 16:50:56

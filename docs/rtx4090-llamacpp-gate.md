@@ -12,7 +12,8 @@ python3 tests/housho_gate_test.py            # gateway rules on a scripted upstr
 `scripts/housho_gate.py` accepts housho-serve's chat requests unchanged (`session_id`, `fork_from`,
 `POST /v1/chat/cancel`, `DELETE /v1/chat/sessions/<id>`, `GET /v1/stats`) and adds the `housho` block to each reply
 (`context`: new / continued / fork / started again, `evaluated_prompt_tokens`, `reused_context_tokens`, draft counts).
-HOUSHO's agent runtime (`/v1/sessions` with tool execution) stays on the native engine.
+Agent sessions (`/v1/sessions`, the harness protocol of housho-serve) run in `scripts/housho_gate_agent.py`; see
+"Agent sessions" below.
 
 All numbers: one run each, 2026-12-28, llama.cpp `a730967`, UD-IQ4_XS + `dflash-Muse-Glimmer-1.5-30B-Q4_K_M`,
 4 slots, 64k context, greedy, reasoning `low`. Raw data in [benchmarks/rtx4090/gate/](../benchmarks/rtx4090/gate/).
@@ -62,6 +63,48 @@ turns in arrival order on 4 places (~100k tokens of context, more than the GPU p
 - **Restart.** A 6-8k-token context loads from the disk tier in 31-95 ms (190-215 MB per entry) instead of 1.6-2.9 s
   of prefill.
 
+## Team use case (`usecase_team.py`, 4 requests from 4 people)
+
+| | 4 requests one by one | 4 at once |
+|---|---|---|
+| housho-serve native | 85.9 s | 36.3 s |
+| llama-server + DFlash, default settings | 36.3 s | 17.5 s |
+| **housho-gate + tuned llama-server** | **33.8 s** | **14.4 s** |
+
+Answers: [benchmarks/rtx4090/gate/usecase_team_gate.md](../benchmarks/rtx4090/gate/usecase_team_gate.md) (not checked by hand
+this time).
+
+## Agent sessions
+
+`scripts/housho_gate_agent.py` speaks housho-serve's harness protocol (`POST /v1/sessions`, `GET .../next`,
+`POST .../result`, `GET`, `POST .../stop`, `DELETE`), so `benchmarks/harness/housho_client.py` and
+`run_local_task.py` work unchanged. The agent has housho's tools with the same names, descriptions and parameters
+(read_file, write_file, edit_file, delete_file, list_dir, run, run_background, set_notes; with `agents` != 1 also
+fork, spawn, join, yield, cancel). Every file operation is a shell command relayed to the harness, as in
+housho-serve's remote workspace. A fork worker starts with its lead's messages and the same tool list, so its prompt
+is copied from the lead's slot instead of evaluated. Over `context_budget` (48k tokens) old tool outputs become
+stubs and the notes are repeated.
+
+Not ported (housho-serve only): memory tools (`mem_*`), the experience archive, thought forks and BTF, adaptive and
+dynamic thinking budgets, file ownership between workers, branch sandboxes, ledger files. A session that asks for
+them runs without them and lists them in `result.unsupported_options`.
+
+Task: an inventory module and a Markdown report with unittest tests in a `python:3.12-slim` container without
+network (`benchmarks/rtx4090/agent/task_inventory.txt`), judged by a hidden check (`check_inventory.py`).
+Reasoning `xhigh` (housho's default for Muse Glimmer), one run each:
+
+| | status, hidden check | wall | turns | generated tokens |
+|---|---|---|---|---|
+| native, agents 1 | done, pass | 112.6 s | 6 | 4,035 |
+| native, agents 3 | done, pass | 147.2 s | 7 | 5,140 |
+| **gate, agents 1** | done, pass | **37.0 s** | 7 | 5,294 |
+| gate, agents 3 | done, pass | 38.5 s | 8 | 5,486 |
+| **gate, agents 3, told to fork** | done, pass | **29.5 s** | 6 | 5,600 |
+
+With agents 3 the model did the small task itself (as the prompt advises for small or coupled work). Told to fork,
+it forked 2 workers: they evaluated 2.5k prompt tokens and took 48.9k from the lead's context (2 slot copies in the
+llama-server log). Draft acceptance in the agent runs: 0.54-0.58.
+
 ## Relation to Strata (OSDI '26)
 
 Strata ([paper](https://arxiv.org/abs/2508.18572)) caches long contexts in GPU, host and SSD tiers and finds that
@@ -81,3 +124,7 @@ handles delay hits (concurrent requests for a context that is still missing) and
   the reuse itself is by token prefix, whatever the session id.
 - `--cache-disk` is marked experimental in llama.cpp.
 - ~23 GB of VRAM: nothing else can use the GPU while it runs.
+- With `--cache-disk`, llama-server writes its RAM cache to disk when it stops (several GB): the port stays in use
+  for a while after the process is signalled. Wait for it before starting another server on that port
+  (`run_agent_compare.sh` does). housho-serve used to exit with status 0 and no message when its port was taken; it
+  now says `cannot listen on ...` and exits with 1.

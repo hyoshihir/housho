@@ -1222,12 +1222,14 @@ int main(int argc, char ** argv) {
     });
 
     std::fprintf(stderr, "housho-serve: %d sequences x %d tokens, %d places for sessions, listening on %s:%d\n", seqs, ctx_per_seq, S.capacity, host.c_str(), port);
-    http.listen(host, port);
+    // listen() returns false when the socket cannot be bound (port in use); report it instead of exiting with 0
+    const bool listened = http.listen(host, port);
+    if (!listened) std::fprintf(stderr, "housho-serve: cannot listen on %s:%d (is the port in use?)\n", host.c_str(), port);
     S.stop = true;
     S.cv.notify_all();
     energy.join();
     ledger.join();
-    return 0;
+    return listened ? 0 : 1;
 }
 static json btf_evals_json(const AgentResult & r) {
     json a = json::array();

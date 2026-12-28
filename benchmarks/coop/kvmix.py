@@ -68,7 +68,7 @@ COLS = ["engine", "scenario", "arm", "budget_gib", "host_tier_gib", "rep", "cont
         "generated_tokens", "generated_tok_s_wall", "wall_s", "ttft_p95_s", "wait_mean_s", "wait_p95_s", "mem_defers", "prompt_rows",
         "global_kv_in_use_max_gb", "local_kv_in_use_max_gb", "total_kv_in_use_max_gb", "reserved_vram_peak_mib", "global_capacity_pages", "local_capacity_pages",
         "frag_global_holes_max_share", "frag_global_hole_pages_max", "evicted_to_host_gb", "kv_mgmt_s", "arena_allocator_s", "sched_plan_s", "chunks_moved_to_global", "chunks_moved_to_local",
-        "gpu_temp_min_c", "gpu_temp_max_c", "gpu_clock_mean_mhz", "gpu_clock_min_mhz", "gpu_power_mean_w", "replies_hash", "file"]
+        "gpu_temp_start_c", "gpu_temp_min_c", "gpu_temp_max_c", "gpu_clock_mean_mhz", "gpu_clock_min_mhz", "gpu_power_mean_w", "replies_hash", "file"]
 
 
 def row_of(path):
@@ -108,6 +108,7 @@ def row_of(path):
         rows = [[x.strip() for x in ln.split(",")] for ln in open(gc) if ln.count(",") >= 6]
         if rows:
             r["reserved_vram_peak_mib"] = "%.0f" % max(float(x[6]) for x in rows)
+            r["gpu_temp_start_c"] = "%.0f" % float(rows[0][1])      # first sample: the temperature the run started from
             load = [x for x in rows if float(x[4]) >= 50] or rows
             t, ck, pw = [float(x[1]) for x in load], [float(x[2]) for x in load], [float(x[3]) for x in load]
             r.update(gpu_temp_min_c="%.0f" % min(t), gpu_temp_max_c="%.0f" % max(t), gpu_clock_mean_mhz="%.0f" % (sum(ck) / len(ck)), gpu_clock_min_mhz="%.0f" % min(ck), gpu_power_mean_w="%.0f" % (sum(pw) / len(pw)))

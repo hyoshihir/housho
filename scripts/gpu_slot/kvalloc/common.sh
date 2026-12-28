@@ -19,6 +19,7 @@ run() {
   kill $tp 2>/dev/null
 }
 # arm <scenario> <arm> <budget GiB> <rep> <timeout>: one cell of the protocol (names as benchmarks/coop/kvmix.py)
+# EXTRA="--hold 0": further arguments of the benchmark for every arm of the slot
 # GREEDY=--greedy (with a repetition label g<n>): the greedy identity run of a cell; never a capacity row
 arm() {
   local sc=$1 a=$2 b=$3 r=$4 to=$5 waves envs="" extra=""
@@ -31,5 +32,5 @@ arm() {
     dynamic) envs="HOUSHO_MUSE_KV_SHARED=1" ;;
     dynamic_affinity) envs="HOUSHO_MUSE_KV_SHARED=1 HOUSHO_MUSE_KV_SHARED_AFFINITY=1" ;;
   esac
-  run $BIN ${sc}__${a}__b${b}__r${r} $to "HOUSHO_NATIVE_KV_GIB=$b $envs" --mode kvmix --waves "$waves" --max-tokens 128 --deadline $((to - 60)) $extra $GREEDY
+  run $BIN ${sc}__${a}__b${b}__r${r} $to "HOUSHO_NATIVE_KV_GIB=$b $envs" --mode kvmix --waves "$waves" --max-tokens 128 --deadline $((to - 60)) $extra $GREEDY $EXTRA
 }

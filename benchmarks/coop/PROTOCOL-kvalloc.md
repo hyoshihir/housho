@@ -87,3 +87,17 @@ No rule above changes. The workload results are reported as **two sections with 
   all (refused in one arm: no counterpart). Official sampling and greedy are labelled as such.
 
 A capacity gain is never stated as established without the identity section beside it.
+
+## 8. Comparability of the identity check, and thermal confounds (added 2026-12-28 on a reviewer's point; no pass rule changes)
+
+* Against the default fixed arm only the contexts it completes can be compared: 15 of 72 in `many_short`, 34 - 35
+  of 94 in `shift`. ONE identity slot is added (`550_kva_many_short_identity.sh`): the 72 contexts of `many_short`,
+  official sampling, four arms, under conditions where the default fixed split completes all. The budget that does
+  so with idle contexts held is 64 GiB on the CPU page model and does not fit the card; the slot therefore releases
+  every context when it ends (`--hold 0`) at 24 GiB. It is an identity run: nothing is refused, so it is not a
+  capacity row and its speed is not reported as a result. The greedy workload slot planned before this point is
+  withdrawn to keep the added GPU work under 30 minutes: greedy identity rests on the gate's workloads and is
+  labelled so.
+* Every arm starts from the same threshold (cooled to <= 68 C); its start temperature (first sample), mean clock
+  and mean power are recorded per run. A speed figure whose start temperature differs from its comparison
+  partner's by more than 5 C is marked **not comparable** in the report.

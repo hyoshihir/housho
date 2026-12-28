@@ -295,6 +295,52 @@ def _files(source: str) -> list:
 _READERS = {"claude": read_claude, "codex": read_codex, "antigravity": read_antigravity}
 
 
+def peek(source: str, path: str) -> Session:
+    """Title and directory only, from the head of the file: cheap enough to list hundreds of sessions."""
+    s = Session(source, os.path.basename(path).rsplit(".", 1)[0], path, mtime=os.path.getmtime(path))
+    if source == "antigravity":
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            row = con.execute("select step_payload from steps where step_type = 14 order by idx limit 1").fetchone()
+        finally:
+            con.close()
+        if row:
+            tree = pb_parse(row[0])
+            s.title = re.sub(r"\s+", " ", _get(tree, 19, 2) or _get(tree, 19, 3, 1) or "").strip()[:80]
+            for _, v in _walk_strings(_all(tree, 19)[0] if _all(tree, 19) else []):
+                if v.startswith("file:///"):
+                    s.cwd = v[7:]
+                    break
+        return s
+    m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", s.id)
+    if source == "codex" and m:
+        s.id = m.group(1)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for n, line in enumerate(f):
+            if n > 400 or (s.cwd and s.title):
+                break
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            p = e.get("payload") or {}
+            if source == "codex":
+                if e.get("type") == "session_meta":
+                    s.cwd, s.id = p.get("cwd", ""), p.get("id", s.id)
+                elif e.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "user" and not s.title:
+                    text = "".join(b.get("text", "") for b in p.get("content", []) if isinstance(b, dict))
+                    if not text.lstrip().startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
+                        s.title = re.sub(r"\s+", " ", text).strip()[:80]
+            else:
+                s.cwd = s.cwd or e.get("cwd", "")
+                if e.get("type") == "user" and not e.get("isSidechain") and not e.get("isMeta") and not s.title:
+                    for b in _claude_blocks((e.get("message") or {}).get("content")):
+                        if b.get("type") == "text" and b.get("text", "").strip():
+                            s.title = re.sub(r"\s+", " ", b["text"]).strip()[:80]
+                            break
+    return s
+
+
 def list_sessions(sources=SOURCES, cwd: str | None = None, limit: int = 30) -> list:
     """Newest first. A light listing (id, path, mtime; title from the first lines), not the whole conversation."""
     out = []
@@ -304,7 +350,7 @@ def list_sessions(sources=SOURCES, cwd: str | None = None, limit: int = 30) -> l
             if enc and src == "claude" and os.path.basename(os.path.dirname(p)) != enc:
                 continue                                         # the directory name is the project path
             try:
-                st = _READERS[src](p)
+                st = peek(src, p)
             except Exception:
                 continue
             if cwd and st.cwd and os.path.realpath(st.cwd) != os.path.realpath(cwd):

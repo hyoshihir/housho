@@ -155,6 +155,51 @@ def test_streaming_and_tool_output():
         assert kinds == ["thinking", "result"]
 
 
+def test_meter_states():
+    m = H.Meter("x", "sid1", draw=False)
+    ctx = lambda **k: {"contexts": [dict({"owner": {"name": "sid1"}, "job": True, "admitted": True, "decoding": False, "pending": 10000, "evaluated": 0, "generated": 0}, **k),
+                                      {"owner": {"name": "other"}, "job": True}, {"owner": {"name": "idle"}, "job": False}]}
+    assert "送信中" in m.lines()
+    m.feed({"contexts": []}); assert "送信中" in m.lines()
+    m.feed(ctx(), 100.0); m.feed(ctx(pending=7000, evaluated=3000), 102.0)
+    s = m.lines(102.0)
+    assert "プリフィル 3.0k/10.0k tok (30%)" in s and "1.5k tok/s" in s and "残り約 5 s" in s and "ほか 1 本" in s
+    m.feed(ctx(decoding=True, pending=1, evaluated=10000, generated=40), 103.0); m.feed(ctx(decoding=True, pending=1, evaluated=10080, generated=80), 104.0)
+    assert "生成 80 tok" in m.lines(104.0) and "tok/s" in m.lines(104.0)
+    assert "メモリ待ち" in H.Meter("x", "sid1", False).__class__.lines(_fed(ctx(mem_wait=True)), 1.0)
+    assert "順番待ち" in H.Meter("x", "sid1", False).__class__.lines(_fed(ctx(admitted=False)), 1.0)
+    m.usage = {"prompt_tokens": 28000, "completion_tokens": 53, "prompt_tokens_details": {"cached_tokens": 1000}}
+    m.first_output = m.t0 + 2.0
+    assert "入力 28.0k tok(キャッシュ 1.0k)" in m.summary() and "生成 53 tok" in m.summary()
+
+
+def _fed(live):
+    m = H.Meter("x", "sid1", draw=False); m.feed(live); return m
+
+
+def test_picker():
+    with tempfile.TemporaryDirectory() as tmp:
+        make_home(tmp)
+        os.environ["HOUSHO_HOME"] = os.path.join(tmp, "hh"); H.SESS_DIR = os.path.join(tmp, "hh", "sessions")
+        H.save("own1", {"cwd": "/elsewhere"}, [{"role": "user", "content": "別の場所の作業"}, {"role": "assistant", "content": "はい"}])
+        def run(answers, cwd="/work/proj"):
+            it = iter(answers); out = io.StringIO()
+            r = H.pick_session(cwd, read=lambda prompt: next(it), out=out)
+            return r, out.getvalue()
+        r, shown = run(["2"])                                    # this directory: Claude Code and Codex (Antigravity too: cwd /work/proj)
+        assert r is not None and "別の場所" not in shown and "claude" in shown and "codex" in shown and "antigravity" in shown
+        r, shown = run(["a", "h", "1"])                          # all directories, only housho-code sessions
+        assert r.source == "housho" and "別の場所" in shown and "claude" not in shown.split("番号=")[-2]
+        r, _ = run(["a", "g", "1"]); assert r.source == "antigravity" and r.title == "ログを調べて"
+        r, _ = run(["a", "/README", "1"]); assert r.source == "codex"
+        r, _ = run(["q"]); assert r is None
+        full = S.load(r.path) if r else None
+        r, _ = run(["a", "x", "1"]); assert S.load(r.path).messages                           # a peeked session loads in full
+
+
+import io
+
+
 def test_resume_flow(monkeypatch=None):
     with tempfile.TemporaryDirectory() as tmp:
         make_home(tmp)

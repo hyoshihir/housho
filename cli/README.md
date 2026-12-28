@@ -31,6 +31,22 @@ The server's `--ctx-per-seq` bounds the conversation. Muse Glimmer supports 1,04
 During a run `--ctx-limit` (default 900,000, `$HOUSHO_CTX_LIMIT`) makes the oldest part a digest in the same way; set it to the
 server's `--ctx-per-seq` minus ~10,000 (16,384 server: 6,000).
 
+## Choosing a session to take over
+
+`housho-code -r` (no argument) opens a picker over the sessions of **this directory**, from housho-code, Claude Code, Codex and
+Antigravity together, newest first. Inside it: a number takes that session over; `a` switches to **every directory**; `c` `x` `g` `h`
+show only Claude Code / Codex / Antigravity / housho-code (press again for all); `/words` filters by title, directory or id; `n` `p`
+page; `q` cancels. Inside a running session `/resume` opens the same picker and switches to the chosen one. The list reads only the
+head of each file (hundreds of sessions in well under a second); the chosen one is read in full and carried over (below), and housho-code
+continues in the directory where that agent worked.
+
+## Live status
+
+While a request runs, a bar on the bottom row of the terminal (`--no-status` hides it) shows, from the server's `/v1/live`:
+`▸ プリフィル 12.3k/57.0k tok (21%)  1.5k tok/s  8 s  残り約 30 s`, then `▸ 生成 123 tok  38.0 tok/s`, or `順番待ち` / `メモリ待ち` while
+it waits, and `ほか N 本が実行中` for the other contexts on the server. When the turn ends a line gives the time to the first output,
+input tokens (and how many came from the cache) and the generation speed.
+
 ## Streaming
 
 Replies are streamed (server-sent events of housho-serve): the model's **thinking** appears dimmed with a `∴` as it is written,

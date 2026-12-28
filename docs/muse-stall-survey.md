@@ -306,3 +306,48 @@ is enriched: unweighted rates describe the sample) and weighted with the stratum
 293 sessions). Secondary, descriptive only: version 1 and the latch variant in the same table. Reading rule as
 before: version 2 is called better only if its weighted false-positive rate is lower and its weighted miss rate is
 not higher than the present rule's; otherwise mixed or worse, recorded as such. No default changes on it.
+
+## Second sample: result (2026-12-28, run once as registered; development logs, CPU replay)
+
+Labels frozen before the evaluation: three files of 140 lines, sha256 prefixes 5a41cc14853ab35f /
+a40cea5cc7796c61 / 977c6f0bf87a7202. Raters: three LLM readers (Fable 5.2, Opus, Sonnet), fresh contexts.
+Procedure difference: rater 1 could not hold all packets in one context and split V003-V140 over four copies of
+itself (same model, same instructions), assembling the lines; raters 2 and 3 read everything in one context as in
+the first sample. Script: `scripts/stall_eval2.py`; detector verdicts are the ones recorded in the key when the
+sample was drawn.
+
+**Agreement (between models), lower than on the first sample.** Marginals `true_stall` 10 / 15 / 21, rater 3 used
+`tool_stoppage` twice. Fleiss' kappa 0.579 (merged 0.577); Cohen 0.431 / 0.498 / 0.760 (r1-r2, r1-r3, r2-r3); 122
+of 140 with three equal labels; votes for intervention 0: 116, 1: 6, 2: 12, 3: 6. Reference: 122 normal, 18 true
+stall (only 6 of them unanimous); weighted share of stalls in the population of these 293 sessions 10.9 %.
+Reference stalls by stratum (present rule / any detector setting): flagged / yes 10 of 40, flagged / no 3 of 30,
+not flagged / yes 5 of 40, not flagged / no 0 of 30.
+
+| rule | false positives, sample | weighted | misses, sample | weighted |
+|---|---|---|---|---|
+| present rule | 57/122 = 46.7 % (38.1-55.5) | 50.4 % | 5/18 = 27.8 % (12.5-50.9) | 13.1 % |
+| detector 8 / 6 / on (primary) | 53/122 = 43.4 % (35.0-52.3) | 28.3 % | 6/18 = 33.3 % (16.3-56.3) | 43.7 % |
+| detector 6 / 4 / on, version 1 (descriptive) | 42/122 = 34.4 % (26.6-43.2) | 22.6 % | 7/18 = 38.9 % (20.3-61.4) | 46.3 % |
+| detector 6 / 4 / on, latch 4 (descriptive) | 58/122 = 47.5 % (38.9-56.3) | 29.9 % | 3/18 = 16.7 % (5.8-39.2) | 25.1 % |
+
+(Unweighted rates describe the enriched sample - it oversamples windows a detector setting flags, which is why the
+present rule's sample miss rate is higher than its weighted one.)
+
+**Reading, by the registered rule: mixed again - version 2 is NOT called better.** Weighted false-positive rate
+lower (28.3 against 50.4 %), weighted miss rate higher (43.7 against 13.1 %). No default change.
+
+**What this sample can and cannot separate.**
+* It can say, twice now on disjoint sessions, that about half of the present rule's verdicts on windows the model
+  readers call normal are false alarms (48 of 63 flagged windows in the first sample; here 57 of the 70 flagged
+  windows are reference-normal), and that the detector settings flag fewer normal windows in the population.
+* It cannot rank the rules on misses: 18 reference stalls, 6 unanimous; every pair of miss-rate ranges overlaps;
+  with "any rater" as the reference (24 positives) the misses are 8 / 9 / 11 / 7, with "all raters" (6) 1 / 2 / 3 / 1
+  (present, primary, version 1, latch; descriptive, not registered). The reference itself is unstable at kappa 0.58.
+* The detector's misses are not noise around the present rule's: in both samples every detector setting without
+  latch misses more reference stalls than the present rule in the population weighting. The latch variant trades
+  that back for false positives. None of the settings dominates.
+* `tool_stoppage`: 2 single votes, no reference label; nothing can be said.
+
+**Where this leaves the detector.** As an offline-replayed rule it is a different trade-off, not an improvement.
+What the replay cannot give it (prose, environment fingerprint, exact tool state) can only be judged from sessions
+recorded with `progress_log` on; the present rule stays the default and the detector stays a default-off option.

@@ -128,6 +128,10 @@ python3 scripts/summarize_harbor_job.py results/official_benchmarks/dev_ladder/<
 
 Full traces under `results/official_benchmarks/` and Harbor `verifier/` directories are never committed.
 
+## housho-code (terminal agent)
+
+`cli/housho-code` is a coding agent for a running `housho-serve`: `-p` (one answer), `-c`/`-r` (continue / resume, with a picker), `--dangerously-skip-permissions`, and it can take over past sessions of Claude Code, Codex and Antigravity (`-r claude:<id>`). See [cli/README.md](cli/README.md).
+
 ## Architecture
 
 ![Two backends behind one interface](docs/figures/engine-opt/fig1_architecture.png)

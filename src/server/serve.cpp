@@ -484,6 +484,8 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.file_prefetch = o.value("file_prefetch", false);
     ac.stall_turns = o.value("stall_turns", 0);
     ac.stall_append = o.value("stall_append", false);
+    ac.progress_info = o.value("progress_info", false);
+    ac.progress_log = o.value("progress_log", false);
     ac.thought_branches = o.value("thought_branches", 0);
     ac.branch_share_state = o.value("branch_share_state", true);
     ac.verifier_search = o.value("verifier_search", false);
@@ -496,7 +498,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.af_max_forks = o.value("af_max_forks", 2); ac.af_gap_turns = o.value("af_gap_turns", 6); ac.af_marker = o.value("af_marker", true);
     ac.af_verify = o.value("af_verify", 0); ac.af_verify_tokens = o.value("af_verify_tokens", 5000L); ac.af_net_shared = o.value("af_net_shared", false);
     ac.stall_action = o.value("stall_action", std::string()); ac.stall_branches = o.value("stall_branches", 2); ac.stall_max_forks = o.value("stall_max_forks", 2);
-    ac.progress_detector = o.value("progress_detector", std::string()); ac.ladder_fork = o.value("ladder_fork", false); ac.ladder_end = o.value("ladder_end", true);
+    ac.progress_min_points = o.value("progress_min_points", 0.0); ac.ladder_fork = o.value("ladder_fork", false); ac.ladder_end = o.value("ladder_end", true);
 
     ac.btf_rung_tokens = o.value("btf_rung_tokens", 3000L);
     ac.btf_think_budget = o.value("btf_think_budget", 0);
@@ -883,8 +885,6 @@ int main(int argc, char ** argv) {
     http.Post("/v1/sessions", [&](const httplib::Request & req, httplib::Response & res) {
         json o = json::parse(req.body, nullptr, false);
         if (o.is_discarded() || !o.contains("instruction")) return bad(res, 400, "body must be JSON with an instruction");
-        if (!o.value("progress_detector", std::string()).empty() && !housho::make_progress_detector(o.value("progress_detector", std::string()), 12))
-            return bad(res, 400, "unknown progress_detector (this server has: stub)");   // never run silently with the built-in rule instead
         auto s = std::make_shared<Session>();
         s->id = "s" + std::to_string(S.seq.fetch_add(1));
         s->options = o;
@@ -1151,7 +1151,7 @@ int main(int argc, char ** argv) {
         out["chat_format"] = eng.chat().family();
         out["default_sampling"] = {{"temperature", eng.default_sampling().temperature}, {"top_p", eng.default_sampling().top_p}, {"top_k", eng.default_sampling().top_k}};
         out["default_context_budget"] = default_context_budget(eng.chat().family(), eng.n_ctx_seq());   // agent sessions that name none
-        out["session_features"] = {"attempt_note", "task_snapshot", "shared_notes", "adaptive_fork", "stall_action", "progress_detector:stub", "ladder"};   // session options a harness must not send to a server that would ignore them
+        out["session_features"] = {"attempt_note", "task_snapshot", "shared_notes", "adaptive_fork", "stall_action", "progress_info", "ladder"};   // session options a harness must not send to a server that would ignore them
         out["default_reasoning"] = std::string(eng.chat().family()) == "chatml" ? "low" : "xhigh";
         out["state_seats"] = eng.state_seats();                  // 0: no recurrent state is moved between GPU and host
         out["seat_state_evictions"] = st.seat_state_evictions;

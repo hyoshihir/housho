@@ -3,12 +3,11 @@
 
     tests/ladder_mock_e2e.py <housho-serve-mock> <muse model.gguf> [output.json]
 
-The detector here is the STUB (the existing stall rule behind the interface of include/housho/progress_detector.h, plus
-a plain reading of tool stoppage). The information-gain detector of the integration branch is not in this test.
-Nothing here says anything about a model's ability. What is shown (arms K1..K6 of the protocol, addendum 5):
+The detector is the information-gain module of the integration branch (include/housho/progress.h, option
+progress_info), with window = stall_turns = 3 here and the module's placeholder threshold. Nothing here says anything
+about a model's ability or about the detector's quality (that is the integration branch's rated evaluation). What is shown (arms K1..K6 of the protocol, addendum 5):
 
-  interface   an unknown detector name is refused (never silently the built-in rule)
-  K2 = K1     with the stub behind the interface the answers to a stall are those of the built-in rule
+  K2          the detector's stall verdict, answered as before (rebuild); the threshold is a session parameter
   K4          detector + stall_append
   level 1     the first unresolved stall verdict: the notice is appended; progress returns the ladder to level 0
   level 2     the next one: what was tried and what came back, from the detector's record; no generation is made for it
@@ -61,7 +60,7 @@ class Env:
         self.sb = Sandboxes(self.name)
         self.ops = []
     def execute(self, command, timeout_s):
-        if "HANG" in command: return -1, "environment error: command timed out"        # a tool that does not answer
+        if "HANG" in command: time.sleep(timeout_s); return 137, "HANG-KILLED"        # a tool that does not answer: killed at its time limit
         r = subprocess.run(["docker", "exec", "-w", "/app", self.name, "bash", "-c", command], capture_output=True, timeout=timeout_s + 30)
         return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
     def cat(self, path="/app/out.txt"):
@@ -81,7 +80,7 @@ class Env:
     def close(self): self.sb.close()
 
 OPT = dict(workspace="/app", agents=1, memory_tools=False, max_tokens=700, max_turns=16, context_budget=6000, run_timeout_s=30, stall_turns=3)
-DET = dict(OPT, progress_detector="stub")
+DET = dict(OPT, progress_info=True)
 LADDER = dict(DET, stall_action="ladder", max_turns=40)
 FORK = dict(btf=True, branch_isolation=True, branch_adopt_state=True, btf_task_tokens=20000, btf_share=0.667, btf_rung_tokens=500, btf_eval="evidence", stall_branches=2, ladder_fork=True)
 def run(e, task, relay=True, **o): return run_session(BASE, task, e.execute, deadline_s=180, sandbox_op=e.op if relay else None, **o)
@@ -94,23 +93,20 @@ try:
     # ================= server 1: a scripted agent that acts on the first notice =================
     srv = server("stall_mock_replies.json", "a")
     feats = _call(BASE, "GET", "/v1/stats").get("session_features", [])
-    check("ladder" in feats and "progress_detector:stub" in feats, "the server announces the ladder and which detector it has", feats)
-    try:
-        _call(BASE, "POST", "/v1/sessions", dict(OPT, instruction="x", progress_detector="information_gain")); refused = False
-    except urllib.error.HTTPError as ex: refused = ex.code == 400
-    check(refused, "interface: a detector this server does not have is refused, never replaced silently by the built-in rule")
-
+    check("ladder" in feats and "progress_info" in feats, "the server announces the ladder and the detector option", feats)
     e = Env(); r1, _ = run(e, T_STALL, **OPT); e.close()
     e = Env(); r2, _ = run(e, T_STALL, **DET); e.close()
-    k = ("stalls", "rebuilds_stall", "appends", "strategy", "forks", "rewinds")
-    check(r1["status"] == r2["status"] and [sc(r1).get(x) for x in k] == [sc(r2).get(x) for x in k] and sc(r2).get("stalls", 0) >= 1,
-          "K2 = K1 with the stub: the same stalls and the same answers (rebuilds) as the built-in rule", ([sc(r1).get(x) for x in k], [sc(r2).get(x) for x in k]))
-    check(ld(r2).get("reasoning_stall") == sc(r2).get("stalls") and ld(r1).get("reasoning_stall") == 0 and ld(r2).get("l1") == 0,
-          "K2: the verdicts came from the detector (counted), no ladder level was used; without the option no detector runs", (ld(r1), ld(r2)))
+    check(sc(r2).get("stalls", 0) >= 1 and sc(r2).get("rebuilds_stall") == sc(r2).get("stalls") and sc(r2).get("appends") == 0 and sc(r2).get("strategy") == 0,
+          "K2: the detector's stall verdict is answered as before, by a rebuild", sc(r2))
+    check(ld(r2).get("reasoning_stall") == sc(r2).get("stalls") and ld(r1).get("reasoning_stall") == 0 and ld(r1).get("progress") == 0 and ld(r2).get("l1") == 0,
+          "K2: the stalls are the detector's verdicts (counted), no ladder level is used; without the option no verdict is counted", (ld(r1), ld(r2)))
+    e = Env(); r3, _ = run(e, T_STALL, **dict(DET, progress_min_points=0.5)); e.close()
+    check(ld(r2).get("progress") == 0 and ld(r3).get("progress", 0) >= 1,
+          "parameters: the detector's threshold is a session option (the first window, one new output, is a stall at the default and progress at 0.5); the window is stall_turns", (ld(r2), ld(r3)))
 
     e = Env(); res, _ = run(e, T_STALL, **dict(DET, stall_append=True)); s = sc(res)
-    check(res["status"] == "done" and s.get("appends") == 1 and s.get("rebuilds_stall") == 0 and res.get("compactions", 0) == 0 and ld(res).get("reasoning_stall") == 1 and ld(res).get("progress", 0) >= 1,
-          "K4: detector + stall_append: the notice is appended, nothing is rebuilt; the detector then reports the progress", (s, ld(res)))
+    check(res["status"] == "done" and s.get("appends") == 1 and s.get("rebuilds_stall") == 0 and res.get("compactions", 0) == 0 and ld(res).get("reasoning_stall") == 1 and s.get("recovered") == 1,
+          "K4: detector + stall_append: the notice is appended, nothing is rebuilt; the gain the detector then sees counts as recovery", (s, ld(res)))
     e.close()
 
     e = Env(); res, _ = run(e, T_STALL, **LADDER); s, l = sc(res), ld(res)
@@ -119,7 +115,7 @@ try:
     check(l.get("back_to_0") == 1 and s.get("recovered") == 1 and e.ops == [], "level 1: progress returns the ladder to level 0 (normal execution); no sandbox was asked for", (l, s, e.ops))
     e.close()
 
-    e = Env(); res, _ = run(e, "LD-MOCK-HANG: run it.", **dict(LADDER, **FORK, max_turns=10)); s, l = sc(res), ld(res)
+    e = Env(); res, _ = run(e, "LD-MOCK-HANG: run it.", **dict(LADDER, **FORK, max_turns=10, run_timeout_s=2)); s, l = sc(res), ld(res)
     check(l.get("tool_stoppage", 0) >= 2 and l.get("reasoning_stall") == 0, "tool: calls that do not answer give tool-stoppage verdicts, not reasoning stalls", l)
     check(s.get("stalls") == 0 and s.get("appends") == 0 and s.get("strategy") == 0 and s.get("forks") == 0 and l.get("l1") == 0 and l.get("level_max") == 0 and e.ops == [] and res.get("compactions", 0) == 0,
           "tool: a stoppage is never answered by a notice, a strategy request, a fork or a rebuild, and the ladder does not move", (s, l, e.ops))

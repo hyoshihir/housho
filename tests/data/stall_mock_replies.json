@@ -135,7 +135,7 @@
   "end": "<|eot|>"
  },
  {
-  "match": "environment error",
+  "match": "HANG-KILLED",
   "text": " to=self<|message|>Again.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">echo HANG-1</atem:parameter>\n</atem:invoke>\n</atem:function_calls>",
   "end": "<|eot|>"
  }

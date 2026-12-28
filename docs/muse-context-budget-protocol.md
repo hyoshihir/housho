@@ -100,7 +100,7 @@ Both arms are therefore run now, on one binary (`bin_serve17`, the commit that a
 compaction event; logging only), with `HOUSHO_PREFIX_AUTO_LCP` unset (new default on), all other conditions as in
 the sweep at 48,000: 8 pilot tasks x 1, 8 concurrent, `--snapshots 4`, official sampling.
 
-* order: B (`"stall_append": true`, slot `3zzi1`, job `muse_sa48k_B_p8`), then A (stall rebuild, slot `3zzi2`,
+* order: B (`"stall_append": true`, slot `3zzi1`, job `muse_sa48k_B_p8`), then A (stall rebuild, slot `3zzi8`, after the AUTO_LCP pairs of PROTOCOL addendum 11,
   job `muse_sa48k_A_p8`); output under `results/muse-int/stall_append_48k/` (ignored; only aggregates are committed)
 * the rule is applied to this A and this B. The sweep run is listed beside them as a pre-change run and does not
   enter the rule. One pair does not rank the arms beyond what the rule says; a result in favour changes no default.

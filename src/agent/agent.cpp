@@ -1118,13 +1118,19 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
                                  "\nWork in small steps: run the check; change files only as far as the hypothesis needs; run your own test after each change. Your allotment is "
                                  "limited. The runtime compares the attempts by what they established, not by how much they wrote. If the facts refute the "
                                  "hypothesis, say so and stop: that is a useful result. When the request is complete and your own test passes, give your final report.]";
+        if (lc.btf_eval == "evidence" && (lc.progress_info || lc.progress_log)) {
+            // evidence for branch selection comes from the progress detector: the branch continues the lead's detector (what the
+            // lead saw stays seen), and only logs with it (a branch is judged from outside, it does not answer stalls itself)
+            c.progress_seed = std::make_shared<const ProgressDetector>(lead.prog_);
+            c.progress_info = false; c.progress_log = true;
+        }
         c.btf_hard0 = std::max(1L, share0);
         c.btf_rung0 = std::min(rung0, std::max(1L, share0));
         br[k].id = spawn(lead.id_, note, c);
         std::lock_guard<std::recursive_mutex> lk(mu_);
         Agent & a = *agents_[br[k].id];
         br[k].acct = a.led_ ? a.led_->main : nullptr;
-        if (lead.ev_track_) { a.out_seen_ = lead.out_seen_; a.clear_cmd_ = lead.last_fail_cmd_; a.ev_track_ = true; }   // read by the branch's thread only after its first turn
+
     }
     {
         std::lock_guard<std::recursive_mutex> lk(mu_);
@@ -1157,7 +1163,11 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
             e.changes = (int) a.changes_.size();
             e.files_seen = (int) a.views_.size();
             e.same_error = a.live_same_error_.load();
-            e.new_outputs = a.new_outputs_; e.err_cleared = a.err_cleared_ ? 1 : 0;
+            if (a.cfg_.progress_seed) {                          // what the branch itself gained, by the detector
+                const Gain & g = a.prog_.total();
+                e.new_outputs = (g.new_outputs + g.new_reads + g.new_errors + g.outcome_changed) - (a.prog_base_.new_outputs + a.prog_base_.new_reads + a.prog_base_.new_errors + a.prog_base_.outcome_changed);
+                e.err_cleared = g.errors_cleared - a.prog_base_.errors_cleared;
+            }
             ctx = a.ctx_; tail = a.gate_tail_;
             probe_acct = a.led_ ? a.led_->probe : nullptr;
         }
@@ -1278,7 +1288,12 @@ std::string Runtime::budgeted_fork(Agent & lead, CtxId from, const std::string &
                 {
                     std::lock_guard<std::recursive_mutex> lk(mu_);
                     const Agent & a = *agents_[b.id];
-                    e.new_outputs = a.new_outputs_; e.err_cleared = a.err_cleared_ ? 1 : 0; e.checks = (int) a.tests_.size();
+                    if (a.cfg_.progress_seed) {
+                        const Gain & g = a.prog_.total();
+                        e.new_outputs = (g.new_outputs + g.new_reads + g.new_errors + g.outcome_changed) - (a.prog_base_.new_outputs + a.prog_base_.new_reads + a.prog_base_.new_errors + a.prog_base_.outcome_changed);
+                        e.err_cleared = g.errors_cleared - a.prog_base_.errors_cleared;
+                    }
+                    e.checks = (int) a.tests_.size();
                 }
                 if (lc.btf_eval == "evidence") {
                     e.method = "evidence";
@@ -2588,13 +2603,22 @@ void Agent::emit_event(const char * event, const std::string & members) {
     if (rt_.config().on_event) rt_.config().on_event(id_, res_.turns, event, members);
 }
 
+// Is the stall verdict due? Default: stall_turns turns without a file change or a new test outcome. progress_info: the
+// information-gain detector's verdict over the last stall_turns turns (housho/progress.h).
+bool Agent::stall_due() const {
+    if (cfg_.progress_info) return prog_verdict_ == ProgressVerdict::Stall;
+    return turns_since_progress_ >= cfg_.stall_turns;
+}
+
 void Agent::note_progress(const char * kind) {
     if (kind) emit_event("progress", std::string("\"kind\":\"") + kind + "\",\"turns_since_progress\":" + std::to_string(turns_since_progress_));
     if (kind && (!strcmp(kind, "file_change") || !strcmp(kind, "test_outcome"))) {
-        if (sa_await_) { res_.stall_recovered++; res_.stall_recover_turns += res_.turns - sa_await_turn_; sa_await_ = false; }
         progressed_ = true;
-        (!strcmp(kind, "file_change") ? pd_turn_.file_change : pd_turn_.new_test_outcome) = true;
-        if (ladder_level_ > 0) { res_.ld_back_to_0++; ladder_level_ = 0; ladder_l4_ = 0; }
+        if (!cfg_.progress_info) {                               // with the detector, progress is what the detector reports (Agent::run)
+            if (sa_await_) { res_.stall_recovered++; res_.stall_recover_turns += res_.turns - sa_await_turn_; sa_await_ = false; }
+            if (ladder_level_ > 0) { res_.ld_back_to_0++; ladder_level_ = 0; ladder_l4_ = 0; }
+            ld_tried_.clear();
+        }
     }
     // the next stretch starts here
     sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
@@ -2995,8 +3019,16 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         pages_.push_back({"prefix", n_sys, 0, 0, true});
     }
     if (led_) sch.set_account(ctx_, led_->main);                 // also a context received by fork: this agent pays from here on
-    if (cfg_.btf_eval == "evidence") ev_track_ = true;
-    if (!cfg_.progress_detector.empty() && cfg_.branch_of == 0 && cfg_.stall_turns > 0) detector_ = make_progress_detector(cfg_.progress_detector, cfg_.stall_turns);
+    if (cfg_.progress_seed) {                                    // a branch: the detector of the agent it came from, so that only what is new to that history counts
+        prog_ = *cfg_.progress_seed;
+        prog_.reset_window();
+        prog_base_ = prog_.total();
+    } else if (cfg_.progress_info || cfg_.progress_log) {
+        ProgressConfig pc;
+        if (cfg_.stall_turns > 0) pc.window = cfg_.stall_turns;
+        if (cfg_.progress_min_points > 0) pc.min_points = cfg_.progress_min_points;
+        prog_ = ProgressDetector(pc);
+    }
     sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0;
     Addr last = mem.write(Kind::User, id_, cfg_.task, parent_ > 0 ? mem.last_of(parent_) : 0, task);
     turns_.push_back(last);
@@ -3721,6 +3753,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             const auto tt = Clock::now();
             std::string out, missing;
             bool repeat = false;
+            double tool_dur_s = 0;                                 // wall time of the call (progress detector)
             if (tool) {
                 for (const ToolParam & tp : tool->params) {
                     if (tp.required && !c.args.count(tp.name)) missing += (missing.empty() ? "" : ", ") + tp.name;
@@ -3744,7 +3777,9 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 rt_.met_.repeat_calls++;
             } else {
                 try {
+                    const auto t_tool = Clock::now();
                     out = tool->fn(c.args, *this);
+                    tool_dur_s = since(t_tool);
                 } catch (const std::exception & e) {
                     out = std::string("error: ") + e.what();
                 }
@@ -3803,31 +3838,57 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 recent_calls_[key] = a_res;
             }
             if (cfg_.adaptive_fork && !repeat && !failed && (c.name == "run" || is_write)) af_acted_ = true;   // there is work an independent check could look at
-            if (detector_ && !repeat) {
-                // the turn's record for the progress detector: what was called and what came back, in one short line
-                pd_turn_.tool_calls++;
+            if (cfg_.stall_action == "ladder" && cfg_.branch_of == 0 && !repeat) {
+                // the ladder's level 2 shows what was tried and what came back: one short line per executed call
                 const bool is_run = c.name == "run";
                 const int code = is_run && out.rfind("exit status ", 0) == 0 ? atoi(out.c_str() + 12) : 0;
-                const bool stopped = is_run && (code == -1 || code == 124 || code == 137 || out.find("environment error") != std::string::npos || out.find("timed out") != std::string::npos);
-                if (stopped) pd_turn_.tool_stopped++;
-                if (!failed && pd_seen_.insert(std::hash<std::string>()(out)).second) pd_turn_.new_outputs++;
-                std::string back = trim(out);
+                const std::string back = trim(out);
                 const size_t nl = back.rfind('\n');
-                std::string lastl = nl == std::string::npos ? back : back.substr(nl + 1);
+                const std::string lastl = nl == std::string::npos ? back : back.substr(nl + 1);
                 const std::string what = is_run ? "run " + cut(trim(arg(c.args, "command")), 70) : c.name + " " + cut(arg(c.args, "path"), 70);
-                pd_turn_.tried.push_back(what + " -> " + (is_run ? "exit " + std::to_string(code) + (lastl.empty() || lastl.rfind("exit status", 0) == 0 ? "" : ": " + cut(lastl, 80))
-                                                                   : failed ? "error: " + cut(lastl, 80) : std::to_string(out.size()) + " characters"));
+                ld_tried_.push_back(what + " -> " + (is_run ? "exit " + std::to_string(code) + (lastl.empty() || lastl.rfind("exit status", 0) == 0 ? "" : ": " + cut(lastl, 80))
+                                                             : failed ? "error: " + cut(lastl, 80) : std::to_string(out.size()) + " characters"));
+                if (ld_tried_.size() > 24) ld_tried_.erase(ld_tried_.begin());
             }
-            if (ev_track_ && !repeat) {
-                // evidence for branch selection: tool output not seen before in this history, and whether the command that
-                // failed last for the agent the branch came from now passes
-                const bool ran_bad = c.name == "run" && (failed || (out.rfind("exit status ", 0) == 0 && atoi(out.c_str() + 12) != 0));
-                if (!failed && out_seen_.insert(std::hash<std::string>()(out)).second && cfg_.branch_of != 0) new_outputs_++;
+            if ((cfg_.progress_info || cfg_.progress_log) && !is_sys && !is_mem) {   // the turn's record for the progress detector
+                ToolObs o;
+                o.tool = c.name == "replace_in_file" || c.name == "edit_file" ? "edit_file" : c.name;
+                o.path = arg(c.args, "path");
+                o.command = arg(c.args, "command");
+                o.offset = std::atol(arg(c.args, "offset").c_str());
+                o.limit = c.args.count("limit") ? std::atol(arg(c.args, "limit").c_str()) : -1;
+                o.output = out;
+                o.refused = repeat || (failed && c.name != "run");
+                o.dur_s = tool_dur_s;
                 if (c.name == "run") {
-                    const std::string cmd = cut(trim(arg(c.args, "command")), 120);
-                    if (ran_bad) last_fail_cmd_ = cmd;
-                    else { if (cmd == last_fail_cmd_) last_fail_cmd_.clear(); if (!clear_cmd_.empty() && cmd == clear_cmd_) err_cleared_ = true; }
+                    if (out.rfind("exit status ", 0) == 0) o.exit = std::atoi(out.c_str() + 12);
+                    // The state of the call when the turn's record is taken. A command ended by the time limit (the
+                    // executor kills it: 124 / 137 after about the limit) timed out; one ended by another signal was
+                    // stopped; one the agent put in the background (trailing &, nohup) is still running - what it
+                    // printed so far is not its result.
+                    const double limit = std::atof(arg(c.args, "timeout", std::to_string(rt_.cfg_.run_timeout_s)).c_str());
+                    size_t e = o.command.find_last_not_of(" \t\n;");
+                    const bool background = (e != std::string::npos && o.command[e] == '&' && (e == 0 || o.command[e - 1] != '&')) || o.command.find("nohup ") != std::string::npos ||
+                                            o.command.find(" & ") != std::string::npos;
+                    if ((o.exit == 124 || o.exit == 137) && tool_dur_s >= 0.9 * limit) o.state = ToolState::TimedOut;
+                    else if (o.exit > 128) o.state = ToolState::Stopped;
+                    else if (background && o.exit == 0) o.state = ToolState::Running;
+                    // Cheap fingerprint of the environment before the call: a counter of the changes the runtime has
+                    // observed in the files it tracks for this agent - size / time stamp or content version of a file in
+                    // view differing from what was recorded for it (its own probes find changes made through the
+                    // shell), and files the agent wrote. A file seen for the first time is not a change.
+                    for (const auto & kv : views_) {
+                        const std::pair<long, uint64_t> now{kv.second.stamp, kv.second.hash};
+                        auto it = env_seen_.find(kv.first);
+                        if (it == env_seen_.end()) env_seen_[kv.first] = now;
+                        else if (it->second != now) it->second = now, env_epoch_++;
+                    }
+                    const uint64_t fp = env_epoch_;
+                    o.env = fp;
                 }
+                o.content = c.args.count("content") ? arg(c.args, "content") : arg(c.args, "new_text");
+                o.old_content = arg(c.args, "old_text");
+                prog_turn_.tools.push_back(std::move(o));
             }
             if (cfg_.adaptive_fork && cfg_.branch_of == 0 && c.name == "run" && !repeat) {
                 // adaptive fork: the signature of a failing command is its exit status and its last line of output; a
@@ -3959,43 +4020,63 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
         ev_len_ = len;
         ev_len_max_ = std::max(ev_len_max_, len);
         publish(len);
+        const bool progressed_now = progressed_;
+        turns_since_progress_++;
+        live_stall_ = turns_since_progress_;
+        if (cfg_.progress_info || cfg_.progress_log) {
+            if (prog_.total().calls == 0 && cfg_.stall_turns > 0 && prog_.config().window != cfg_.stall_turns) {
+                ProgressConfig pc = prog_.config();
+                pc.window = cfg_.stall_turns;
+                prog_ = ProgressDetector(pc);
+            }
+            prog_turn_.turn = res_.turns;
+            const TurnVerdict pv = prog_.observe(prog_turn_);
+            prog_turn_ = TurnObs();
+            prog_verdict_ = pv.verdict;
+            {
+                const std::string j = pv.json();                 // {"turn":N,"verdict":...}: the event has its own turn field
+                const size_t at = j.find(",\"verdict\"");
+                emit_event("gain", j.substr(at + 1, j.size() - at - 2));
+            }
+            if (cfg_.progress_info) {
+                (pv.verdict == ProgressVerdict::Progress ? res_.pd_progress : pv.verdict == ProgressVerdict::Stall ? res_.pd_stall :
+                 pv.verdict == ProgressVerdict::ToolStoppage ? res_.pd_tool_stoppage : res_.pd_undecided)++;
+                if (cfg_.stall_action == "ladder" && !pv.reasons.empty() && !ld_tried_.empty()) {         // the detector's own reading of the turn, beside what was called
+                    std::string r;
+                    for (size_t i = 0; i < pv.reasons.size() && i < 4; ++i) r += (i ? ", " : "") + pv.reasons[i];
+                    ld_tried_.back() += "  [judged: " + cut(r, 90) + "]";
+                }
+                // Progress as the detector reports it: the turns since the last intervention already hold enough gained
+                // information that the window cannot become a stall. The ladder returns to level 0 and an answered stall counts
+                // as recovered at that moment, not only when a file changes.
+                if (pv.verdict != ProgressVerdict::Stall && pv.verdict != ProgressVerdict::ToolStoppage && pv.window.points >= prog_.config().min_points) {
+                    if (sa_await_) { res_.stall_recovered++; res_.stall_recover_turns += res_.turns - sa_await_turn_; sa_await_ = false; if (!progressed_now) res_.pd_progress_only_detector++; }
+                    if (ladder_level_ > 0) { res_.ld_back_to_0++; ladder_level_ = 0; ladder_l4_ = 0; }
+                    ld_tried_.clear();
+                }
+                // a state worth returning to: this turn changed a file, the environment or a build / test result
+                if (pv.gain.changes > 0 || pv.gain.state_changes > 0 || pv.gain.outcome_first > 0 || pv.gain.outcome_changed > 0) progressed_ = true;
+            }
+            if (cfg_.progress_info && pv.verdict == ProgressVerdict::ToolStoppage) {
+                // a tool that does not return is not a reasoning stall: reported, not answered by a compaction; never by a
+                // notice, a strategy request or a fork either, and the ladder does not move. The commands' own timeouts stand.
+                sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0; sa_mark_gen_ = res_.generated_tokens; sa_mark_prompt_ = res_.prompt_tokens;
+                emit_event("tool_stoppage", "\"timeouts\":" + std::to_string(pv.window.tool_timeouts) + ",\"stopped\":" + std::to_string(pv.window.tool_stopped));
+                prog_.reset_window();
+            }
+        }
         if ((cfg_.stall_action == "rewind" || cfg_.stall_action == "ladder") && cfg_.branch_of == 0 && progressed_) {
             // the state right after progress, kept as a parked fork (shared pages): where a later stall returns to
             if (good_ctx_ >= 0) sch.release(good_ctx_);
             good_ctx_ = sch.create(ctx_);
             good_tail_ = sep_ + pending; good_turn_ = res_.turns; good_len_ = len;
         }
-        const bool progressed_now = progressed_;
         progressed_ = false;
-        turns_since_progress_++;
-        live_stall_ = turns_since_progress_;
-        bool stall_now = cfg_.stall_turns > 0 && turns_since_progress_ >= cfg_.stall_turns;
-        std::vector<std::string> pd_tried;
-        if (detector_) {
-            pd_turn_.turn = res_.turns;
-            const ProgressVerdict v = detector_->observe(pd_turn_);
-            pd_turn_ = ProgressTurn();
-            stall_now = false;
-            if (v.kind == ProgressVerdict::Progress) {
-                res_.pd_progress++;
-                if (!progressed_now) { res_.pd_progress_only_detector++; note_progress("file_change"); turns_since_progress_ = 0; }   // progress only the detector saw counts as progress
-            } else if (v.kind == ProgressVerdict::ReasoningStall) {
-                res_.pd_stall++;
-                stall_now = true;
-                pd_tried = v.tried;
-                turns_since_progress_ = std::max(turns_since_progress_, v.turns);
-            } else if (v.kind == ProgressVerdict::ToolStoppage) {
-                // The tool side did not answer: not a stall of the reasoning. Never answered by a notice, a strategy request or a
-                // fork, and the ladder does not move; the commands' own timeouts stand. The stretch starts again.
-                res_.pd_tool_stoppage++;
-                emit_event("tool_stoppage", "\"turns\":" + std::to_string(v.turns) + ",\"reason\":\"" + v.reason + "\"");
-                detector_->answered();
-                turns_since_progress_ = 0; live_stall_ = 0; window_calls_.clear();
-                sa_mark_ns_ = led_ ? led_->main->gpu_row_share_ns.load() : 0; sa_mark_gen_ = res_.generated_tokens; sa_mark_prompt_ = res_.prompt_tokens;
-            } else res_.pd_undecided++;
-        }
-        if (stall_now && cfg_.context_budget > 0 && rt_.workers_running() == 0) {
-            if (detector_) detector_->answered();
+        const std::vector<std::string> pd_tried = ld_tried_;
+        if (cfg_.stall_turns > 0 && cfg_.context_budget > 0 && stall_due() && rt_.workers_running() == 0) {
+            prog_.reset_window();                                // the stall is answered below, whichever way: the next verdict needs a full window
+            prog_verdict_ = ProgressVerdict::Warmup;
+            ld_tried_.clear();
             // No file changed and no test outcome changed for a while: the turns since then are not worth their
             // place in the context. Rebuild it from the runtime's state and say what was observed.
             std::vector<std::pair<int, std::string>> top;
@@ -4187,6 +4268,8 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                        ",\"pending_chars\":" + std::to_string(pending.size()) + ",\"notice_chars\":" + std::to_string(notice.size()) +
                        ",\"turns_since_progress\":" + std::to_string(turns_since_progress_) + ",\"context_budget\":" + std::to_string(cfg_.context_budget));
             note_progress();
+            prog_.reset_window();                                // the stall is answered: the next verdict needs a full window
+            prog_verdict_ = ProgressVerdict::Warmup;
             if (act_append && len + (int) ((pending.size() + notice.size()) / 3) <= cfg_.context_budget) {
                 // nothing already evaluated is evaluated again: the notice follows the tool results of this turn
                 pending = fmt.append_notice(pending, notice);

@@ -68,13 +68,118 @@ sequence is the question of the replay (section 2).
 
 ## 2. Deterministic replay, AUTO_LCP=0 against default
 
-To be registered here before it is run (CPU scripted engine first, then one GPU slot).
+### Protocol and pass rule (registered 2026-12-28, before the comparison was run)
 
-Existing tools (checked 2026-12-28): `tests/trace_replay.cpp` + `scripts/extract_trace.py` replay the shape of
-recorded sessions (start offsets, per turn prompt and generated lengths, tool waits, compactions as recorded) with
-synthetic deterministic tokens and print a reply hash; `HOUSHO_PREFIX_AUTO_DIAG` gives cause counters. Missing for
-this question: a rebuild is replayed with `cache_prefix` = system prefix only (no stable part, no twin sessions
-with equal tokens), and there is no per-event record. These are extended, not duplicated.
+Tools (extended, not duplicated): `scripts/extract_trace.py` writes per session the start offset, per turn the prompt
+and generated lengths and the recorded end time, and per compaction the reason, length before / after and the stable
+part (logged where the server logs it, observed where a later rebuild reused it, otherwise ESTIMATED as
+100 + 40 x turn: a derived figure); two trials of one task that ran identically are marked as twins for their
+common leading turns. No text, task or trial id is written. `tests/trace_replay.cpp` feeds exactly these events to
+the real scheduler: synthetic deterministic tokens (a function of session, turn and position only), greedy
+decoding to the recorded generated length, rebuild = release, create, system prefix + stable part (an append-only
+stream per session) + volatile part, `cache_prefix` = system + stable, as `Agent::compact` does. Timing rule
+`--recorded-clock F`: every turn is submitted at F x its recorded time, or when its predecessor has ended.
+
+* Engine: CPU scripted engine (`trace_replay_mock`), `HOUSHO_MOCK_STEP_MS=2`, F = 0.02 (the recorded job had 98.7 ms
+  per step). These rows are CPU scripted-engine rows: they measure scheduler and K/V management decisions (rows,
+  snapshot choice), not time. `--snapshots 4 --seqs 48 --prefill-chunk 1024`, `HOUSHO_PREFIX_WAIT=1`.
+* Cells: trace of the recorded off run and trace of the recorded default run, each with
+  `HOUSHO_PREFIX_AUTO_LCP=0` and with the variable unset, three repetitions each (thread timing is not exact).
+* Per event (EVENT lines, `events` in the result): compaction or start, reason, length before / after, stable part
+  declared, prompt rows, rows taken from a snapshot (the longest matching parked prefix the scheduler found), which
+  snapshot (none / system / own earlier stable part / the same stable part parked by a twin / other), rows
+  evaluated, and rows evaluated although the session's own earlier stable part covered them (cause: that snapshot
+  was no longer parked).
+* PASS RULE. (1) every cell completes all turns without error; (2) for one trace the reply hash is the same in all
+  six runs (identity of the generated tokens across the two settings). VERDICT: the default is reported as a
+  REGRESSION in rebuild rows if for a trace the rows evaluated at rebuilds with the default exceed those with `=0`
+  in all three repetitions; as a gain if they are lower in all three; otherwise as no difference. Any single event
+  where the default takes fewer rows from a snapshot than `=0` in every repetition is listed with its cause.
+* Snapshot places (cause of the stable-part misses): the same two traces with `--snapshots` 4, 8, 16, 24, 32
+  (`--seqs 80`), default setting, one run each plus `=0` at 4 and 32. Eviction is accepted as the cause of a miss
+  if the miss disappears when the number of places is raised and nothing else changes.
+* GPU confirmation: one slot, the default-run trace, both settings, same rule, after the CPU result.
+
+### Result on the CPU scripted engine (2026-12-28; rows and snapshot decisions only, no time)
+
+Traces: `tests/data/traces/muse_lcpdef_p16_{off,on}.trace.json` (lengths and times only). Table:
+`python3 scripts/replay_events_report.py <results>`. Every cell completed all turns without error; the three
+repetitions of a cell gave identical counters. The replay of each trace under the setting it was recorded with
+reproduces the recorded job exactly (156,681 rows, 31 hits, 13 evictions; 220,738 rows, 36 hits, 16 evictions,
+2 prefix waits), which the protocol did not require and which supports the timing rule.
+
+| trace (CPU scripted engine, 4 snapshot places) | `=0` | default | default - `=0` | reply hash |
+|---|---:|---:|---:|---|
+| recorded off run: rows evaluated at 16 rebuilds | 156,681 | 156,101 | -580 (-0.37 %) | 50050e9f6aa99ed1 in all runs |
+| recorded default run: rows evaluated at 21 rebuilds | 222,202 | 220,738 | -1,464 (-0.66 %) | 71638b5142f7bbe1 in all runs |
+| the same with `--no-twins` (no two sessions share tokens above the system prompt) | 156,681 / 222,202 | 156,681 / 222,202 | 0 / 0 | the same two hashes |
+
+* PASS (1), (2). VERDICT by the registered rule: with the default the rebuild rows are lower in all three
+  repetitions on both traces - a gain, and a small one; NOT a regression. No event took fewer rows from a snapshot
+  with the default than with `=0`. The events that differ (`--diff`): 1 of 32 and 2 of 37, each a rebuild whose
+  twin session was rebuilding the same stable part at the same moment; with the default the second waits and starts
+  from the first one's stable part (2,934 / 3,360 rows instead of 2,415), with `=0` both take the system snapshot
+  at submission and evaluate the stable part twice.
+* Answer to the owner's question: for an identical event sequence AUTO_LCP does not add re-prefill rows. The
+  +64,057 rows of the recorded pair are the difference between the two event sequences (222,202 against 156,681 at
+  the same setting): 5 more compactions and longer rebuilt contexts, section 1. No fix or revert is proposed.
+
+Snapshot places (default setting; `=0` at 4 and 32 beside it), later rebuilds that started from the session's own
+earlier stable part / rows evaluated although that part had been evaluated before:
+
+| `--snapshots` | off trace: own stable hit | rows missed | evictions | default trace: own stable hit | rows missed | evictions |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 2 of 4 | 1,984 | 12 | 1 of 9 | 5,789 | 16 |
+| 8 | 3 of 4 | 580 | 8 | 3 of 9 | 4,149 | 12 |
+| 16 | 4 of 4 | 0 | 0 | 9 of 9 | 0 | 4 |
+| 24, 32 | 4 of 4 | 0 | 0 | 9 of 9 | 0 | 0 |
+| 4, `=0` | 2 of 4 | 1,984 | 13 | 0 of 9 | 6,308 | 18 |
+| 32, `=0` | 4 of 4 | 0 | 0 | 9 of 9 | 0 | 0 |
+
+* Cause of the stable-part misses: EVICTION. The misses disappear when the number of places is raised and nothing
+  else changes (registered criterion). Independent check on the recorded logs: an LRU model of 4 places fed with
+  the recorded compaction times predicts the recorded outcome of 4 of 4 later compactions (off run) and 8 of 9
+  (default run; the ninth is the twin hit above). 16 sessions each park a stable part at every rebuild; with 4
+  places (one of them the system prompt) a session's own part survives only if its next rebuild comes within
+  about three other rebuilds. The tokenizer and log-restart candidates are not needed to explain any recorded
+  miss; they are not tested by a replay with synthetic tokens.
+* Gain of a stable-part hit at EVERY later compaction (CPU replay; stable lengths ESTIMATED for 34 of 37 rebuilds,
+  so these are derived figures until the runs with `n_stable` in the event log are in): 1,984 rows of 156,101
+  (1.3 %) and 5,789 of 220,738 (2.6 %). First compactions cannot gain (their stable part was never evaluated in
+  that form). More places is an existing knob (`--snapshots`, with `--seqs` to match); 16 places sufficed for 16
+  sessions here. It is worth at most about 3 % of the rebuild rows, i.e. about 0.3 points of the 8.9-11.8 %
+  re-prefill share: it does not reach the 5 % target. No default is changed.
+
+### GPU confirmation (registered 2026-12-28, before the run)
+
+Slots `3zzi9a` (`=0`) and `3zzi9b` (default), binary `trace_replay.v12`, trace of the recorded default run,
+`--recorded-clock 1.0` (the recorded times; the run lasts about as long as the recorded job, so each slot is
+stated as longer than 20 minutes: limit 3,000 s), `--snapshots 4 --seqs 48 --prefill-chunk 1024`,
+`HOUSHO_NATIVE_BATCH=1024 HOUSHO_NATIVE_KV_GIB=48 HOUSHO_PREFIX_WAIT=1`, greedy (identity check), temperature
+<= 68 C before each run and printed before / after. PASS: both runs complete all 480 turns without error and give the
+same reply hash. Reported: rows evaluated at rebuilds per setting (CPU expectation 222,202 and 220,738; GPU timing
+can move a hit or a miss, so the expectation is not part of the pass rule), per-event differences, wall, re-prefill
+time (`prefill_again_row_share_s`). The default is reported as a regression on the GPU only if its rebuild rows
+exceed those of `=0` AND the per-event table shows an event where it took less from a snapshot.
+
+### Cost of more snapshot places (existing knob `--snapshots`; nothing built)
+
+* MEASURED, existing run: at the end of the recorded default run (all sessions released, 4 places parked: the
+  system prompt and three stable parts) the pools held 7,872 positions of 3,148,800 (`kv_total_positions` -
+  `kv_free_positions`): 2,432 for the system prompt (38 pages of 64) and about 1,813 per stable part.
+* ARITHMETIC from the page sizes (Global 851,968 B and Local 2,555,904 B per 64-position page; Local only for the
+  last 2,048 positions): about 24 MB Global + up to 72 MB Local K/V in use per additional parked stable part, so
+  12 more places are at most about 1.2 GB of K/V in use (22,000 positions, 0.7 % of the pool) while their owners
+  are between rebuilds. Reserved VRAM does not change: the pools are reserved at start (peak `memory.used`
+  59,137 MiB in both recorded arms). One sequence id per place (16 of `--seqs 48`).
+* Admission: at 16 sessions the pool is several times larger than the need (0 `mem_defers`, 0 `mem_waits` in all 14
+  recorded 16-agent runs), so no effect is expected; where a pool binds (the 128-session cooperative cells), every
+  place takes pages from live contexts and the knob should stay at its value. Not measured there.
+* The cost is small at this scale, so 16 places is one arm of the GPU confirmation: slot `3zzi9c` (default
+  setting, `--snapshots 16`, otherwise as `3zzi9b`), reporting positions held at the end, evictions,
+  `mem_defers`, peak `memory.used` and the rebuild rows (CPU expectation 214,949 against 220,738). Registered
+  reading: the knob is recommended for 16-session real-agent runs only if this run shows 9 of 9 own-stable hits,
+  no `mem_defers` and the same reply hash; the gain stays about 2.6 % of rebuild rows either way.
 
 ## 3. What a compaction rebuild evaluates today, and what a snapshot restores
 
@@ -94,9 +199,8 @@ Existing analysis: `docs/compaction-without-rebuild.md` section 1 (old model, 8 
   runtime rewrites; K/V behind the first changed token cannot be reused. Reaching the 5 % target therefore
   depends on the content and frequency side (stall answered by an appended notice, `stall_append`; layout with the
   volatile part late), not on a new snapshot mechanism.
-* Not established: why 2 of 4 and 8 of 9 later compactions missed the stable snapshot. Candidates (HYPOTHESIS):
-  eviction (4 snapshot places for 16 sessions; 13 and 16 evictions), a token spanning the old end of the log, log
-  restart. The compaction event does not record the stable length or the parts; this logging is the next change.
+* Why 2 of 4 and 8 of 9 later compactions missed the stable snapshot: eviction (section 2). The compaction event
+  now records the stable length and the part sizes (commit b8ad938, server `bin_serve17`).
 
 ## 4. Tracking (item 5)
 

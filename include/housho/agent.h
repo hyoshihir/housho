@@ -37,7 +37,8 @@
 #include <memory>
 #include <mutex>
 #include <unordered_set>
-#include "housho/progress_detector.h"
+#include "housho/progress.h"
+
 #include <set>
 #include <string>
 #include <thread>
@@ -74,6 +75,11 @@ struct AgentConfig {
     bool  file_prefetch  = false;        // which files stay in view is predicted from the access history, not recency
     bool  stall_append   = false;        // a stall (see stall_turns) appends its notice to the context instead of rebuilding it;
                                          // the context is rebuilt only when it passes the budget (docs/compaction-without-rebuild.md)
+    bool  progress_info  = false;        // the stall verdict comes from the information-gain detector (housho/progress.h)
+                                         // over the last stall_turns turns instead of "no file change, no new test
+                                         // outcome"; a tool stoppage is reported as its own event and is not answered by a
+                                         // compaction. Default off: the present rule stays until the evaluation is read.
+    bool  progress_log   = false;        // run the detector and log its per-turn verdict ("gain" events) without acting on it
     int   stall_turns    = 0;            // > 0: after this many turns without a file change or a new test outcome the
                                          // context is rebuilt from the runtime's state with a notice (0: off)
     // Thought fork. When the agent is about to change a file for the first time in a request, the runtime drops
@@ -218,9 +224,10 @@ struct AgentConfig {
     // branches with different hypotheses (the budgeted fork: needs btf and branch isolation). "rewind": the agent goes
     // back to its state right after its last progress (a parked fork of it) and is told what the turns since tried.
     std::string stall_action;
-    // Progress detection behind an interface (housho/progress_detector.h). "": the built-in stall rule. With a detector, its
-    // verdict per turn decides: progress, reasoning stall (answered as below), tool stoppage (never answered as a stall).
-    std::string progress_detector;
+    // Parameters of the information-gain detector (housho/progress.h; progress_info / progress_log): its window is
+    // stall_turns; progress_min_points > 0 replaces the module's threshold (both are placeholders until the rated evaluation).
+    double progress_min_points = 0;
+    std::shared_ptr<const ProgressDetector> progress_seed;      // set by the runtime for a branch: the detector of the agent it was forked from (what was seen stays seen)
     // stall_action "ladder": interventions in levels, one level up per unresolved reasoning-stall verdict, back to level 0
     // at progress. 1: the stall notice appended. 2: what was tried and what came back (the detector's record), a different
     // strategy asked for. 3 (only with ladder_fork): fork of the inference state (as stall_action "fork"); a fork that is
@@ -390,7 +397,7 @@ struct AgentResult {
     std::string sa_refused_why;          // reasons of the refusals, comma separated
     int sa_rewinds = 0, sa_rewind_no_snapshot = 0; long sa_rewind_dropped = 0;  // returns to the last progress; tokens of context left behind
     // detector and ladder
-    int pd_progress = 0, pd_stall = 0, pd_tool_stoppage = 0, pd_undecided = 0, pd_progress_only_detector = 0;   // verdicts; progress the built-in rule did not see
+    int pd_progress = 0, pd_stall = 0, pd_tool_stoppage = 0, pd_undecided = 0, pd_progress_only_detector = 0;   // the detector's verdicts (progress_info); returns to progress that only the detector saw
     int ld_l1 = 0, ld_l2 = 0, ld_l3 = 0, ld_l3_refused = 0, ld_l4_return = 0, ld_l4_rebuild = 0, ld_l4_end = 0, ld_back_to_0 = 0, ld_level_max = 0;
     long ld_l2_chars = 0;                // text of the level-2 messages (no generation is made for them)
     long avoided_read_chars = 0;         // text of file pages that were used without a read_file call
@@ -655,6 +662,9 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
+    std::map<std::string, std::pair<long, uint64_t>> env_seen_; uint64_t env_epoch_ = 1;   // environment fingerprint for the detector
+    ProgressDetector prog_; TurnObs prog_turn_; ProgressVerdict prog_verdict_ = ProgressVerdict::Warmup;   // progress_info / progress_log
+    bool stall_due() const;
     bool branched_ = false;
     int air_stage_ = 0;
     int af_last_fork_turn_ = -1000, af_checks_done_ = 0;   // adaptive fork: when the last fork was made; independent checks so far
@@ -669,11 +679,9 @@ private:
     bool sa_last_fork_gave_ = true;      // the fork before gave an adopted branch or a passing check
     CtxId good_ctx_ = -1; std::string good_tail_; int good_turn_ = -1, good_len_ = 0; bool progressed_ = false;   // "rewind": parked state after the last progress
     std::vector<std::string> rewind_tried_;
-    std::string last_fail_cmd_;          // the agent's last failing command that has not passed since
-    std::unique_ptr<ProgressDetector> detector_; ProgressTurn pd_turn_; std::set<size_t> pd_seen_;
     int ladder_level_ = 0, ladder_l4_ = 0;
-    // branch selection by evidence (budgeted fork, btf_eval "evidence")
-    std::atomic<bool> ev_track_{false}; std::set<size_t> out_seen_; int new_outputs_ = 0; std::string clear_cmd_; bool err_cleared_ = false;
+    std::vector<std::string> ld_tried_;  // ladder: "<call> -> <what came back>" of the turns since the last progress or intervention
+    Gain prog_base_;                     // a branch: the detector's totals at the fork (what the branch itself gained is the difference)
     std::string af_fork_why_;            // the reason of the fork being made
     std::vector<std::pair<std::string, std::string>> af_fork_preset_;   // alternatives the agent named itself (may be empty)
     bool last_fail_ = false, last_simple_ = false;               // what the previous turn's tool calls were like

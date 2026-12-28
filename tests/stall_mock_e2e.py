@@ -77,7 +77,7 @@ class Env:
     def close(self): self.sb.close()
 
 OPT = dict(workspace="/app", agents=1, memory_tools=False, max_tokens=700, max_turns=16, context_budget=6000, run_timeout_s=30, stall_turns=3)
-FORK = dict(OPT, btf=True, branch_isolation=True, branch_adopt_state=True, btf_task_tokens=20000, btf_share=0.667, btf_rung_tokens=500, btf_eval="evidence", stall_action="fork")
+FORK = dict(OPT, btf=True, branch_isolation=True, branch_adopt_state=True, btf_task_tokens=20000, btf_share=0.667, btf_rung_tokens=500, btf_eval="evidence", stall_action="fork", progress_log=True)
 T_STALL = "SA-MOCK-STALL: make sh /app/check.sh pass by writing the right value into out.txt."
 T_REWIND = "SA-MOCK-REWIND: make sh /app/check.sh pass by writing the right value into out.txt."
 T_LOOP = "SA-MOCK-LOOP: look."

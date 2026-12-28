@@ -1,44 +1,44 @@
 {
  "checks": [
   {
-   "check": "the server announces the ladder and which detector it has",
+   "check": "the server announces the ladder and the detector option",
    "ok": true,
-   "detail": "['attempt_note', 'task_snapshot', 'shared_notes', 'adaptive_fork', 'stall_action', 'progress_detector:stub', 'ladder']"
+   "detail": "['attempt_note', 'task_snapshot', 'shared_notes', 'adaptive_fork', 'stall_action', 'progress_info', 'ladder']"
   },
   {
-   "check": "interface: a detector this server does not have is refused, never replaced silently by the built-in rule",
+   "check": "K2: the detector's stall verdict is answered as before, by a rebuild",
    "ok": true,
-   "detail": ""
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.8771267730000001, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005278318, 'rebuild_stall_evaluated': 2380, 'rebuild_sta"
   },
   {
-   "check": "K2 = K1 with the stub: the same stalls and the same answers (rebuilds) as the built-in rule",
-   "ok": true,
-   "detail": "([5, 5, 0, 0, 0, 0], [5, 5, 0, 0, 0, 0])"
-  },
-  {
-   "check": "K2: the verdicts came from the detector (counted), no ladder level was used; without the option no detector runs",
+   "check": "K2: the stalls are the detector's verdicts (counted), no ladder level is used; without the option no verdict is counted",
    "ok": true,
    "detail": "({'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 0, 'tool_stoppage': 0, 'undecided': 0}, {'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0,"
   },
   {
-   "check": "K4: detector + stall_append: the notice is appended, nothing is rebuilt; the detector then reports the progress",
+   "check": "parameters: the detector's threshold is a session option (the first window, one new output, is a stall at the default and progress at 0.5); the window is stall_turns",
    "ok": true,
-   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173631036, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 11}, {'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0"
+  },
+  {
+   "check": "K4: detector + stall_append: the notice is appended, nothing is rebuilt; the gain the detector then sees counts as recovery",
+   "ok": true,
+   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173673857, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "level 1: the first unresolved stall verdict is answered by the appended notice only",
    "ok": true,
-   "detail": "('done', {'back_to_0': 1, 'l1': 1, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 1, 'progress': 2, 'progress_only_detector': 0, 'reasoning_stall': 1, 'tool_stoppage': 0, 'undecided': 2}, {'appends': 1, 'fork_adopted': 0, 'fork_branches':"
+   "detail": "('done', {'back_to_0': 1, 'l1': 1, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 1, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 1, 'tool_stoppage': 0, 'undecided': 4}, {'appends': 1, 'fork_adopted': 0, 'fork_branches':"
   },
   {
    "check": "level 1: progress returns the ladder to level 0 (normal execution); no sandbox was asked for",
    "ok": true,
-   "detail": "({'back_to_0': 1, 'l1': 1, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 1, 'progress': 2, 'progress_only_detector': 0, 'reasoning_stall': 1, 'tool_stoppage': 0, 'undecided': 2}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'for"
+   "detail": "({'back_to_0': 1, 'l1': 1, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 1, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 1, 'tool_stoppage': 0, 'undecided': 4}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'for"
   },
   {
    "check": "tool: calls that do not answer give tool-stoppage verdicts, not reasoning stalls",
    "ok": true,
-   "detail": "{'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 0, 'tool_stoppage': 5, 'undecided': 5}"
+   "detail": "{'back_to_0': 0, 'l1': 0, 'l2': 0, 'l2_chars': 0, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 0, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 0, 'tool_stoppage': 3, 'undecided': 7}"
   },
   {
    "check": "tool: a stoppage is never answered by a notice, a strategy request, a fork or a rebuild, and the ladder does not move",
@@ -48,57 +48,57 @@
   {
    "check": "K5: one level per unresolved verdict: 1, then 2, then 4 (level 3 does not exist without ladder_fork)",
    "ok": true,
-   "detail": "{'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 0, 'l3_refused': 0, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}"
+   "detail": "{'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 0, 'l3_refused': 0, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}"
   },
   {
    "check": "level 2: the message holds the detector's record of what was tried and what came back; no generation was made to write it",
    "ok": true,
-   "detail": "(521, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.858808247, 'not_recovered': 4, 'open': 1, 'prompt': 6477, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002113698, 'rebuild_stall_evaluated': 945, 'rebuild_stall_g"
+   "detail": "(579, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.858981397, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002094915, 'rebuild_stall_evaluated': 945, 'rebuild_stall_g"
   },
   {
    "check": "level 4: no state to return to -> a rebuild; unresolved again -> a rebuild; unresolved again -> the session ends",
    "ok": true,
-   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 0, 'l3_refused': 0, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, 'stalled: ended by the intervention ladder')"
+   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 0, 'l3_refused': 0, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, 'stalled: ended by the intervention ladder')"
   },
   {
    "check": "K5: never a fork, never a sandbox",
    "ok": true,
-   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.858808247, 'not_recovered': 4, 'open': 1, 'prompt': 6477, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002113698, 'rebuild_stall_evaluated': 945, 'rebuild_stall_gpu_s'"
+   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.858981397, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002094915, 'rebuild_stall_evaluated': 945, 'rebuild_stall_gpu_s'"
   },
   {
    "check": "accounting: every verdict has exactly one counted intervention; unresolved stalls are counted as not recovered",
    "ok": true,
-   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 0, 'l3_refused': 0, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
+   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 0, 'l3_refused': 0, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
   },
   {
    "check": "level 4: with ladder_end off the session is never ended by the ladder (rebuilds go on)",
    "ok": true,
-   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 6, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 8, 'tool_stoppage': 0, 'undecided': 16}, 'max_turns')"
+   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 6, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 8, 'tool_stoppage': 0, 'undecided': 16}, 'max_turns')"
   },
   {
    "check": "level 4: with a parked state after earlier progress the agent returns to it (no rebuild) and finishes",
    "ok": true,
-   "detail": "('done', {'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 1, 'level_max': 4, 'progress': 3, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 6}, {'appends': 1, 'fork_adopted': 0, 'fork_branches"
+   "detail": "('done', {'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 1, 'level_max': 4, 'progress': 1, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 8}, {'appends': 1, 'fork_adopted': 0, 'fork_branches"
   },
   {
    "check": "level 4: progress after the return puts the ladder back to level 0",
    "ok": true,
-   "detail": "({'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 1, 'level_max': 4, 'progress': 3, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 6}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'f"
+   "detail": "({'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 0, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 1, 'level_max': 4, 'progress': 1, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 8}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'f"
   },
   {
    "check": "K6: level 3 comes only after levels 1 and 2 did not resolve the stall, and is ONE fork",
    "ok": true,
-   "detail": "({'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 1, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 3, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 6}, {'appends': 1, 'fork_adopted': 1, 'fork_branches': 2, 'f"
+   "detail": "({'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 1, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 3, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 6}, {'appends': 1, 'fork_adopted': 1, 'fork_branches': 2, 'f"
   },
   {
    "check": "level 3: two branches, different hypotheses, a sandbox each; exactly one adopted (its state continues)",
    "ok": true,
-   "detail": "(['adopted: state and environment (finished, own test passed)', 'findings returned'], [('probe', 0), ('create', 1), ('create', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('diff', 1), ('diff', 2), ('adopt', 1), ('drop', 1), ('drop', 2)])"
+   "detail": "(['adopted: state and environment (finished, own test passed)', 'findings returned'], [('probe', 0), ('create', 1), ('create', 2), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('exec', 2), ('exec', 1), ('diff', 1), ('diff', 2), ('adopt', 1), ('drop', 1), ('drop', 2)])"
   },
   {
    "check": "level 3: the adopted branch counts as progress: the ladder is back at level 0 and level 4 is not reached",
    "ok": true,
-   "detail": "('done', {'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 1, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 3, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 6})"
+   "detail": "('done', {'back_to_0': 1, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 1, 'l3_refused': 0, 'l4_end': 0, 'l4_rebuild': 0, 'l4_return': 0, 'level_max': 3, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 3, 'tool_stoppage': 0, 'undecided': 6})"
   },
   {
    "check": "level 3: the fork's tokens are charged to the session; branches are judged by evidence",
@@ -108,12 +108,12 @@
   {
    "check": "refusal: a fork that cannot be made (no sandboxes) is counted with its reason",
    "ok": true,
-   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 1, 'l3_refused': 1, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
+   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 1, 'l3_refused': 1, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
   },
   {
    "check": "refusal: the same verdict is answered at level 4 at once (the stall is not left unanswered, and no second strategy request is made)",
    "ok": true,
-   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 521, 'l3': 1, 'l3_refused': 1, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
+   "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 1, 'l3_refused': 1, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
   }
  ],
  "passed": 23,

@@ -1043,3 +1043,97 @@ with 6 to 8 comparison tasks it is the same 24 slots (the free places go to the 
 4 or 5 (few train tasks qualify) one slot per arm and seed = 12 slots = 6.7 GPU hours. The figure is reported to
 the coordinator before S1 is queued if it exceeds 14 GPU hours. The exact slots, seeds and the recomputed pass
 rates of the rule are written as addendum 4b after the screen and before S1.
+
+# Addendum 5 (2026-12-28, before any run of an arm named here): instruction set K - staged intervention and its ablation
+
+Owner's instruction set K of 2026-12-28 (items 4 "Adaptive Intervention" and 6 "real-agent evaluation"): progress
+detection and the evaluation of stalls come BEFORE the full Adaptive Fork.
+
+**Superseded before any run (not a failed experiment):** the stage plan S1-S4 with arms SA-SF (addenda 4, 4a) is
+NOT run. No slot of S1-S4 was ever queued. What stays from addenda 4 and 4a: the plumbing slot Y0 (fork at a
+stall, in no table), the screen of the train tasks with its selection rule and seeds (it is the calibration of the
+widened set), the accounting of 4.3, the branch selection of 4.2, and the stall options as building blocks. The
+arm names SA-SF remain the names of those OPTIONS; no result table of SA-SF will exist except the screen (SA).
+
+## 5.0 Names
+
+| Owner's ablation arm (set K) | Name | Session options on top of the common ones | Same behaviour as |
+|---|---|---|---|
+| current method | **K1** | built-in stall rule (12 turns without a file change or a new test outcome), rebuild | option set SA |
+| improved progress detection only | **K2** | `progress_info` (information-gain detector), rebuild | - |
+| stall_append only | **K3** | built-in rule, `stall_append` | option set SB |
+| improved detection + stall_append | **K4** | `progress_info`, `stall_append` | - |
+| staged intervention | **K5** | `progress_info`, `stall_action: ladder` (levels 0, 1, 2, 4) | - |
+| staged intervention + Adaptive Fork | **K6** | K5 + `ladder_fork` (level 3) and the fork options of 4.1 | - |
+
+K1-K6 never share a table with A-D / C2 (addenda 3-3d) or with SA-SF.
+
+## 5.1 The detector (not ours) and its parameters
+
+The information-gain detector is the module of the integration lane (`include/housho/progress.h`,
+`src/agent/progress.cpp`, merged from `muse-int` 50c6e30): one record per finished turn in; verdict warm-up /
+progress / stall / tool stoppage, reasons and gain counters out. This branch does not judge progress itself any
+more: the output-hash set of addendum 4.2 is removed; a branch of a fork continues a COPY of its lead's detector
+(what the lead saw stays seen) and its evidence (item 3 of 4.2: new information; item 2: an error that is gone)
+is what that detector counted for the branch. Parameters kept as session options, NOT fixed here: window =
+`stall_turns`, threshold = `progress_min_points` (module default 3.0). Both are placeholders until the
+integration lane's rated evaluation; known limits of the module at this commit (environment fingerprint, running
+tools not reported at run time) are theirs to fix and will be merged again. **No K-arm run is registered with
+final values in this addendum.** The run registration (set, seeds, parameter values, recomputed pass rates of the
+rule) is addendum 5a, written after the screen and after the evaluated values are passed on.
+
+## 5.2 The ladder (K5, K6), as implemented
+
+One level up per unresolved stall verdict; a stall verdict needs a full window after the last intervention.
+
+| Level | When | What happens | Extra model calls |
+|---|---|---|---|
+| 0 | normal execution | nothing | 0 |
+| 1 | first stall verdict | the stall notice is appended (`stall_append`) | 0 |
+| 2 | next unresolved | appended: the calls of the stalled turns and what came back (one line per call, at most 10, with the detector's reading of each turn), "these did not move the work; name two materially different strategies not in the list; take one" | 0 (the text is built by the runtime) |
+| 3 (K6 only) | next unresolved | fork of the inference state into 2 branches, different hypotheses, isolated work areas, evidence-based selection, one branch adopted or findings only (4.1, 4.2); refused when it cannot be paid for or the fork before gave nothing | 1 planning generation (at most 180 tokens) + the branches, all charged |
+| 4 | next unresolved, or at once after a refused fork | return to the parked state after the last turn that changed a file, the environment or a build / test result; if there is none: rebuild of the context. Unresolved again: rebuild. Unresolved again: the session ends (`stalled: ended by the intervention ladder`) | 0 |
+
+Back to level 0: as soon as the turns since the last intervention hold at least the threshold of gained
+information (the detector's window cannot become a stall any more), or a fork's branch was adopted. Tool
+stoppage verdicts never move the ladder and are never answered by a notice, a strategy request, a fork or a
+rebuild; the commands' own time limits stand and the window starts again. A recovery procedure beyond the
+existing per-command time limit is NOT implemented (stated, not hidden). Ending a session (level 4, third
+answer) gives up its remaining budget; it can only help successes per GPU hour, never the success rate; it is
+part of K5 / K6 as the owner wrote it, and its count is reported.
+
+CPU checks (scripted engine, real server, real sandboxes; nothing about ability or about the detector's quality):
+`tests/ladder_mock_e2e.py` 23 of 23 (every level, return to 0, K5 never forks, refusal -> level 4, tool stoppage,
+threshold as a parameter, counting); `tests/stall_mock_e2e.py` 40 of 40; the earlier tests unchanged.
+
+## 5.3 Indicators (per arm, per budget condition, never merged)
+
+Task success rate; successes per device hour and per attributed GPU hour; re-prefill rate = prompt rows evaluated
+again at rebuilds / all prompt rows of the arm (ledger); generated tokens in stalled stretches; total prompt
+rows; effective GPU time = attributed GPU seconds minus those of stalled stretches, of rebuilds and of fork
+branches that were not adopted (ARITHMETIC from measured parts; the attributed total is reported beside it);
+interventions by level, forks refused, sessions ended by the ladder; stalls recovered / not / open; tool
+stoppages. Target: re-prefill rate under 5 %. An arm that is under 5 % with a pooled solved count below K1's by
+more than K1's own range over its seeds (max - min of its per-seed counts) is REJECTED whatever its rate.
+
+## 5.4 Primary comparisons and staged plan (a proposal; nothing is queued)
+
+Primary, under equal wall clock: K1 vs K2, K1 vs K4, K4 vs K5, K5 vs K6. Everything else is secondary and
+reported without a rule. The rule of 4.7 is kept in its form (solved >= reference + N/6, not below at any seed,
+successes per attributed GPU hour not below); its false-positive and pass rates are simulated for the final set
+and stated beside every verdict. Budgets are reported separately and not pooled.
+
+Cost basis: 0.56 GPU h per slot of six trials; a comparison set of 7-12 tasks needs two slots per arm and seed.
+
+| Stage | Budget | Arms | Slots (10-task set) | GPU h | What it can show (ARITHMETIC, 27-30 trials per arm, Fisher two-sided 0.05) |
+|---|---|---|---|---|---|
+| K-Ia | equal wall | K1, K2, K4 x 3 seeds | 18 | 10.1 | a gap of about 8 successes in 27 (e.g. 17 vs 25); power 0.27 for +20 points, 0.66 for +30; re-prefill rate and stall tokens are measured with far less noise than success |
+| K-Ib | equal wall | K5, K6 x 3 seeds (K4 of K-Ia is the reference) | 12 | 6.7 | the same; plus whether level 3 is reached and what its forks cost and give |
+| K-Ic | equal wall | K3 x 3 seeds | 6 | 3.4 | completes the ablation; secondary |
+| K-II | equal generated tokens | K1 + arms that were not negative in K-I | 6 per arm | 3.4 per arm | as K-I |
+| K-III | equal attributed GPU seconds | the same arms | 6 per arm | 3.4 per arm | as K-I |
+
+All six arms under all three budgets would be 108 slots, about 60 GPU h on a 10-task set (about 30 on a 6-task
+set). Only K-Ia (about 10 GPU h, under the 15 allowed for a first stage) is proposed to run after addendum 5a;
+everything after it waits for the coordinator. With four primary comparisons the chance that at least one passes
+the count part of the rule by chance is several times that of one comparison; this is stated, not corrected away.

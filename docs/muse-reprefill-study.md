@@ -205,3 +205,61 @@ Existing analysis: `docs/compaction-without-rebuild.md` section 1 (old model, 8 
 ## 4. Tracking (item 5)
 
 `results/tracking/metrics.csv` (to be added): one row per dated real-agent run.
+
+## 5. Representations of the recent-turn digest, A-E (2026-12-28; CPU, ARITHMETIC on recorded logs - nothing here ran on the GPU)
+
+About 95 % of what a compaction evaluates again is the digest of recent turns. Its entries are a pure function of
+their step (prose cut at 500 characters, arguments at 90, a result at 1,500 - head and tail), and every step is
+archived whole under its #address, so the same stream can be laid out differently with what exists (the
+append-only stable part and its restart rule, the memory store, `mem_read`); no embedding retrieval anywhere.
+
+* **A** present: the newest entries that fit are written again, behind the state, at every compaction
+* **B** append-only: entries join the append-only stable stream, the state moves behind it; a compaction appends the
+  steps since the last one; past the cap the stream restarts from its newer half (one full evaluation)
+* **C** differential: B, and a result equal to one already in the stream becomes a reference
+* **D** immutable checkpoint + event log: B, and the state is frozen at a restart; afterwards only state changes
+  are appended
+* **E** external: entries stay in the memory store only; the context keeps the one-line log and the state
+
+`scripts/digest_repr_replay.py`, 43 development runs with compactions (738 compactions), same compaction turns for
+every layout, cap 36,000 characters, entry sizes ESTIMATED from the tool traces, snapshot assumed found every time.
+Check of the model: A gives 1.04 of the recorded rows over all runs (0.91-0.93 on the two newest runs).
+
+| layout | rows evaluated again (A = 100) | mean context after a compaction | mean context per generated token (A = 100) | steps in view after a compaction | restarts |
+|---|---|---|---|---|---|
+| A | 100 | 12,359 | 100 | 19.6 | - |
+| B | 53.9 | 9,621 | 92.6 | 14.7 | 138 |
+| C | 53.5 | 9,633 | 92.6 | 14.8 | 134 |
+| D | 52.4 | 9,689 | 92.7 | 14.7 | 138 |
+| E | 11.2 (before any fetch) | 4,078 | 77.3 | 0 | - |
+
+Cap 24,000 / 48,000 characters: B 55.5 / 51.7, E 14.1 / 9.8 of A. Reading:
+* B halves the rows evaluated again and lowers the long-run attention load by 7 %; the price is 5 fewer steps in
+  view after a compaction on average (a restart keeps the newer half only).
+* C over B: 0.4 points. Equal results are rare in the stream (file reads are already references). **Not worth an
+  option** - recorded as negative, not built.
+* D over B: 1.5 points (the state block is small). Not worth a separate option either; if B is built the state
+  delta can be looked at then.
+* E is by far the smallest in rows and attention, and has nothing of the recent steps in view: whether the agent
+  fetches what it needs is not in the logs. Today, with the digest in view, the 456 sessions made 344 memory-tool
+  calls in 14,947 turns (0.46 per compaction). E's number is a lower bound; each fetch brings a whole step back.
+
+**Recall, mechanical (`tests/digest_recall_test.cpp`, scripted engine, real runtime, layout A; ALL PASS).** Two
+made-up facts planted in one tool result (3,231 characters): one in its first line, one in its middle. 112 turns, 4
+compactions. Before the first compaction both are in view; in the digest window (25 turns) only the first-line fact
+is in view - the middle one is cut out, an omission the agent cannot see; after the window has moved on (57 turns)
+neither is in view; `mem_read` with the #address the digest showed brings the result back byte-equal. That exact
+restore path is what B-E rely on equally; what differs between them is what is in view without a fetch.
+
+**Not measured, and not to be assumed:** task success. Information that is not in view is only "available" if the
+agent fetches it (the output-by-reference result is the precedent).
+
+**Registered for the GPU step (before anything is built or run).** Build B as one default-off session option
+(layout of the digest only; entries, cuts and archive unchanged) and E as the same option's second value. Checks
+before any agent run: identity of the entries with A's (same text per step), recall test on each layout, rebuilt
+prompt reused up to the end of the previous stream (counter), official sampling. Then at 48,000, 8 agents, same
+binary, same seeds, order alternated: A against B, A against E, one pair each first. Rejection rule per layout:
+rejected if it solves 2 or more tasks fewer than A in the pair, or brings a new error class; a pair that passes is
+repeated twice before any statement (single pairs do not rank arms). Reported: solved, wall, rows evaluated again
+and their share of wall (target < 5 %, never at the cost of solved tasks), mean context per generated token,
+memory-tool calls per compaction, compactions by cause.

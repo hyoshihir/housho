@@ -95,9 +95,61 @@ A capacity gain is never stated as established without the identity section besi
   official sampling, four arms, under conditions where the default fixed split completes all. The budget that does
   so with idle contexts held is 64 GiB on the CPU page model and does not fit the card; the slot therefore releases
   every context when it ends (`--hold 0`) at 24 GiB. It is an identity run: nothing is refused, so it is not a
-  capacity row and its speed is not reported as a result. The greedy workload slot planned before this point is
-  withdrawn to keep the added GPU work under 30 minutes: greedy identity rests on the gate's workloads and is
-  labelled so.
+  capacity row and its speed is not reported as a result. The greedy workload slot planned before this point
+  (`many_short`, 12 GiB, arms `fixed_ref16k` / `auto` / `dynamic`, label `g1`) was withdrawn by me for a few hours
+  to keep the added GPU work under 30 minutes; that was a mistake (the cap applied to newly added work only) and it
+  is restored unchanged as `551_kva_many_short_greedy.sh`.
 * Every arm starts from the same threshold (cooled to <= 68 C); its start temperature (first sample), mean clock
   and mean power are recorded per run. A speed figure whose start temperature differs from its comparison
   partner's by more than 5 C is marked **not comparable** in the report.
+
+## 9. Defect of the workload driver found on `shift`, default arm (added 2026-12-28, before the re-run is queued)
+
+Slots 520 - 522, default fixed arm: 34 / 34 / 35 of 94 completed. Cause (from the raw files, the driver's source
+and a CPU reproduction; the raw files hold wall-clock times and no step index, so the step at which the admitted
+sets part cannot be read from them):
+
+* The first driver polled futures every 5 ms on its own thread and, when a wave was due, submitted the next wave
+  one `create` / `generate` call at a time and only then released the previous wave's idle contexts, again one call
+  at a time. The scheduler drains its command queue between steps, so a step can run between two of these calls.
+* In this cell wave 1 (3 x 32K + 1 x 64K) becomes due at the moment nothing decodes and the 16 idle contexts of
+  wave 0 still hold the Local pool. A step that sees a wave-1 prompt before the releases refuses it at once ("KV
+  cache is full": nothing decodes and nothing fits beside the idle contexts). How many of the four are seen in
+  that state is decided by thread timing: 2 in r1 and r2 (contexts 48, 49 end at the wave's submission time,
+  27.36 s and 28.03 s), 1 in r3 (context 48 only).
+* Two immediate refusals of four also meet `--next-at 0.5`, so in r1 / r2 wave 2 was submitted in the same instant
+  as wave 1 (27.36 / 27.36 s; 28.03 / 28.04 s), in r3 only after a second long context had ended (281.61 s). That
+  is the whole difference in steps (614 / 614 / 683), refusals, waiting time and whole-run hash.
+* Same binary, same settings, CPU page model, 21 processes (step time 0 - 300 ms): 32, 33, 34 or 36 completed,
+  with 0, 1, 2 or 4 of wave 1 surviving. The CPU table's 33 and the GPU's 34 - 35 are the same race with a
+  different outcome, not a difference between the page model and the card.
+* The contexts completed in all three GPU repetitions (34) have identical replies (0 different): the engine's
+  output per context did not depend on the run; the set of contexts the DRIVER got admitted did.
+
+This is a benchmark defect, not an engine finding: admission is a function of the scheduler's state at a step, and
+the state depended on when the driver's calls arrived. Fix (driver only, commits `d548917`, `881216f`; the engine
+sources of binary `hier_bench.kva3` are those of `kva2`): wave changes happen at scheduler ticks (inside a token
+callback, so all commands of a change are drained together before the next step) or, when nothing can run, from
+the driver thread with the scheduler held in a trigger context's `on_scheduled` callback until every command of
+the change is queued. The output records the logical position of every wave change (tokens generated, contexts
+ended) and `non_atomic_submissions`.
+
+CPU page model with the new driver, 27 processes, step time 0 - 300 ms: every one 36 / 94, 716 steps, 14,454
+Local-only refused steps, waves at (0 tokens, 0 ended), (2,048, 48), (2,526, 50).
+
+Re-run on the GPU: `560_kva_shift_default_stepdriver.sh`, default arm of `shift` only, 12 GiB, official sampling,
+3 processes (labels d1 - d3), each from <= 68 C. Stated time: up to 30 minutes of wall time, about 20 of GPU work.
+Stated before the run:
+
+* Requirement: the three repetitions have the same completed set, the same wave positions, the same reply hash per
+  context, and `non_atomic_submissions` = 0. If they differ, admission in the engine depends on something other
+  than the command order, which is an engine finding; the lane stops scaling up and looks for it.
+* Prediction of the CPU page model (not a requirement): 36 completed, contexts 0 - 15, 48 - 51, 52 - 66 and 68. A
+  reproducible GPU result that differs from it is a discrepancy of the page model and is reported as one.
+* Agreement of the re-run is not by itself the proof of the cause; the proof is the mechanism above and the CPU
+  reproduction of both behaviours from the two drivers.
+
+Consequences for the cells already run with the first driver: `many_short`, `few_long`, `known` and the identity
+slot have one wave (no wave change, the race does not exist). `shift`, the four arms that complete 94 / 94: the
+completed set cannot differ, but their waiting times were measured with wave changes that were not atomic; they
+are reported with that note. The default-arm rows of 520 - 522 stay on record as defective-driver rows.

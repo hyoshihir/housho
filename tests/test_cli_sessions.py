@@ -1,0 +1,144 @@
+"""cli/sessions.py and cli/housho_code.py without a server: synthetic Claude Code / Codex / Antigravity sessions are written
+into a temporary home, read back, handed over, and the tools and permission rules are checked.   python3 -m pytest tests/test_cli_sessions.py"""
+import json, os, sqlite3, sys, tempfile, time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "cli"))
+import sessions as S          # noqa: E402
+import housho_code as H       # noqa: E402
+
+
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 127
+        n >>= 7
+        out.append(b | (128 if n else 0))
+        if not n:
+            return bytes(out)
+
+def field_s(f, s):
+    d = s.encode() if isinstance(s, str) else s
+    return varint(f << 3 | 2) + varint(len(d)) + d
+
+def field_v(f, v):
+    return varint(f << 3) + varint(v)
+
+
+def make_home(tmp):
+    cl = os.path.join(tmp, "claude", "projects", "-work-proj"); os.makedirs(cl)
+    lines = [
+        {"type": "user", "cwd": "/work/proj", "message": {"role": "user", "content": "テストを直して"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "見ます"}, {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "pytest -x"}}]}},
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "1 failed\n" + "x" * 5000}]}},
+        {"type": "assistant", "isSidechain": True, "message": {"role": "assistant", "content": "サブエージェントの話"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "秘密"}, {"type": "text", "text": "直しました"}]}},
+    ]
+    open(os.path.join(cl, "aaaa1111-0000-0000-0000-000000000001.jsonl"), "w").write("\n".join(json.dumps(l, ensure_ascii=False) for l in lines))
+    cx = os.path.join(tmp, "codex", "sessions", "2026", "12", "28"); os.makedirs(cx)
+    rows = [
+        {"type": "session_meta", "payload": {"id": "bbbb2222-0000-0000-0000-000000000002", "cwd": "/work/proj"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "system rules"}]}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>x</environment_context>"}]}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "READMEを読んで"}]}},
+        {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{\"command\":\"cat README.md\"}", "call_id": "c1"}},
+        {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "{\"output\":\"# proj\",\"metadata\":{}}"}},
+        {"type": "response_item", "payload": {"type": "reasoning", "summary": []}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "読みました"}]}},
+    ]
+    open(os.path.join(cx, "rollout-2026-12-28T00-00-00-bbbb2222-0000-0000-0000-000000000002.jsonl"), "w").write("\n".join(json.dumps(r) for r in rows))
+    ag = os.path.join(tmp, "ag", "conversations"); os.makedirs(ag)
+    con = sqlite3.connect(os.path.join(ag, "cccc3333-0000-0000-0000-000000000003.db"))
+    con.execute("create table steps (idx integer, step_type integer, step_payload blob)")
+    user = field_v(1, 14) + field_s(19, field_s(2, "ログを調べて") + field_s(12, "x") + field_s(13, field_s(12, "file:///work/proj")))
+    call = field_s(1, "call_1") + field_s(2, "run_command") + field_s(3, "{\"CommandLine\":\"ls\"}")
+    model = field_v(1, 15) + field_s(20, field_s(1, "調べます") + field_s(3, "thinking…") + field_s(7, call))
+    result = field_v(1, 132) + field_s(5, field_s(4, call)) + field_s(140, field_s(2, "file1\nfile2"))
+    done = field_v(1, 15) + field_s(20, field_s(1, "2ファイルありました"))
+    for i, p in enumerate([user, model, result, done]):
+        con.execute("insert into steps values (?,?,?)", (i, [14, 15, 132, 15][i], p))
+    con.commit(); con.close()
+    os.environ.update(CLAUDE_CONFIG_DIR=os.path.join(tmp, "claude"), CODEX_HOME=os.path.join(tmp, "codex"), ANTIGRAVITY_HOME=os.path.join(tmp, "ag"))
+
+
+def roles(s): return [m["role"] for m in s.messages]
+
+
+def test_readers_and_handoff():
+    with tempfile.TemporaryDirectory() as tmp:
+        make_home(tmp)
+        c = S.load("claude:aaaa1111")
+        assert c.cwd == "/work/proj" and c.title == "テストを直して"
+        txt = "\n".join(m["content"] for m in c.messages)
+        assert "サブエージェント" not in txt and "秘密" not in txt and "[実行: Bash" in txt and "直しました" in txt
+        assert "中略" in txt                                           # the 5,000 character result is cut
+        x = S.load("codex:bbbb2222")
+        assert x.cwd == "/work/proj" and x.title == "READMEを読んで" and "system rules" not in "".join(m["content"] for m in x.messages)
+        assert "# proj" in x.messages[-2]["content"] or "# proj" in "".join(m["content"] for m in x.messages)
+        a = S.load("antigravity:cccc3333")
+        assert a.cwd == "/work/proj" and a.title == "ログを調べて"
+        body = "\n".join(m["content"] for m in a.messages)
+        assert "run_command" in body and "file1" in body and "2ファイルありました" in body and "thinking" not in body
+        for s in (c, x, a):
+            h = S.handoff(s, 5000)
+            assert h[0]["role"] == "user" and all(h[i]["role"] != h[i + 1]["role"] for i in range(len(h) - 1))
+        assert {s.source for s in S.list_sessions()} == {"claude", "codex", "antigravity"}
+
+
+def test_handoff_budget_digest():
+    s = S.Session("claude", "z", "z", "/w")
+    for i in range(200):
+        s.messages += [{"role": "user", "content": f"依頼{i} " + "あ" * 300}, {"role": "assistant", "content": f"[実行: Bash {{\"command\": \"make {i}\"}}]\n返事{i}"}]
+    h = S.handoff(s, 3000)
+    total = sum(S.estimate_tokens(m["content"]) for m in h)
+    assert total < 3600 and "依頼199" in h[-2]["content"] + h[-1]["content"] and "経緯の要約" in h[0]["content"] and "依頼0" not in h[-1]["content"]
+
+
+def test_tools_and_permissions():
+    with tempfile.TemporaryDirectory() as tmp:
+        t = H.Tools(tmp)
+        assert "wrote" in t.run("write", {"path": "a/b.txt", "content": "one\ntwo\n"})
+        assert "edited" in t.run("edit", {"path": "a/b.txt", "old": "two", "new": "2"})
+        assert "not found" in t.run("edit", {"path": "a/b.txt", "old": "zzz", "new": "y"})
+        assert "2" in t.run("read", {"path": "a/b.txt"}) and "b.txt:2:2" in t.run("grep", {"pattern": "^2$"}) and "b.txt" in t.run("glob", {"pattern": "**/*.txt"})
+        assert "hi" in t.run("bash", {"command": "echo hi"}) and "[exit 3]" in t.run("bash", {"command": "exit 3"})
+        assert "error" in t.run("read", {"path": "nope"})
+        P = H.Permissions
+        assert P("default", [], False).check("read", {})[0] and not P("default", [], False).check("bash", {"command": "ls"})[0]
+        assert P("bypassPermissions", [], False).check("bash", {"command": "rm x"})[0]                  # --dangerously-skip-permissions
+        assert P("acceptEdits", [], False).check("edit", {})[0] and not P("acceptEdits", [], False).check("bash", {})[0]
+        assert not P("plan", [], True).check("write", {})[0]
+        al = P("default", ["bash(git status:*)", "write"], False)
+        assert al.check("bash", {"command": "git status -s"})[0] and not al.check("bash", {"command": "git push"})[0] and al.check("write", {})[0]
+
+
+def test_compact():
+    msgs = []
+    for i in range(60):
+        msgs += [{"role": "user", "content": f"依頼{i} " + "あ" * 400}, {"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": f"make {i}"})}}]},
+                 {"role": "tool", "tool_call_id": f"c{i}", "content": "ok" * 100}, {"role": "assistant", "content": f"終わり{i}"}]
+    out = H.compact(msgs, 6000)
+    assert sum(H._size(m) for m in out) <= 6000 and out[0]["role"] == "user" and "要約" in out[0]["content"]
+    assert out[2]["role"] == "user" and "依頼59" in json.dumps(out[-4:], ensure_ascii=False)         # the tail starts at a user turn
+    assert H.compact(msgs[:4], 6000) == msgs[:4]
+
+
+def test_resume_flow(monkeypatch=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        make_home(tmp)
+        os.environ["HOUSHO_HOME"] = os.path.join(tmp, "hh"); H.SESS_DIR = os.path.join(tmp, "hh", "sessions")
+        seen = []
+        H.chat = lambda url, body, timeout=600: (seen.append(body), {"choices": [{"message": {"role": "assistant", "content": "了解"}}]})[1]
+        assert H.main(["-r", "codex:bbbb2222", "-p", "続けて", "--cwd", tmp, "--url", "x"]) == 0
+        msgs = seen[0]["messages"]
+        assert msgs[0]["role"] == "system" and "別のエージェント(codex)" in msgs[1]["content"] and msgs[-1]["content"] == "続けて"
+        sid = seen[0]["session_id"]
+        assert H.main(["-c", "-p", "もう一回", "--cwd", tmp, "--url", "x"]) == 0
+        assert seen[1]["session_id"] == sid and len(seen[1]["messages"]) > len(msgs)                  # -c continues our own copy
+        assert H.main(["-r", sid[:6], "-p", "また", "--cwd", tmp, "--url", "x"]) == 0 and seen[2]["session_id"] == sid
+        assert H.main(["-r", "nonexistent-id", "-p", "x", "--cwd", tmp, "--url", "x"]) == 1
+
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_"):
+            f(); print("ok", n)

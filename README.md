@@ -6,9 +6,41 @@ their own sake: it is to get more solved tasks out of the *same* model weights t
 (context that does not thrash, cheap forks of a reasoning state, search guided by verification, memory of past
 work). Speed is the means.
 
-Model: Qwen3.8 Flash Next, GGUF UD-IQ4_XS, unmodified weights. Hardware: one NVIDIA A100 80GB.
+Model: Qwen3.8 Flash Next, GGUF UD-IQ4_XS, unmodified weights; Muse Glimmer 1.5 30B (BF16 / INT4). Hardware: NVIDIA A100 80GB (`sm_80`) and NVIDIA DGX Spark / GX10 (GB10 `sm_121`, ARM64 Grace, 121.63 GiB unified LPDDR5X).
 Inference path: HOUSHO's own CUDA engine. No llama.cpp, GGML, PyTorch or vLLM in it; llama.cpp appears only as a
 numerical reference in tests. The earlier llama.cpp-based backend is [history](docs/history-llamacpp-backend.md).
+
+## NVIDIA DGX Spark (GX10 / GB10 `sm_121`) Benchmark Results (2026-12-28)
+
+Measured natively on `gx10-b872` (**NVIDIA GB10**, `sm_121`, 48 SMs, 100 KiB SMEM/SM, 24 MiB L2, 121.63 GiB unified LPDDR5X ~273 GB/s, 20-core ARM64 Grace, CUDA 13.0.88). Full hardware profile, kernel changes, and build instructions (`./scripts/build_gx10.sh`): [docs/gx10-port.md](docs/gx10-port.md).
+
+- **Glimmer 1.5 30B INT4 projections (`glimmer_i4_check`, 52 layers + `lm_head`, cold L2; `rel L2 ~1e-7`, 0 mismatches, 0 B register spills on all active GB10 kernels):**
+
+| Batch `n` | Before (A100 defaults) | **After (GB10 `KP=1` tuned)** | Speedup | Throughput |
+|---:|---:|---:|---:|---:|
+| 1 | 58.93 ms | **58.73 ms** | +0.3% | **17.0 tok/s** |
+| 8 | 59.64 ms | **59.59 ms** | +0.1% | **134.3 tok/s** |
+| 16 | 60.92 ms | **60.02 ms** | +1.5% | **266.6 tok/s** |
+| 32 | 73.65 ms | **64.59 ms** | **+14.0%** | **495.4 tok/s** |
+| 64 | 128.97 ms | **80.60 ms** | **+60.0% (1.60x)** | **794.0 tok/s** |
+
+- **Full Glimmer 30B projection shapes (14.92 GB weights, `FF=21504`, `V=262144`, 64 MiB L2 flush — fused INT4 vs `dequant+cuBLAS`, GB10 crossover threshold `512`):**
+
+| Tokens `n` | Before (A100 path, `dq>64`) | **After (GB10 fused INT4)** | Speedup | Throughput | Eff. BW |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 76.65 ms | **76.57 ms** | 1.00x | 13.1 tok/s | **194.8 GB/s** |
+| 32 | 92.28 ms | **81.35 ms** | **+13.4%** | **393.4 tok/s** | **183.4 GB/s** |
+| 64 | 143.65 ms | **91.74 ms** | **+56.6% (1.57x)** | **697.6 tok/s** | **162.6 GB/s** |
+| 128 | 569.42 ms (`dq+cuBLAS`) | **173.14 ms** | **3.29x** | **739.3 tok/s** | 86.2 GB/s |
+| 256 | 615.08 ms (`dq+cuBLAS`) | **343.70 ms** | **1.79x** | **744.8 tok/s** | 43.4 GB/s |
+| 512 | 723.30 ms (`dq+cuBLAS`) | **668.80 ms** | **1.08x** | **765.6 tok/s** | 22.3 GB/s |
+
+- **Qwen3.8 Flash Next `q8_dense` (64 MiB L2 flush, `HOUSHO_Q8_SPLIT=8` → GB10 default `4`):** `qkv` `10240×4096` `T=1`: 0.228 → **0.210 ms (+8.6%, 212.4 GB/s / ~78% theoretical peak)**; `ffn` `12288×4096` `T=16`: 0.378 → **0.279 ms (+35.5%)**.
+- **Scope & verification:** Kernel/projection benchmarks above measure full-model weight sweeps with cold L2 (no BF16 Glimmer checkpoint was present on `gx10-b872`). Standalone tests (`test_experience`, `native_chat_template_test`, `glimmer_i4_check`) pass on both `gx10-b872` (`sm_121`) and `tsuginosuke` (A100 `sm_80;121`, zero regression).
+
+![Glimmer 30B INT4 on NVIDIA GB10](docs/fig1_glimmer_gb10.png)
+
+![Qwen3.8 q8_dense on NVIDIA GB10](docs/fig2_qwen_q8_gb10.png)
 
 ## Status (2026-12-20)
 

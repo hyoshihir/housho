@@ -8,7 +8,7 @@
   {
    "check": "K2: the detector's stall verdict is answered as before, by a rebuild",
    "ok": true,
-   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.877763365, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.0052313870000000005, 'rebuild_stall_evaluated': 2380, 'rebuild_"
+   "detail": "{'appends': 0, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 824, 'gpu_s': 0.877088697, 'not_recovered': 4, 'open': 1, 'prompt': 10279, 'rebuild_evaluated': 2380, 'rebuild_gpu_s': 0.005279117000000001, 'rebuild_stall_evaluated': 2380, 'rebuild_s"
   },
   {
    "check": "K2: the stalls are the detector's verdicts (counted), no ladder level is used; without the option no verdict is counted",
@@ -23,7 +23,7 @@
   {
    "check": "K4: detector + stall_append: the notice is appended, nothing is rebuilt; the gain the detector then sees counts as recovery",
    "ok": true,
-   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.174060629, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
+   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 164, 'gpu_s': 0.173731676, 'not_recovered': 0, 'open': 0, 'prompt': 1733, 'rebuild_evaluated': 0, 'rebuild_gpu_s': 0.0, 'rebuild_stall_evaluated': 0, 'rebuild_stall_gpu_s': 0.0, 'rebu"
   },
   {
    "check": "level 1: the first unresolved stall verdict is answered by the appended notice only",
@@ -53,7 +53,7 @@
   {
    "check": "level 2: the message holds the detector's record of what was tried and what came back; no generation was made to write it",
    "ok": true,
-   "detail": "(579, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.859131525, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002111966, 'rebuild_stall_evaluated': 945, 'rebuild_stall_g"
+   "detail": "(579, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.86024425, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002111537, 'rebuild_stall_evaluated': 945, 'rebuild_stall_gp"
   },
   {
    "check": "level 4: no state to return to -> a rebuild; unresolved again -> a rebuild; unresolved again -> the session ends",
@@ -63,7 +63,7 @@
   {
    "check": "K5: never a fork, never a sandbox",
    "ok": true,
-   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.859131525, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002111966, 'rebuild_stall_evaluated': 945, 'rebuild_stall_gpu_s'"
+   "detail": "({'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, 'fork_passed': 0, 'fork_refused': 0, 'forks': 0, 'generated': 809, 'gpu_s': 0.86024425, 'not_recovered': 4, 'open': 1, 'prompt': 6496, 'rebuild_evaluated': 945, 'rebuild_gpu_s': 0.002111537, 'rebuild_stall_evaluated': 945, 'rebuild_stall_gpu_s':"
   },
   {
    "check": "accounting: every verdict has exactly one counted intervention; unresolved stalls are counted as not recovered",
@@ -114,8 +114,18 @@
    "check": "refusal: the same verdict is answered at level 4 at once (the stall is not left unanswered, and no second strategy request is made)",
    "ok": true,
    "detail": "({'back_to_0': 0, 'l1': 1, 'l2': 1, 'l2_chars': 579, 'l3': 1, 'l3_refused': 1, 'l4_end': 1, 'l4_rebuild': 2, 'l4_return': 0, 'level_max': 4, 'progress': 0, 'progress_only_detector': 0, 'reasoning_stall': 5, 'tool_stoppage': 0, 'undecided': 10}, {'appends': 1, 'fork_adopted': 0, 'fork_branches': 0, '"
+  },
+  {
+   "check": "verdict gap: the script gives 4 turns: a tool call, a generation cut at the output limit (no tool call, mid-session), a tool call, the final answer",
+   "ok": true,
+   "detail": "{'rule': ('done', 4, 1, (2, 0), 0), 'detector': ('done', 4, 1, (2, 2), 2)}"
+  },
+  {
+   "check": "verdict gap: the cut mid-session turn and the final answer are counted by NEITHER the present rule (2 of 4 turns) NOR the detector (2 verdicts of 4 turns): turns - cutoffs - 1, the same in both",
+   "ok": true,
+   "detail": "{'rule': ('done', 4, 1, (2, 0), 0), 'detector': ('done', 4, 1, (2, 2), 2)}"
   }
  ],
- "passed": 23,
+ "passed": 25,
  "failed": 0
 }

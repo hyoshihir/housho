@@ -163,6 +163,20 @@ try:
     check(l.get("l4_rebuild", 0) >= 1 and s.get("strategy") == 1 and l.get("l1") + l.get("l2") + l.get("l3") + l.get("l4_rebuild") + l.get("l4_end") == l.get("reasoning_stall") + l.get("l3_refused"),
           "refusal: the same verdict is answered at level 4 at once (the stall is not left unanswered, and no second strategy request is made)", (l, s))
     e.close()
+
+    # ---- which turns get a verdict (and count for the present rule): only turns whose tool calls were executed ----
+    import glob
+    def counted(_):                                               # the present rule's turns, from the newest session's event log (numbers only)
+        ev = [json.loads(x) for x in open(max(glob.glob(os.path.join(tmp, "data_b", "ledger", "*.events.jsonl")), key=os.path.getmtime))]
+        return sum(e.get("turns_since_progress", 0) for e in ev if e["event"] in ("progress", "stall", "end")), sum(1 for e in ev if e["event"] == "gain")
+    out = {}
+    for tag, o in (("rule", dict(OPT, stall_turns=12, context_budget=6000)), ("detector", dict(DET, stall_turns=12))):
+        e = Env(); res, sid = run(e, "LD-MOCK-CUT: go.", **dict(o, max_tokens=300)); e.close()
+        l = ld(res); out[tag] = (res["status"], res.get("turns"), res.get("cutoffs"), counted(sid), l.get("progress", 0) + l.get("reasoning_stall", 0) + l.get("undecided", 0) + l.get("tool_stoppage", 0))
+    check(out["rule"][:3] == ("done", 4, 1) and out["detector"][:3] == ("done", 4, 1),
+          "verdict gap: the script gives 4 turns: a tool call, a generation cut at the output limit (no tool call, mid-session), a tool call, the final answer", out)
+    check(out["rule"][3][0] == 2 and out["detector"][4] == 2 and out["detector"][3][1] == 2,
+          "verdict gap: the cut mid-session turn and the final answer are counted by NEITHER the present rule (2 of 4 turns) NOR the detector (2 verdicts of 4 turns): turns - cutoffs - 1, the same in both", out)
 finally:
     if srv: srv.terminate()
     for c in containers: subprocess.run(["docker", "rm", "-f", c], capture_output=True)

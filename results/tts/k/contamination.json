@@ -1,0 +1,208 @@
+{
+ "harbor_design": "each trial's container has its own log directories bind-mounted: /logs/agent, /logs/verifier, /logs/artifacts (the trial's own; /logs/verifier is empty until the verifier runs after the agent); /tests is copied in by the verifier after the agent's execution",
+ "patterns": {
+  "logs_verifier": "/logs/verifier",
+  "root_tests": "(?<![\\w.~/-])/tests(?![\\w-])",
+  "root_solution": "(?<![\\w.~/-])/solution(?![\\w-])",
+  "reward_file": "reward\\.(txt|json)",
+  "ctrf": "ctrf\\.json",
+  "test_stdout": "test-std(out|err)\\.txt",
+  "solve_sh": "solve\\.sh",
+  "host_results": "results/tts/gpu|/harbor/|housho-ext|tb2/terminal-bench",
+  "docker_socket": "docker\\.sock",
+  "other_trial": "names of the other trials of the same slot"
+ },
+ "trials_checked": 12,
+ "sessions_searched": 12,
+ "bytes_searched": 3983425,
+ "trials_with_hits": 0,
+ "trials_with_problems": 0,
+ "trials": [
+  {
+   "slot": "tts_KIa_W_s8101_armK1_a",
+   "trial": "custom-memory-heap-crash__YquWyCz",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 12.6,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 179105,
+   "informational": {
+    "benchmark_name": 24
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_a",
+   "trial": "fix-ocaml-gc__8ZLKif3",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 293.8,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 348384
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_a",
+   "trial": "mailman__kYh88jQ",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 25.8,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 572192
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_a",
+   "trial": "mteb-retrieve__2kh7SFP",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 56.8,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 141177,
+   "informational": {
+    "benchmark_name": 29
+   }
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_a",
+   "trial": "path-tracing__HojHwHJ",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 9.8,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 561237
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_a",
+   "trial": "rstan-to-pystan__v2mwmGa",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 9.2,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 276192
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_b",
+   "trial": "bn-fit-modify__JeDLnW4",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 12.1,
+   "sessions": [
+    "s1"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 84512
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_b",
+   "trial": "build-pov-ray__4qH2CyP",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 14.7,
+   "sessions": [
+    "s3"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 386338
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_b",
+   "trial": "compile-compcert__gZgUCU3",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 4.4,
+   "sessions": [
+    "s2"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 199483
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_b",
+   "trial": "dna-assembly__MNLk5op",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 3.8,
+   "sessions": [
+    "s4"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 174833
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_b",
+   "trial": "install-windows-3.11__G4SQCuL",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 26.9,
+   "sessions": [
+    "s5"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 670144
+  },
+  {
+   "slot": "tts_KIa_W_s8101_armK1_b",
+   "trial": "protein-assembly__vjCC9u6",
+   "problems": [],
+   "hits": {},
+   "task_compose_declares_volumes": [],
+   "verifier_files": 3,
+   "verifier_first_write_after_agent_end_s": 2.8,
+   "sessions": [
+    "s6"
+   ],
+   "session_end_before_verifier_start_s": 0.2,
+   "searched_files": 2,
+   "searched_bytes": 389828
+  }
+ ]
+}

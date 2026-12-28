@@ -23,6 +23,26 @@ def fnum(v):
     return None if v in (None, "") else float(v)
 
 
+def turn_account(d):
+    """Per task of a slot, from the inference server's ledger (numbers only): turns generated, turns that got a verdict
+    (detector arms: `gain` events; other arms: the turns the present rule counted, rebuilt from the counter values at its
+    resets), and how the last turn ended."""
+    out = {}
+    for f in glob.glob(os.path.join(d, "serve", "ledger", "s*.turns.jsonl")):
+        try:
+            led = json.load(open(f[:-12] + ".json"))
+            tr = [json.loads(x) for x in open(f)]
+            ev = [json.loads(x) for x in open(f[:-12] + ".events.jsonl")]
+        except Exception:
+            continue
+        main = [t for t in tr if t.get("branch_id") == "a1"]
+        out[str(led.get("task_id"))] = {"turns": len(main), "last_stop": main[-1]["stop"] if main else None, "status": led.get("status"),
+                                        "gain_events": sum(1 for e in ev if e["event"] == "gain"),
+                                        "rule_counted": sum(e.get("turns_since_progress", 0) for e in ev if e["event"] in ("progress", "stall", "end")),
+                                        "ended": any(e["event"] == "end" for e in ev)}
+    return out
+
+
 def load(root):
     slots, trials = [], []
     for d in sorted(glob.glob(os.path.join(root, "tts_KIa_*"))):
@@ -35,6 +55,7 @@ def load(root):
             continue
         slots.append(slot)
         own = {a["trial"]: a for a in slot.get("trials") or []}
+        acc = turn_account(d)
         for r in rows:
             a = own.get(r["trial"]) or {}
             tot, bud = a.get("totals") or {}, a.get("budget") or {}
@@ -46,12 +67,23 @@ def load(root):
             g = lambda k: sc.get(k) if final else None
             reward = fnum(r.get("reward"))
             comp = rb.get("compactions") if final else None
+            ta = acc.get(r["task"]) or {}
+            detector = str(slot["arm5"]) in ("K4", "K4L")
+            tv = (ta.get("gain_events") if detector else ta.get("rule_counted")) if ta.get("ended") else None
+            cut = fnum(r.get("cutoffs"))
+            gap = None if tv is None else ta["turns"] - tv
+            g_cut = None if gap is None else int(ta["last_stop"] in ("callback", "cancelled") and gap > 0)
+            g_fin = None if gap is None else int(ta["last_stop"] == "eog" and str(ta.get("status")) == "done" and gap > 0)
+            g_lim = None if gap is None or cut is None else min(int(cut), gap - g_cut - g_fin)
             trials.append({
                 "slot": slot["slot"], "seed": slot["seed"], "arm": str(slot["arm5"]), "task": r["task"], "probe": int(r["task"] in PROBE),
                 "reward": reward, "solved": None if reward is None else int(reward >= 1), "exception": r.get("exception") or "",
                 "final_status": a.get("final_status"), "wall_used_s": bud.get("wall_used_s"), "counters_final": int(final),
                 "generated": tot.get("generated_tokens"), "prompt_rows": tot.get("prompt_rows"), "gpu_row_share_s": tot.get("gpu_row_share_s"),
                 "turns": s0.get("turns") if final else None,
+                # which turns got a verdict (server ledger; blank when the session left no end event)
+                "turns_generated": ta.get("turns"), "turns_with_verdict": tv, "verdict_gap": gap, "gap_cut_final_generation": g_cut, "gap_final_answer": g_fin,
+                "gap_cut_at_output_limit": g_lim, "gap_other": None if gap is None or g_lim is None else gap - g_cut - g_fin - g_lim,
                 "stalls": g("stalls"), "appends": g("appends"), "rebuilds": comp, "rebuilds_stall": g("rebuilds_stall"),
                 "rebuilds_budget": None if comp is None or g("rebuilds_stall") is None else comp - g("rebuilds_stall"),
                 "rebuild_rows": g("rebuild_evaluated"), "rebuild_stall_rows": g("rebuild_stall_evaluated"), "rebuild_gpu_s": g("rebuild_gpu_s"), "rebuild_stall_gpu_s": g("rebuild_stall_gpu_s"),
@@ -166,9 +198,10 @@ def main():
     seeds_done = sorted({s["seed"] for s in slots})
     summary = {"note": NOTE, "slots": len(slots), "slots_registered": 24, "seeds_with_slots": seeds_done, "script_hours": round(sum(s.get("script_s") or 0 for s in slots) / 3600, 3),
                "k1_rate_in_band": band, "arms": tab, "primary": vs}
+    tasks = sorted({t["task"] for t in trials if not t["probe"]})
     md = ["# Stage K-Ia (K1, K3, K4, K4L; equal wall clock 1,700 s; 10 development tasks): aggregates", "", NOTE, "",
           f"Slots {len(slots)} of 24, seeds with slots {seeds_done}, script time {summary['script_hours']:.2f} h (cool-down included). "
-          + ("" if len(slots) == 24 else "**INCOMPLETE: no verdict is drawn from a part of the stage.**"), "",
+          + ("" if len(slots) == 24 else "**INCOMPLETE: no pooled verdict is drawn from a part of the stage; the rows below are single runs.**"), "",
           "| Arm | Seeds | Solved / attempted (missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Solved / device h | Generated | Prompt rows |", "|---|---|---|---|---|---|---|---|---|---|"]
     for arm, v in tab.items():
         md.append(f"| {ARMS[arm]} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
@@ -182,6 +215,25 @@ def main():
                   f"{cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
                   f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) | {cell(v['effective_gpu_s'])} | {cell(v['recovered'])} / {cell(v['not_recovered'])} / {cell(v['open'])} | "
                   f"{cell(d['progress'])} / {cell(d['stall'])} / {cell(d['tool_stoppage'])} / {cell(d['warmup'])} |")
+    md += ["", "Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = not, - = no reward; probe tasks apart):", "",
+           "| Arm | Seed | Solved | " + " | ".join(tasks) + " | probe: " + " / ".join(PROBE) + " |", "|---|---|---|" + "---|" * (len(tasks) + 1)]
+    for arm in tab:
+        for sd in tab[arm]["seeds"]:
+            tt = {t["task"]: t for t in trials if t["arm"] == arm and t["seed"] == sd}
+            f = lambda k: "" if k not in tt else ("-" if tt[k]["solved"] is None else str(tt[k]["solved"]))
+            got = [tt[k]["solved"] for k in tasks if k in tt and tt[k]["solved"] is not None]
+            md.append(f"| {arm} | {sd} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run or missing)") + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
+    md += ["", "Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's "
+           "count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit "
+           "(no tool call, mid-session) / other (an ANOMALY if not 0):", "",
+           "| Arm | Seed | Sessions (with ledger end) | Turns generated | Turns with a verdict | Gap | cut final generation | final answer | cut at output limit | other |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for arm in tab:
+        for sd in tab[arm]["seeds"]:
+            tt = [t for t in trials if t["arm"] == arm and t["seed"] == sd]
+            kn = [t for t in tt if t["verdict_gap"] is not None]
+            md.append(f"| {arm} | {sd} | {len(tt)} ({len(kn)}) | {cell(sm(kn, 'turns_generated'))} | {cell(sm(kn, 'turns_with_verdict'))} | {cell(sm(kn, 'verdict_gap'))} | {cell(sm(kn, 'gap_cut_final_generation'))} | "
+                      f"{cell(sm(kn, 'gap_final_answer'))} | {cell(sm(kn, 'gap_cut_at_output_limit'))} | {cell(sm(kn, 'gap_other'))} |")
+            summary.setdefault("turn_account", {})[f"{arm}:{sd}"] = {k: sm(kn, k) for k in ("turns_generated", "turns_with_verdict", "verdict_gap", "gap_cut_final_generation", "gap_final_answer", "gap_cut_at_output_limit", "gap_other")} | {"sessions": len(tt), "known": len(kn)}
     md += ["", "Solved by task (solved / attempted over the seeds run):", "", "| Task | " + " | ".join(tab) + " |", "|---|" + "---|" * len(tab)]
     for k in sorted({t["task"] for t in trials if not t["probe"]}):
         md.append(f"| {k} | " + " | ".join(f"{v['by_task'].get(k, [0, 0])[0]} / {v['by_task'].get(k, [0, 0])[1]}" for v in tab.values()) + " |")

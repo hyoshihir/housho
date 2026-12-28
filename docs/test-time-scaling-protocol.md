@@ -1285,3 +1285,38 @@ seen in the CPU check). This is the same code path in every arm, before any arm-
 K3 do not count that turn for the present rule either. So verdicts per session = turns - 1 in K4 / K4L, and no
 arm loses or gains a stall verdict by it. Established from the code and the slot's counters; no session trace was
 opened.
+
+**Note 2 to addendum 5a (2026-12-28, after the two K1 slots of seed 8101, before any K3 / K4 / K4L slot): reporting
+requirements added by the coordinator; the queue and the rule are unchanged.**
+
+1. *Turns without a verdict, with denominators.* Every K-Ia report gives per arm and seed: turns generated, turns
+   with a verdict (K4 / K4L: the detector's; K1 / K3: turns the present rule counted), and the gap by reason.
+   Three reasons exist in the code, all on paths that run before any arm-specific option: (a) the last generation
+   was cut by the budget or by the stop request; (b) the final answer (no tool call); (c) a generation cut at the
+   output limit in the middle of a session (no tool call; the agent is told to act; counter `cutoffs`). The earlier
+   note named (a) and (b) only; (c) was found in a K1 session (dna-assembly, a probe task: 3 such turns of 4,000
+   tokens each) and confirmed by a scripted CPU check (`tests/ladder_mock_e2e.py`: of 4 turns - tool call, cut
+   generation, tool call, final answer - the present rule counts 2 and the detector gives 2 verdicts). Such a turn
+   is counted towards a stall by NEITHER rule: verdicts = turns - cutoffs - 1 (or - 0 when the session is stopped
+   after its last turn was executed). Any other gap in a GPU slot is an anomaly. On record: plumbing slot `6k00`
+   2 of 44 turns, both cut final generations; K1 seed 8101: 14 of 422 (5 cut final generations, 6 final answers,
+   3 cut at the output limit, 0 other).
+2. *Tables per arm AND per seed* (solved of 10, per task, probe tasks apart) at the end of each seed and of the
+   stage, with the registered false-pass (4.2-7.5 % per comparison, about 12 % for at least one of three) and power
+   (27-81 %) figures beside every interpretation; no pooled verdict before the stage is complete.
+3. *Contamination check, mechanical, every session* (`scripts/tts_contamination_check.py`; no verifier file, test
+   file or task statement is read): (i) configuration - no extra mount in the trial's configuration, no volume and
+   no Docker socket in the task's environment files; (ii) order in time - every file of the trial's verifier
+   directory (names and modification times only) is newer than the end of the agent's execution and than the
+   session's end event; (iii) the inference server's memory of the session and the harness's command record are
+   searched for the scoring side's names and paths as the harness configuration gives them (/logs/verifier,
+   /tests, /solution, reward.txt / reward.json, ctrf.json, test-stdout / test-stderr, solve.sh, the host's result
+   and task directories, the Docker socket, the names of the other trials of the slot). A hit invalidates the
+   session until judged and stays on record. Stated, not hidden: by Harbor's design the trial's OWN log
+   directories, among them /logs/verifier, are bind-mounted in the agent's container during the session (empty
+   until the verifier runs); the check shows by (ii) that nothing was in it during the session and by (iii) that
+   the agent never named it. Visibility is established from configuration and records, not by inspecting the
+   live container. Defined after its first run and therefore stated: the first version also matched the bare
+   word "terminal-bench" and flagged 2 of 12 sessions (53 matches); the two contexts shown were the benchmark's
+   canary line inside a task's own file and a task's own query string, no path. The bare name is now counted
+   apart as informational; path patterns keep `tb2/terminal-bench`.

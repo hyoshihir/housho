@@ -4,6 +4,9 @@
   kvmix.py sweep <hier_bench_mock> <model.gguf> <out-dir> [--budgets 8,12,..] [--scenarios a,b] [--arms a,b] [--reps N]
         runs the scenarios on the CPU page model (scripted engine): which steps fit, which pool refuses, what moves.
         Times of these rows are NOT measurements of the engine.
+  kvmix.py identity <dir> [<dir> ...] > identity.csv
+        answer identity, a table of its own: per-context reply hashes between arms, contexts compared / different /
+        without a counterpart (refused in one of the two arms).
   kvmix.py summarize <dir> [<dir> ...] > table.csv
         one row per <scenario>__<arm>__b<budget>__r<rep>.json; GPU rows take temperature, clock, power and
         memory.used from the <same name>.gpu.csv a slot script writes. A value that does not exist is an empty cell.
@@ -121,9 +124,49 @@ def summarize(dirs):
                 w.writerow(r)
 
 
+ICOLS = ["engine", "scenario", "budget_gib", "rep", "sampling", "reference_arm", "arm", "contexts", "completed_reference", "completed_arm", "compared", "different", "no_counterpart"]
+
+
+def identity(dirs):
+    """Answer identity, kept apart from capacity: per-context reply hashes of every arm against every FIXED arm of the
+    same scenario / budget / repetition, and over the contexts that completed in ALL arms of that cell. A context
+    refused in one of the two arms has no counterpart and is counted as such, not as equal."""
+    cells = {}
+    for d in dirs:
+        for f in sorted(glob.glob(os.path.join(d, "*.json"))):
+            j = json.load(open(f))
+            parts = os.path.basename(f)[:-5].split("__")
+            if j.get("mode") != "kvmix" or len(parts) < 4:
+                continue
+            ok = {c["id"]: c["reply_hash"] for c in j["contexts_detail"] if c["reason"] not in ("error", "cancelled")}
+            key = ("cpu-page-model" if j.get("kv_pools", {}).get("cpu_page_model") else "gpu", parts[0], parts[2][1:], parts[3][1:], "greedy" if j.get("greedy") else "official")
+            cells.setdefault(key, {})[parts[1]] = (j["contexts"], ok)
+    w = csv.DictWriter(sys.stdout, fieldnames=ICOLS, lineterminator="\n")
+    w.writeheader()
+    for key in sorted(cells):
+        arms = cells[key]
+        base = dict(zip(ICOLS[:5], key))
+        for ref in [a for a in arms if a.startswith("fixed")]:
+            for a in arms:
+                if a == ref:
+                    continue
+                n, x = arms[ref]
+                y = arms[a][1]
+                both = set(x) & set(y)
+                w.writerow(dict(base, reference_arm=ref, arm=a, contexts=n, completed_reference=len(x), completed_arm=len(y), compared=len(both),
+                                different=sum(x[k] != y[k] for k in both), no_counterpart=n - len(both)))
+        if len(arms) > 1:
+            n = next(iter(arms.values()))[0]
+            every = set.intersection(*[set(v[1]) for v in arms.values()])
+            diff = sum(len({v[1][k] for v in arms.values()}) > 1 for k in every)
+            w.writerow(dict(base, reference_arm="(all arms)", arm="+".join(sorted(arms)), contexts=n, completed_reference="", completed_arm="", compared=len(every), different=diff, no_counterpart=n - len(every)))
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "sweep":
         sweep(sys.argv[2:])
+    elif len(sys.argv) >= 3 and sys.argv[1] == "identity":
+        identity(sys.argv[2:])
     elif len(sys.argv) >= 3 and sys.argv[1] == "summarize":
         summarize(sys.argv[2:])
     else:

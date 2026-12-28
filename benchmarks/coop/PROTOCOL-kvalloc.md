@@ -75,3 +75,15 @@ mean under load. CPU page model rows carry no time values.
 If `auto` equals `dynamic` on every scenario including `shift` and `auto_stale`, the arena buys nothing a start-up
 choice does not; if `dynamic` costs measurable tok/s where the fixed split suffices, that cost is the price. Both
 outcomes are reported as such.
+
+## 7. Reporting form (added 2026-12-28 after the gate, before any workload cell was read; adopted from a reviewer)
+
+No rule above changes. The workload results are reported as **two sections with two verdicts**:
+
+* **Speed / capacity**: completed, refused per pool, generated tok/s, first-token p95, wait, fragmentation, eviction
+  volume, management overhead, with temperature.
+* **Answer identity**: per-context reply hashes across fixed / start-up automatic / dynamic on the contexts that
+  complete in the arms compared; contexts compared, contexts different, and contexts that could not be compared at
+  all (refused in one arm: no counterpart). Official sampling and greedy are labelled as such.
+
+A capacity gain is never stated as established without the identity section beside it.

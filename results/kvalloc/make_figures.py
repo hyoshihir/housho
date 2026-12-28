@@ -51,7 +51,7 @@ def gpu():
     p = os.path.join(D, "gpu_runs.csv")
     if not os.path.exists(p):
         return
-    rows = [r for r in csv.DictReader(open(p)) if r["rep"]]
+    rows = [r for r in csv.DictReader(open(p)) if r["rep"] and not r["rep"].startswith("g")]
     cells = []
     for r in rows:
         k = (r["scenario"], r["budget_gib"])

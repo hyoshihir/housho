@@ -23,10 +23,13 @@ import glob as globmod
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
+import termios
 import threading
+import tty
 import time
 import urllib.request
 import uuid
@@ -316,7 +319,7 @@ def own_sessions(cwd: str | None) -> list:
         if cwd and meta.get("cwd") and os.path.realpath(meta["cwd"]) != os.path.realpath(cwd):
             continue
         first = next((m["content"] for m in msgs if m["role"] == "user" and isinstance(m.get("content"), str)), "")
-        title = re.sub(r"\s+", " ", meta["title"] if meta.get("imported_from") else first)[:70]
+        title = re.sub(r"\s+", " ", meta.get("title") or first)[:70]
         if meta.get("imported_from"):
             title = f"[{meta['imported_from'][:20]}…から引き継ぎ] {title}"
         out.append(S.Session("housho", os.path.basename(p)[:-6], p, meta.get("cwd", ""), title, os.path.getmtime(p), msgs))
@@ -337,10 +340,147 @@ def show_sessions(items: list, start: int = 0, out=None) -> None:
 SRC_KEYS = {"c": "claude", "x": "codex", "g": "antigravity", "h": "housho"}
 
 
+class Picker:
+    """State of the arrow-key session picker (no terminal in here: `key()` takes key names, `render()` returns lines).
+    up/down j/k move, pgup/pgdn/home/end jump, enter takes the session over, esc or q cancels, a = this directory / all directories,
+    c x g h = only Claude Code / Codex / Antigravity / housho-code, / starts a filter (type, enter; esc clears), backspace edits it."""
+
+    def __init__(self, cwd: str, loader=None):
+        self.cwd, self.loader = cwd, loader or (lambda all_dirs: sorted(own_sessions(None if all_dirs else cwd) + S.list_sessions(cwd=None if all_dirs else cwd, limit=10**6), key=lambda s: -s.mtime))
+        self.all_dirs, self.only, self.words, self.typing = False, None, "", False
+        self.cur, self.top = 0, 0
+        self._pool = {}
+        self.result, self.done = None, False
+        self.refresh()
+
+    def refresh(self) -> None:
+        if self.all_dirs not in self._pool:
+            self._pool[self.all_dirs] = self.loader(self.all_dirs)
+        ws = self.words.lower().split()
+        self.items = [s for s in self._pool[self.all_dirs] if (not self.only or s.source == self.only) and all(w in (s.title + " " + s.cwd + " " + s.id + " " + s.source).lower() for w in ws)]
+        self.cur = min(self.cur, max(0, len(self.items) - 1))
+
+    def key(self, k: str, rows: int = 20) -> None:
+        n = len(self.items)
+        if self.typing:
+            if k == "enter":
+                self.typing = False
+            elif k == "esc":
+                self.typing, self.words = False, ""
+            elif k == "backspace":
+                self.words = self.words[:-1]
+            elif len(k) == 1 and k.isprintable():
+                self.words += k
+            self.cur = 0
+            return self.refresh()
+        if k in ("up", "k"):
+            self.cur = max(0, self.cur - 1)
+        elif k in ("down", "j"):
+            self.cur = min(n - 1, self.cur + 1)
+        elif k == "pgup":
+            self.cur = max(0, self.cur - rows)
+        elif k == "pgdn":
+            self.cur = min(n - 1, self.cur + rows)
+        elif k == "home":
+            self.cur = 0
+        elif k == "end":
+            self.cur = max(0, n - 1)
+        elif k == "enter":
+            if n:
+                self.result, self.done = self.items[self.cur], True
+        elif k in ("esc", "q", "ctrl-c", "ctrl-d"):
+            self.done = True
+        elif k == "a":
+            self.all_dirs, self.cur = not self.all_dirs, 0
+            self.refresh()
+        elif k in SRC_KEYS:
+            self.only = None if self.only == SRC_KEYS[k] else SRC_KEYS[k]
+            self.cur = 0
+            self.refresh()
+        elif k == "/":
+            self.typing = True
+
+    def render(self, rows: int, cols: int) -> list:
+        """Header, `rows` session lines (scrolled so the cursor is visible), footer."""
+        rows = max(3, rows)
+        self.top = min(max(0, self.top), max(0, len(self.items) - rows))
+        if self.cur < self.top:
+            self.top = self.cur
+        elif self.cur >= self.top + rows:
+            self.top = self.cur - rows + 1
+        scope = "すべてのディレクトリ" if self.all_dirs else self.cwd
+        head = f"{scope} / {self.only or '全エージェント'} / {'絞り込み: ' + self.words + ('_' if self.typing else '') if (self.words or self.typing) else '絞り込みなし'}  {len(self.items)} 件"
+        lines = [head[:cols - 1]]
+        for i in range(self.top, min(len(self.items), self.top + rows)):
+            s = self.items[i]
+            when = datetime.datetime.fromtimestamp(s.mtime).strftime("%m-%d %H:%M")
+            row = f"{'▶' if i == self.cur else ' '} {when}  {s.source:<11} {s.id[:8]}  {s.cwd[-22:]:<22}  {s.title}"
+            lines.append(("\033[7m" + row[:cols - 1] + "\033[0m") if i == self.cur else row[:cols - 1])
+        if not self.items:
+            lines.append("  (該当するセッションはありません)")
+        lines.append("↑↓ 選ぶ  Enter 引き継ぐ  a 全ディレクトリ  c/x/g/h エージェント  / 絞り込み  Esc 中止"[:cols - 1])
+        return lines
+
+
+def read_key(fd: int) -> str:
+    """One key from a terminal in cbreak mode, as a name: up down pgup pgdn home end enter esc backspace ctrl-c ctrl-d, or the character."""
+    ch = os.read(fd, 1)
+    if ch == b"\x1b":
+        if not select.select([fd], [], [], 0.05)[0]:
+            return "esc"
+        seq = os.read(fd, 1)
+        if seq in (b"[", b"O"):
+            body = b""
+            while True:
+                c = os.read(fd, 1)
+                body += c
+                if c.isalpha() or c == b"~":
+                    break
+            return {b"A": "up", b"B": "down", b"H": "home", b"F": "end", b"5~": "pgup", b"6~": "pgdn", b"1~": "home", b"4~": "end", b"7~": "home", b"8~": "end"}.get(body, "")
+        return "esc"
+    if ch in (b"\r", b"\n"):
+        return "enter"
+    if ch in (b"\x7f", b"\x08"):
+        return "backspace"
+    if ch == b"\x03":
+        return "ctrl-c"
+    if ch == b"\x04":
+        return "ctrl-d"
+    if ch and ch[0] >= 0x80:                                   # a UTF-8 character: read the rest of it
+        need = 1 if ch[0] < 0xE0 else 2 if ch[0] < 0xF0 else 3
+        ch += os.read(fd, need)
+    return ch.decode("utf-8", "replace")
+
+
+def pick_session_arrows(cwd: str) -> S.Session | None:
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    drawn = 0
+    pk = Picker(cwd)
+    try:
+        tty.setcbreak(fd)
+        sys.stderr.write("\033[?25l")
+        while not pk.done:
+            size = shutil.get_terminal_size()
+            lines = pk.render(max(3, min(size.lines - 4, 25)), size.columns)
+            sys.stderr.write((f"\033[{drawn}A" if drawn else "") + "\r\033[J" + "\n".join(lines) + "\n")
+            sys.stderr.flush()
+            drawn = len(lines)
+            pk.key(read_key(fd), max(3, min(size.lines - 4, 25)))
+        sys.stderr.write(f"\033[{drawn}A\r\033[J")
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        sys.stderr.write("\033[?25h")
+        sys.stderr.flush()
+    return pk.result
+
+
 def pick_session(cwd: str, read=None, out=None, page: int = 15) -> S.Session | None:
     """Interactive choice among the sessions of this directory (default) or of every directory, from housho-code, Claude Code,
     Codex and Antigravity.  number: take it over   a: this directory / all directories   c x g h: only Claude Code / Codex /
     Antigravity / housho-code (again: all)   /text: filter by words   n p: next / previous page   q: cancel."""
+    if read is None and sys.stdin.isatty() and sys.stderr.isatty() and not os.environ.get("HOUSHO_PICK_LINES"):
+        return pick_session_arrows(cwd)                 # arrow keys; HOUSHO_PICK_LINES=1 keeps the typed-number version below
     read = read or (lambda prompt: (sys.stderr.write(prompt), sys.stderr.flush(), sys.stdin.readline())[2])
     out = out or sys.stderr
     pool = None

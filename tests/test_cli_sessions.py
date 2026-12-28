@@ -200,6 +200,49 @@ def test_picker():
 import io
 
 
+def _mk(n, src="claude"):
+    return [S.Session(src, f"id{i:06d}", f"/p/{i}", f"/w/{i % 3}", f"タイトル{i}", 1000.0 + i) for i in range(n)]
+
+
+def test_arrow_picker():
+    pools = {False: _mk(30), True: _mk(30) + _mk(5, "codex")}
+    pk = H.Picker("/w/0", loader=lambda all_dirs: pools[all_dirs])
+    assert len(pk.items) == 30 and pk.cur == 0
+    for k in ("down", "down", "j", "up"): pk.key(k)
+    assert pk.cur == 2
+    pk.key("pgdn", 10); assert pk.cur == 12
+    pk.key("end"); assert pk.cur == 29
+    pk.key("down"); assert pk.cur == 29                     # no wrap past the end
+    pk.key("home"); pk.key("pgup"); assert pk.cur == 0
+    lines = pk.render(5, 100)
+    assert "▶" in lines[1] and "\033[7m" in lines[1] and len(lines) == 1 + 5 + 1 and "Esc 中止" in lines[-1]
+    pk.key("end"); lines = pk.render(5, 100)                # the window follows the cursor
+    assert "▶" in lines[-2] and "タイトル29" in lines[-2]
+    pk.key("a"); assert pk.all_dirs and len(pk.items) == 35
+    pk.key("x"); assert len(pk.items) == 5 and all(s.source == "codex" for s in pk.items)
+    pk.key("x"); assert len(pk.items) == 35                 # again: all agents
+    pk.key("/"); assert pk.typing
+    for ch in "タイトル7": pk.key(ch)
+    pk.key("backspace"); pk.key("7"); pk.key("enter")
+    assert not pk.typing and pk.words == "タイトル7" and [s.title for s in pk.items] == ["タイトル7"]
+    pk.key("enter"); assert pk.done and pk.result.title == "タイトル7"
+    pk2 = H.Picker("/w/0", loader=lambda a: pools[a]); pk2.key("esc"); assert pk2.done and pk2.result is None
+    pk3 = H.Picker("/w/0", loader=lambda a: []); pk3.key("enter"); assert not pk3.done                  # nothing to take over
+    assert "該当するセッションはありません" in "".join(pk3.render(5, 80))
+
+
+def test_read_key_from_pty():
+    import pty
+    import tty
+    m, s = pty.openpty()
+    tty.setcbreak(s)                                          # as the picker does: keys arrive without Enter
+    for raw, want in ((b"\x1b[A", "up"), (b"\x1b[B", "down"), (b"\x1b[5~", "pgup"), (b"\x1b[6~", "pgdn"), (b"\x1b[H", "home"), (b"\x1bOF", "end"),
+                      (b"\r", "enter"), (b"\x7f", "backspace"), (b"a", "a"), ("日".encode(), "日"), (b"\x1b", "esc")):
+        os.write(m, raw)
+        assert H.read_key(s) == want, raw
+    os.close(m); os.close(s)
+
+
 def test_resume_flow(monkeypatch=None):
     with tempfile.TemporaryDirectory() as tmp:
         make_home(tmp)

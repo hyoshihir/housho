@@ -33,10 +33,12 @@ server's `--ctx-per-seq` minus ~10,000 (16,384 server: 6,000).
 
 ## Choosing a session to take over
 
-`housho-code -r` (no argument) opens a picker over the sessions of **this directory**, from housho-code, Claude Code, Codex and
-Antigravity together, newest first. Inside it: a number takes that session over; `a` switches to **every directory**; `c` `x` `g` `h`
-show only Claude Code / Codex / Antigravity / housho-code (press again for all); `/words` filters by title, directory or id; `n` `p`
-page; `q` cancels. Inside a running session `/resume` opens the same picker and switches to the chosen one. The list reads only the
+`housho-code -r` (no argument) opens an **arrow-key picker** over the sessions of **this directory**, from housho-code, Claude Code,
+Codex and Antigravity together, newest first. `↑` `↓` (or `j` `k`) move the highlight, `PgUp` `PgDn` `Home` `End` jump, `Enter` takes the
+session over, `Esc` or `q` cancels. `a` switches to **every directory**; `c` `x` `g` `h` show only Claude Code / Codex / Antigravity /
+housho-code (press again for all); `/` starts a filter on title, directory or id (type, `Enter`; `Esc` clears). Inside a running
+session `/resume` opens the same picker and switches to the chosen one. Without a terminal, or with `HOUSHO_PICK_LINES=1`, the picker
+is the typed-number list instead (number, `a`, `c/x/g/h`, `/words`, `n` `p`, `q`). The list reads only the
 head of each file (hundreds of sessions in well under a second); the chosen one is read in full and carried over (below), and housho-code
 continues in the directory where that agent worked.
 

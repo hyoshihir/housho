@@ -191,6 +191,23 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         return bad(400, std::string("the chat template rejects these messages: ") + e.what());
     }
 
+    // "warm": true: put the conversation in memory so that the next request, which adds a user turn, starts from it. The messages
+    // must end with an assistant message; the context is made to hold them as if the model had written that last reply, so the next
+    // request continues in place (below) and evaluates only its new turn. Nothing is generated.
+    const bool warm = o.value("warm", false);                    // evaluate the conversation now, generate nothing
+    std::string warm_prev;
+    if (warm) {
+        if (o.value("session_id", std::string()).empty() || msgs.size() < 2 || msgs.back().role != "assistant") return bad(400, "warm needs a session_id and messages that end with an assistant message");
+        try {
+            warm_prev = fmt.render(std::vector<ChatMessage>(msgs.begin(), msgs.end() - 1), sys, true);
+            const std::string head = fmt.render(msgs, sys, false);
+            if (head.size() <= warm_prev.size() || head.compare(0, warm_prev.size(), warm_prev) != 0) return bad(400, "warm: the template does not extend the prompt by the last reply");
+            prompt = head;
+        } catch (const std::exception & e) {
+            return bad(400, std::string("the chat template rejects these messages: ") + e.what());
+        }
+    }
+
     // ---- sampling: the request's values, else the model file's
     const Engine::Sampling d = eng.default_sampling();
     GenParams p;
@@ -268,6 +285,13 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         g_chat.cv.notify_all();
     };
 
+    if (warm && sess->ctx >= 0 && sess->valid && sess->n_messages + 1 == msgs.size() && sess->prompt == warm_prev) {     // nothing to do
+        const int held = sched.length(sess->ctx);
+        leave(true);
+        res.set_content(json({{"warm", "already"}, {"context_tokens", held}}).dump(), "application/json");
+        return;
+    }
+
     // ---- what has to be evaluated: only the new turns when the context holds the conversation so far
     std::vector<Token> toks;
     bool continued = false;
@@ -318,6 +342,7 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         return bad(400, "context_length_exceeded: the prompt has " + std::to_string(n) + " tokens, the limit is " + std::to_string(eng.n_ctx_seq()));
     }
     p.max_tokens = std::max(1, std::min(p.max_tokens, eng.n_ctx_seq() - reused - (int) toks.size() - 8));
+    if (warm) p.max_tokens = 0;                                  // the scheduler then only evaluates the prompt
     g_chat.requests++;
     if (continued) { g_chat.continued++; g_chat.reused_tokens += reused; }
 
@@ -352,7 +377,7 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
 
     // The generation and what follows it; for a streamed reply this runs on a thread of its own.
     auto work = [&S, &eng, &sched, sess, sid, prompt, n_msgs = msgs.size(), toks, p, pipe, parser, emit, chunk, call_json, leave, cid, model, continued, reused, forked,
-                 fork_from, want_usage, seed_used, n_calls]() -> std::pair<int, json> {
+                 fork_from, want_usage, seed_used, n_calls, warm, warm_prev]() -> std::pair<int, json> {
         if (pipe) pipe->push(chunk({{"role", "assistant"}}, nullptr));
         const GenResult r = sched.generate(sess->ctx, toks, p).get();
         emit(parser->finish());
@@ -367,9 +392,9 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         const bool reusable = !sid.empty() && (r.reason == StopReason::Eog || r.reason == StopReason::MaxTokens);
         if (reusable) {
             sess->valid = true;
-            sess->prompt = prompt;
-            sess->n_messages = n_msgs;
-            sess->ended = r.reason == StopReason::Eog;
+            sess->prompt = warm ? warm_prev : prompt;
+            sess->n_messages = warm ? n_msgs - 1 : n_msgs;       // warm: the last message plays the reply the context holds
+            sess->ended = warm ? true : r.reason == StopReason::Eog;
         }
         const int n_prompt = reused + r.n_prompt, cached = reused + r.n_prompt_cached;
         const json usage = {{"prompt_tokens", n_prompt}, {"completion_tokens", r.tokens.size()}, {"total_tokens", n_prompt + (int) r.tokens.size()},

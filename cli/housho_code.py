@@ -319,10 +319,9 @@ def own_sessions(cwd: str | None) -> list:
         if cwd and meta.get("cwd") and os.path.realpath(meta["cwd"]) != os.path.realpath(cwd):
             continue
         first = next((m["content"] for m in msgs if m["role"] == "user" and isinstance(m.get("content"), str)), "")
-        title = re.sub(r"\s+", " ", meta.get("title") or first)[:70]
-        if meta.get("imported_from"):
-            title = f"[{meta['imported_from'][:20]}…から引き継ぎ] {title}"
-        out.append(S.Session("housho", os.path.basename(p)[:-6], p, meta.get("cwd", ""), title, os.path.getmtime(p), msgs))
+        title = S.clean_text(meta.get("title") or first)
+        last = next((S.clean_text(m["content"]) for m in reversed(msgs) if m["role"] == "user" and isinstance(m.get("content"), str) and not S.is_noise(m["content"]) and len(m["content"].strip()) >= 10), "")
+        out.append(S.Session("housho", os.path.basename(p)[:-6], p, meta.get("cwd", ""), title, os.path.getmtime(p), msgs, last if last != title else ""))
     return out
 
 
@@ -330,11 +329,46 @@ def all_sessions(cwd: str | None, limit: int = 20) -> list:
     return sorted(own_sessions(cwd) + S.list_sessions(cwd=cwd, limit=limit), key=lambda s: -s.mtime)[:limit]
 
 
+AGENT_LABEL = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "housho": "housho"}
+
+
+def ago(ts: float, now: float | None = None) -> str:
+    d = (now or time.time()) - ts
+    if d < 90:
+        return "たった今"
+    if d < 3600:
+        return f"{int(d // 60)}分前"
+    if d < 86400:
+        return f"{int(d // 3600)}時間前"
+    if d < 7 * 86400:
+        return f"{int(d // 86400)}日前"
+    return datetime.datetime.fromtimestamp(ts).strftime("%-m/%-d")
+
+
+def where(cwd: str) -> str:
+    home = os.path.expanduser("~")
+    if not cwd:
+        return ""
+    if cwd == home:
+        return "~"
+    return os.path.basename(cwd.rstrip("/")) or cwd
+
+
+def entry_lines(s, cols: int) -> tuple:
+    """Two lines for the list: what the session was for (and where, which agent, when) / what was asked last. No ids."""
+    head = f"{ago(s.mtime):>6}  {AGENT_LABEL.get(s.source, s.source):<11} {where(s.cwd):<14} {s.title or '(内容なし)'}"
+    tail = ("└ 直近: " + s.last) if s.last else ""
+    return head[:cols - 3], tail[:cols - 9]
+
+
 def show_sessions(items: list, start: int = 0, out=None) -> None:
     out = out or sys.stdout
+    cols = shutil.get_terminal_size().columns
     for i, s in enumerate(items, start + 1):
-        when = datetime.datetime.fromtimestamp(s.mtime).strftime("%m-%d %H:%M")
-        print(f"{i:3d}  {when}  {s.source:<11} {s.id[:8]}  {s.cwd[-26:]:<26}  {s.title}", file=out)
+        head, tail = entry_lines(s, cols - 4)
+        print(f"{i:3d}  {head}", file=out)
+        if tail:
+            print(f"        {tail}", file=out)
 
 
 SRC_KEYS = {"c": "claude", "x": "codex", "g": "antigravity", "h": "housho"}
@@ -357,7 +391,7 @@ class Picker:
         if self.all_dirs not in self._pool:
             self._pool[self.all_dirs] = self.loader(self.all_dirs)
         ws = self.words.lower().split()
-        self.items = [s for s in self._pool[self.all_dirs] if (not self.only or s.source == self.only) and all(w in (s.title + " " + s.cwd + " " + s.id + " " + s.source).lower() for w in ws)]
+        self.items = [s for s in self._pool[self.all_dirs] if (not self.only or s.source == self.only) and all(w in (s.title + " " + s.last + " " + s.cwd + " " + s.id + " " + s.source).lower() for w in ws)]
         self.cur = min(self.cur, max(0, len(self.items) - 1))
 
     def key(self, k: str, rows: int = 20) -> None:
@@ -401,21 +435,26 @@ class Picker:
             self.typing = True
 
     def render(self, rows: int, cols: int) -> list:
-        """Header, `rows` session lines (scrolled so the cursor is visible), footer."""
-        rows = max(3, rows)
+        """Header, `rows` sessions of two lines each (scrolled so the cursor is visible), footer."""
+        rows = max(2, rows)
         self.top = min(max(0, self.top), max(0, len(self.items) - rows))
         if self.cur < self.top:
             self.top = self.cur
         elif self.cur >= self.top + rows:
             self.top = self.cur - rows + 1
         scope = "すべてのディレクトリ" if self.all_dirs else self.cwd
-        head = f"{scope} / {self.only or '全エージェント'} / {'絞り込み: ' + self.words + ('_' if self.typing else '') if (self.words or self.typing) else '絞り込みなし'}  {len(self.items)} 件"
+        head = f"{scope} / {AGENT_LABEL.get(self.only, 'すべてのエージェント')} / {'絞り込み: ' + self.words + ('_' if self.typing else '') if (self.words or self.typing) else '絞り込みなし'}  {len(self.items)} 件"
         lines = [head[:cols - 1]]
         for i in range(self.top, min(len(self.items), self.top + rows)):
-            s = self.items[i]
-            when = datetime.datetime.fromtimestamp(s.mtime).strftime("%m-%d %H:%M")
-            row = f"{'▶' if i == self.cur else ' '} {when}  {s.source:<11} {s.id[:8]}  {s.cwd[-22:]:<22}  {s.title}"
-            lines.append(("\033[7m" + row[:cols - 1] + "\033[0m") if i == self.cur else row[:cols - 1])
+            h, tl = entry_lines(self.items[i], cols - 2)
+            if i == self.cur:
+                lines.append("\033[7m▶ " + h + "\033[0m")
+                if tl:
+                    lines.append("\033[7m  " + tl.ljust(max(0, cols - 3)) + "\033[0m")
+            else:
+                lines.append("  " + h)
+                if tl:
+                    lines.append("\033[2m  " + tl + "\033[0m")
         if not self.items:
             lines.append("  (該当するセッションはありません)")
         lines.append("↑↓ 選ぶ  Enter 引き継ぐ  a 全ディレクトリ  c/x/g/h エージェント  / 絞り込み  Esc 中止"[:cols - 1])
@@ -462,11 +501,12 @@ def pick_session_arrows(cwd: str) -> S.Session | None:
         sys.stderr.write("\033[?25l")
         while not pk.done:
             size = shutil.get_terminal_size()
-            lines = pk.render(max(3, min(size.lines - 4, 25)), size.columns)
+            rows = max(2, (size.lines - 3) // 2)
+            lines = pk.render(rows, size.columns)
             sys.stderr.write((f"\033[{drawn}A" if drawn else "") + "\r\033[J" + "\n".join(lines) + "\n")
             sys.stderr.flush()
             drawn = len(lines)
-            pk.key(read_key(fd), max(3, min(size.lines - 4, 25)))
+            pk.key(read_key(fd), rows)
         sys.stderr.write(f"\033[{drawn}A\r\033[J")
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
@@ -488,7 +528,7 @@ def pick_session(cwd: str, read=None, out=None, page: int = 15) -> S.Session | N
     while True:
         if pool is None or scope_all != pool[0]:
             pool = (scope_all, sorted(own_sessions(None if scope_all else cwd) + S.list_sessions(cwd=None if scope_all else cwd, limit=10**6), key=lambda s: -s.mtime))
-        items = [s for s in pool[1] if (not only or s.source == only) and all(w in (s.title + " " + s.cwd + " " + s.id).lower() for w in words.lower().split())]
+        items = [s for s in pool[1] if (not only or s.source == only) and all(w in (s.title + " " + s.last + " " + s.cwd + " " + s.id).lower() for w in words.lower().split())]
         pages = max(1, (len(items) + page - 1) // page)
         pg = min(pg, pages - 1)
         print(f"\n{'すべてのディレクトリ' if scope_all else cwd} / {SRC_KEYS_R.get(only, '全エージェント')}{' / 「' + words + '」' if words else ''}: {len(items)} 件 (ページ {pg + 1}/{pages})", file=out)
@@ -549,7 +589,8 @@ class Meter:
     progress and tokens per second, then generation tokens per second, and how many other contexts are busy. On a terminal it is a
     bar on the bottom row (scroll region above it); otherwise nothing is drawn. `lines()` is what the bar shows; tests call it."""
 
-    def __init__(self, url: str, sid: str, draw: bool, interval: float = 0.5):
+    def __init__(self, url: str, sid: str, draw: bool, interval: float = 0.5, label: str = ""):
+        self.label = label
         self.url, self.sid, self.draw, self.interval = url.rstrip("/"), sid, draw, interval
         self.samples, self.last, self.others = [], None, 0
         self.t0 = time.time()
@@ -589,6 +630,10 @@ class Meter:
             self.first_output = time.time()
 
     def lines(self, now: float | None = None) -> str:
+        s = self._lines(now)
+        return s.replace("\u25b8 ", f"\u25b8 {self.label}: ", 1) if self.label else s
+
+    def _lines(self, now: float | None = None) -> str:
         now = now or time.time()
         age, c = now - self.t0, self.last
         more = f"  | ほか {self.others} 本が実行中" if self.others else ""
@@ -854,14 +899,68 @@ def _summary(name: str, out: str) -> str:
     return f"{first[:100]}" + (f"  (+{n - 1} lines)" if n > 1 and name in ("read", "glob", "grep", "escalate") else "")
 
 
+def build_body(a, sid: str, msgs: list, skills: dict | None) -> dict:
+    return {"model": "housho", "session_id": sid, "messages": [{"role": "system", "content": system_prompt(a.cwd, skills)}] + msgs,
+            "tools": [x for x in TOOLS if not (a.no_escalate and x["function"]["name"] == "escalate")], "max_tokens": a.max_tokens, "reasoning_effort": a.reasoning}
+
+
+def warm_prefix(msgs: list) -> list:
+    """The longest start of the conversation that ends with a plain assistant answer (no tool call): the server can hold exactly that
+    as if the model had just written it, and the next request continues from it (housho: "warm": true)."""
+    for i in range(len(msgs) - 1, 0, -1):
+        if msgs[i]["role"] == "assistant" and not msgs[i].get("tool_calls") and (msgs[i].get("content") or "").strip():
+            return msgs[:i + 1]
+    return []
+
+
+class Warmup:
+    """Right after a session is resumed or taken over, have housho read it (prefill) in the background, so that the first question
+    starts from the cache instead of waiting for tens of thousands of tokens. Shows the same live bar as a request. `wait()` before
+    the next request (the server would queue it behind the warm-up anyway)."""
+
+    def __init__(self, a, sid: str, msgs: list, skills, ui: "UI"):
+        self.a, self.sid, self.ui, self.result, self.error = a, sid, ui, None, None
+        pre = warm_prefix(msgs)
+        self.body = dict(build_body(a, sid, pre, skills), warm=True, max_tokens=1) if pre else None
+        self.n = len(pre)
+        self.th = None
+
+    def start(self) -> "Warmup":
+        if not self.body:
+            return self
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+        return self
+
+    def _run(self) -> None:
+        meter = Meter(self.a.url, self.sid, draw=sys.stderr.isatty() and not self.a.no_status, label="会話を読み込み中").start()
+        t0 = time.time()
+        try:
+            r = chat(self.a.url, self.body, timeout=3600)
+            self.result = r
+            if r.get("warm") == "already":
+                self.ui.note(f"  \u2713 会話はサーバーのメモリに残っています(キャッシュ済み・{fmt_tok(r.get('context_tokens'))} tok)")
+            else:
+                h = r.get("housho", {})
+                self.ui.note(f"  \u2713 会話の読み込み完了: {fmt_tok(h.get('evaluated_prompt_tokens') + h.get('reused_context_tokens', 0))} tok を {time.time() - t0:.1f} s で(次の質問はキャッシュから始まります)")
+        except Exception as e:                                   # an older server without "warm", or unreachable: the first question just pays the prefill
+            self.error = e
+            self.ui.note(f"  (先読みは使えませんでした: {str(e)[:80]})")
+        finally:
+            meter.stop()
+
+    def wait(self) -> None:
+        if self.th:
+            self.th.join()
+
+
 def run_turn(a, sid: str, msgs: list, tools: Tools, perms: Permissions, meta: dict, ui: UI, skills: dict | None = None) -> str:
     """Send until the model answers without a tool call. `msgs` (without the system message) grows in place and is saved.
     Streaming (default): thinking, answer and tool calls appear as they are produced, and a command's output while it runs."""
     final = ""
     for _ in range(a.max_turns):
         msgs[:] = compact(msgs, a.ctx_limit)
-        body = {"model": "housho", "session_id": sid, "messages": [{"role": "system", "content": system_prompt(a.cwd, skills)}] + msgs,
-                "tools": [x for x in TOOLS if not (a.no_escalate and x["function"]["name"] == "escalate")], "max_tokens": a.max_tokens, "reasoning_effort": a.reasoning}
+        body = build_body(a, sid, msgs, skills)
         if a.no_stream:
             msg = chat(a.url, body)["choices"][0]["message"]
             if msg.get("reasoning_content"):
@@ -925,6 +1024,7 @@ def main(argv=None) -> int:
     ap.add_argument("--allowedTools", "--allowed-tools", dest="allowed", default="", help="comma separated, e.g. 'bash(git status:*),write'")
     ap.add_argument("--output-format", choices=["text", "json", "stream-json"], default="text", help="json: one result object at the end; stream-json: one event per line while it runs")
     ap.add_argument("--no-stream", action="store_true", help="wait for each whole reply instead of showing it as it is written")
+    ap.add_argument("--no-warm", action="store_true", help="do not have the server read a resumed session in the background")
     ap.add_argument("--no-status", action="store_true", help="no live status bar (prefill progress, tokens per second)")
     ap.add_argument("--hide-thinking", action="store_true", help="do not show the model's thinking")
     ap.add_argument("--url", default=os.environ.get("HOUSHO_URL", "http://127.0.0.1:8400"))
@@ -1009,6 +1109,9 @@ def main(argv=None) -> int:
         ui = UI("quiet", False)
         ui.text = ui.end_text = ui.note = ui.tool_start = ui.tool_out = ui.tool_end = lambda *x, **k: None
     final = ""
+    warm = None
+    if msgs and not first and interactive and not a.no_warm:         # resumed or taken over, and waiting for the first question
+        warm = Warmup(a, sid, msgs, skills, ui).start()
     try:
         if first:
             msgs.append({"role": "user", "content": first})
@@ -1030,8 +1133,12 @@ def main(argv=None) -> int:
                     if msgs:
                         save(sid, meta, msgs)
                     sid, meta, msgs = adopt(picked)
+                    if not a.no_warm:
+                        warm = Warmup(a, sid, msgs, skills, ui).start()
                 continue
             if line.strip():
+                if warm:
+                    warm.wait()                                    # the request would queue behind it on the server anyway
                 msgs.append({"role": "user", "content": line.strip()})
                 run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
     except KeyboardInterrupt:

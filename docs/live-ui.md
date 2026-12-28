@@ -19,3 +19,11 @@ stream), `pending` (tokens still to evaluate), `generated`, `max_tokens`, `job`,
 
 How many agents run at once is `--seqs` (minus `--snapshots` for sessions); the page sizes itself to it. The scheduler design targets
 256 resident agents (docs/muse-scheduler.md); a step carries up to `HOUSHO_NATIVE_BATCH` rows.
+
+## Chat option `"warm": true`
+
+`POST /v1/chat/completions` with `"session_id"`, the messages of a conversation that **ends with an assistant message**, and
+`"warm": true` evaluates the conversation and generates nothing. The session then holds it as if the model had just written that last
+reply, so the next request (same system turn, tools and `reasoning_effort`, one more user message) continues in place and evaluates only
+the new turn. Measured: 12,079 tokens, warm-up 10.0 s; the follow-up 1.16 s with 12,079 cached tokens and a first token after 0.04 s
+(a cold request: 10 s). A second warm request for the same conversation answers `{"warm": "already"}`.

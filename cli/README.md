@@ -42,6 +42,19 @@ is the typed-number list instead (number, `a`, `c/x/g/h`, `/words`, `n` `p`, `q`
 head of each file (hundreds of sessions in well under a second); the chosen one is read in full and carried over (below), and housho-code
 continues in the directory where that agent worked.
 
+The list shows what each session was **for**, not ids: `2時間前  Claude  zelpm  <the first real request, cleaned of pasted-content
+tags and markdown>` and, below it, `└ 直近: <the last substantial request>`. A session that continues an earlier one shows its stated
+request (`(続き) …`). Titles come from the head of each file and the last request from its tail, so the list stays fast.
+
+## Resuming is instant
+
+Taking a session over (or `/resume`) starts reading it into housho **in the background at once** (`"warm": true`, a prefill-only
+request the server keeps as the conversation so far), with the live bar showing the progress; `✓ 会話の読み込み完了` appears when done.
+The first question then starts from the cache: measured on a taken-over session of 25.2k tokens, warm-up 27 s while the prompt is
+shown, then first output 0.2 s with 25.2k of 25.3k tokens cached (without it: ~25 s of prefill after the question). If the server still
+holds the conversation (same session id) it answers `already` at once. `--no-warm` turns it off. Needs a housho-serve with `warm`
+(housho >= this commit); an older server just makes the first question pay the prefill.
+
 ## Live status
 
 While a request runs, a bar on the bottom row of the terminal (`--no-status` hides it) shows, from the server's `/v1/live`:

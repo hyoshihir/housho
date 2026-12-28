@@ -155,6 +155,28 @@ def test_streaming_and_tool_output():
         assert kinds == ["thinking", "result"]
 
 
+def test_clean_and_purpose():
+    c = S.clean_text
+    assert c('<pasted_content id="9188"> # 開発依頼：サイトを作る\n\nあなたは') == "開発依頼：サイトを作る あなたは"
+    assert c("  ## **見出し** と `code`  ") == "見出し と code"
+    assert c("あ" * 200, 20) == "あ" * 20 + "…"
+    assert c("This session is being continued from a previous conversation that ran out of context.\nSummary:\n1. Primary Request and Intent:\n   ログインを直す\n\n2. Key") .startswith("(続き) ログインを直す")
+    assert S.is_noise("<command-name>/clear</command-name>") and S.is_noise("   ") and not S.is_noise("テストを直して")
+    assert H.ago(1000.0, 1000.0 + 30) == "たった今" and H.ago(1000.0, 1000.0 + 600) == "10分前" and H.ago(1000.0, 1000.0 + 7300) == "2時間前" and H.ago(1000.0, 1000.0 + 3 * 86400) == "3日前"
+    assert H.where("/mnt/ssd/zelpm") == "zelpm" and H.where(os.path.expanduser("~")) == "~"
+    h, tl = H.entry_lines(S.Session("claude", "abcdef12-0000", "p", "/mnt/ssd/zelpm", "ログインを直す", 1000.0, last="テストも足して"), 100)
+    assert "ログインを直す" in h and "zelpm" in h and "Claude" in h and "abcdef12" not in h and tl == "└ 直近: テストも足して"
+
+
+def test_peek_purpose_and_last():
+    with tempfile.TemporaryDirectory() as tmp:
+        make_home(tmp)
+        c = S.peek("claude", S._files("claude")[0])
+        assert c.title == "テストを直して" and c.cwd == "/work/proj" and c.last == "" and c.id.startswith("aaaa1111")   # a single request: no second line
+        a = S.peek("antigravity", S._files("antigravity")[0])
+        assert a.title == "ログを調べて" and a.cwd == "/work/proj"
+
+
 def test_meter_states():
     m = H.Meter("x", "sid1", draw=False)
     ctx = lambda **k: {"contexts": [dict({"owner": {"name": "sid1"}, "job": True, "admitted": True, "decoding": False, "pending": 10000, "evaluated": 0, "generated": 0}, **k),
@@ -187,9 +209,9 @@ def test_picker():
             r = H.pick_session(cwd, read=lambda prompt: next(it), out=out)
             return r, out.getvalue()
         r, shown = run(["2"])                                    # this directory: Claude Code and Codex (Antigravity too: cwd /work/proj)
-        assert r is not None and "別の場所" not in shown and "claude" in shown and "codex" in shown and "antigravity" in shown
+        assert r is not None and "別の場所" not in shown and "Claude" in shown and "Codex" in shown and "Antigravity" in shown
         r, shown = run(["a", "h", "1"])                          # all directories, only housho-code sessions
-        assert r.source == "housho" and "別の場所" in shown and "claude" not in shown.split("番号=")[-2]
+        assert r.source == "housho" and "別の場所" in shown and "Claude      " not in shown.split("すべてのディレクトリ / housho")[-1]
         r, _ = run(["a", "g", "1"]); assert r.source == "antigravity" and r.title == "ログを調べて"
         r, _ = run(["a", "/README", "1"]); assert r.source == "codex"
         r, _ = run(["q"]); assert r is None
@@ -201,7 +223,7 @@ import io
 
 
 def _mk(n, src="claude"):
-    return [S.Session(src, f"id{i:06d}", f"/p/{i}", f"/w/{i % 3}", f"タイトル{i}", 1000.0 + i) for i in range(n)]
+    return [S.Session(src, f"id{i:06d}", f"/p/{i}", f"/w/{i % 3}", f"タイトル{i}", 1000.0 + i, last=f"直近の依頼{i}はこれです") for i in range(n)]
 
 
 def test_arrow_picker():
@@ -215,9 +237,10 @@ def test_arrow_picker():
     pk.key("down"); assert pk.cur == 29                     # no wrap past the end
     pk.key("home"); pk.key("pgup"); assert pk.cur == 0
     lines = pk.render(5, 100)
-    assert "▶" in lines[1] and "\033[7m" in lines[1] and len(lines) == 1 + 5 + 1 and "Esc 中止" in lines[-1]
+    assert "▶" in lines[1] and "\033[7m" in lines[1] and len(lines) == 1 + 5 * 2 + 1 and "Esc 中止" in lines[-1]
+    assert "id0000" not in "".join(lines)                    # no ids on screen
     pk.key("end"); lines = pk.render(5, 100)                # the window follows the cursor
-    assert "▶" in lines[-2] and "タイトル29" in lines[-2]
+    assert "▶" in lines[-3] and "タイトル29" in lines[-3]
     pk.key("a"); assert pk.all_dirs and len(pk.items) == 35
     pk.key("x"); assert len(pk.items) == 5 and all(s.source == "codex" for s in pk.items)
     pk.key("x"); assert len(pk.items) == 35                 # again: all agents
@@ -241,6 +264,27 @@ def test_read_key_from_pty():
         os.write(m, raw)
         assert H.read_key(s) == want, raw
     os.close(m); os.close(s)
+
+
+def test_warm_prefix_and_warmup():
+    m = lambda r, c, **k: dict({"role": r, "content": c}, **k)
+    assert H.warm_prefix([m("user", "a"), m("assistant", "b"), m("user", "c")]) == [m("user", "a"), m("assistant", "b")]
+    assert H.warm_prefix([m("user", "a"), m("assistant", "", tool_calls=[{"id": "1"}]), m("tool", "x")]) == []
+    assert H.warm_prefix([m("user", "a"), m("assistant", "b"), m("user", "c"), m("assistant", "", tool_calls=[{"id": "1"}]), m("tool", "x")]) == [m("user", "a"), m("assistant", "b")]
+    seen = []
+    H.chat = lambda url, body, timeout=600: (seen.append(body), {"warm": "already", "context_tokens": 4321})[1]
+    class A: url = "x"; no_status = True; cwd = "/w"; no_escalate = False; max_tokens = 10; reasoning = "low"
+    import io, contextlib
+    ui = H.UI("text", True, color=False)
+    err = io.StringIO()
+    msgs = [m("user", "a"), m("assistant", "b")]
+    with contextlib.redirect_stderr(err):
+        w = H.Warmup(A, "sid9", msgs, {}, ui).start(); w.wait()
+    assert seen[0]["warm"] is True and seen[0]["session_id"] == "sid9" and seen[0]["messages"][-1] == m("assistant", "b") and "キャッシュ済み" in err.getvalue()
+    # the body the real request will send must begin with exactly the same messages and the same tools / reasoning
+    real = H.build_body(A, "sid9", msgs + [m("user", "next")], {})
+    assert real["messages"][:len(seen[0]["messages"])] == seen[0]["messages"] and real["tools"] == seen[0]["tools"] and real["reasoning_effort"] == seen[0]["reasoning_effort"]
+    assert H.Warmup(A, "s", [m("user", "a")], {}, ui).start().th is None                      # nothing to warm
 
 
 def test_resume_flow(monkeypatch=None):

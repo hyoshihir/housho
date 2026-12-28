@@ -35,6 +35,7 @@ class Session:
     title: str = ""
     mtime: float = 0.0
     messages: list = field(default_factory=list)
+    last: str = ""              # the most recent request of the user, cleaned (for the session list)
 
     def ref(self) -> str:
         return f"{self.source}:{self.id}"
@@ -77,10 +78,33 @@ def _tool_result_text(out) -> str:
     return "[結果]\n" + _cut(str(out), TOOL_OUT_CHARS)
 
 
+
+_NOISE = re.compile(r"^(<command-name>|<local-command|<command-message>|Caveat:|\[Request interrupted|<system-reminder>|<task-notification>|\[実行:|\[結果\]|/clear|/resume|/exit)")
+
+
+def clean_text(text: str, limit: int = 110) -> str:
+    """One readable line out of a request: pasted-content tags, markdown marks and runs of blanks removed. A session that
+    continues an earlier one starts with a long summary: its stated request is taken instead of the boilerplate."""
+    text = text or ""
+    m = re.search(r"Primary Request and Intent:\s*(.+?)(?:\n\s*\n|\n\s*\d+\. )", text, re.S) if "previous conversation" in text[:200] else None
+    if m:
+        text = "(続き) " + m.group(1)
+    text = re.sub(r"</?pasted_content[^>]*>", " ", text)
+    text = re.sub(r"<system-reminder>.*?</system-reminder>", " ", text, flags=re.S)
+    text = re.sub(r"^[#>\-\*\s]+", "", text.strip())
+    text = re.sub(r"[#*`]+", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def is_noise(text: str) -> bool:
+    return not text.strip() or bool(_NOISE.match(text.lstrip()))
+
+
 def _title(msgs: list) -> str:
     for m in msgs:
-        if m["role"] == "user" and not m["content"].startswith("["):
-            return re.sub(r"\s+", " ", m["content"]).strip()[:80]
+        if m["role"] == "user" and not is_noise(m["content"]):
+            return clean_text(m["content"])
     return ""
 
 
@@ -295,49 +319,90 @@ def _files(source: str) -> list:
 _READERS = {"claude": read_claude, "codex": read_codex, "antigravity": read_antigravity}
 
 
+def _entry_user_text(source: str, e: dict) -> str:
+    """The text of a user request in one line of a Claude Code / Codex file ("" for anything else: tool results, sub-agents, injected context)."""
+    p = e.get("payload") or {}
+    if source == "codex":
+        if e.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "user":
+            text = "".join(b.get("text", "") for b in p.get("content", []) if isinstance(b, dict))
+            return "" if text.lstrip().startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")) else text
+        return ""
+    if e.get("type") != "user" or e.get("isSidechain") or e.get("isMeta"):
+        return ""
+    return "\n".join(b.get("text", "") for b in _claude_blocks((e.get("message") or {}).get("content")) if b.get("type") == "text")
+
+
+def _tail_lines(path: str, size: int = 262144) -> list:
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        n = f.tell()
+        f.seek(max(0, n - size))
+        data = f.read()
+    lines = data.decode("utf-8", "replace").split("\n")
+    return lines[1:] if n > size else lines
+
+
 def peek(source: str, path: str) -> Session:
-    """Title and directory only, from the head of the file: cheap enough to list hundreds of sessions."""
+    """Directory, purpose (first real request) and the last request, from the head and the tail of the file: cheap enough to
+    list hundreds of sessions."""
     s = Session(source, os.path.basename(path).rsplit(".", 1)[0], path, mtime=os.path.getmtime(path))
     if source == "antigravity":
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            row = con.execute("select step_payload from steps where step_type = 14 order by idx limit 1").fetchone()
+            first = con.execute("select step_payload from steps where step_type = 14 order by idx limit 8").fetchall()
+            last = con.execute("select step_payload from steps where step_type = 14 order by idx desc limit 8").fetchall()
         finally:
             con.close()
-        if row:
+        def utext(row):
             tree = pb_parse(row[0])
-            s.title = re.sub(r"\s+", " ", _get(tree, 19, 2) or _get(tree, 19, 3, 1) or "").strip()[:80]
-            for _, v in _walk_strings(_all(tree, 19)[0] if _all(tree, 19) else []):
-                if v.startswith("file:///"):
-                    s.cwd = v[7:]
-                    break
+            return tree, (_get(tree, 19, 2) or _get(tree, 19, 3, 1) or "")
+        for row in first:
+            tree, text = utext(row)
+            if not s.cwd:
+                for _, v in _walk_strings(_all(tree, 19)[0] if _all(tree, 19) else []):
+                    if v.startswith("file:///"):
+                        s.cwd = v[7:]
+                        break
+            if not s.title and not is_noise(text):
+                s.title = clean_text(text)
+        for row in last:
+            _, text = utext(row)
+            if not is_noise(text) and len(text.strip()) >= 10:
+                s.last = clean_text(text)
+                break
         return s
     m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", s.id)
     if source == "codex" and m:
         s.id = m.group(1)
     with open(path, encoding="utf-8", errors="replace") as f:
         for n, line in enumerate(f):
-            if n > 400 or (s.cwd and s.title):
+            if n > 600 or (s.cwd and s.title):
                 break
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
-            p = e.get("payload") or {}
-            if source == "codex":
-                if e.get("type") == "session_meta":
-                    s.cwd, s.id = p.get("cwd", ""), p.get("id", s.id)
-                elif e.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "user" and not s.title:
-                    text = "".join(b.get("text", "") for b in p.get("content", []) if isinstance(b, dict))
-                    if not text.lstrip().startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md")):
-                        s.title = re.sub(r"\s+", " ", text).strip()[:80]
-            else:
-                s.cwd = s.cwd or e.get("cwd", "")
-                if e.get("type") == "user" and not e.get("isSidechain") and not e.get("isMeta") and not s.title:
-                    for b in _claude_blocks((e.get("message") or {}).get("content")):
-                        if b.get("type") == "text" and b.get("text", "").strip():
-                            s.title = re.sub(r"\s+", " ", b["text"]).strip()[:80]
-                            break
+            if source == "codex" and e.get("type") == "session_meta":
+                s.cwd, s.id = (e.get("payload") or {}).get("cwd", ""), (e.get("payload") or {}).get("id", s.id)
+            s.cwd = s.cwd or (e.get("cwd", "") if source == "claude" else "")
+            text = _entry_user_text(source, e)
+            if text and not s.title and not is_noise(text):
+                s.title = clean_text(text)
+    fallback = ""
+    for line in reversed(_tail_lines(path)):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        text = _entry_user_text(source, e)
+        if text and not is_noise(text):
+            if len(text.strip()) >= 10:                           # "続けて" and "はい" say nothing about the work
+                s.last = clean_text(text)
+                break
+            fallback = fallback or clean_text(text)
+    s.last = s.last or fallback
+    if s.last == s.title:
+        s.last = ""                                           # one request only: no second line
     return s
 
 

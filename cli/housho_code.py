@@ -32,6 +32,7 @@ import threading
 import tty
 import time
 import urllib.request
+import unicodedata
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -329,6 +330,27 @@ def all_sessions(cwd: str | None, limit: int = 20) -> list:
     return sorted(own_sessions(cwd) + S.list_sessions(cwd=cwd, limit=limit), key=lambda s: -s.mtime)[:limit]
 
 
+def dw(s: str) -> int:
+    """Display width in terminal columns: Japanese characters take two."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 0 if unicodedata.combining(c) else 1 for c in s)
+
+
+def clip(s: str, width: int) -> str:
+    """The longest start of s that fits in `width` columns (a wide character is never cut in half)."""
+    out, n = [], 0
+    for c in s:
+        w = dw(c)
+        if n + w > width:
+            break
+        out.append(c)
+        n += w
+    return "".join(out)
+
+
+def padw(s: str, width: int) -> str:
+    return s + " " * max(0, width - dw(s))
+
+
 AGENT_LABEL = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "housho": "housho"}
 
 
@@ -356,9 +378,10 @@ def where(cwd: str) -> str:
 
 def entry_lines(s, cols: int) -> tuple:
     """Two lines for the list: what the session was for (and where, which agent, when) / what was asked last. No ids."""
-    head = f"{ago(s.mtime):>6}  {AGENT_LABEL.get(s.source, s.source):<11} {where(s.cwd):<14} {s.title or '(内容なし)'}"
+    meta = f"{ago(s.mtime):>6}  {padw(AGENT_LABEL.get(s.source, s.source), 11)} {padw(clip(where(s.cwd), 12), 12)} "
+    head = meta + (s.title or "(内容なし)")
     tail = ("└ 直近: " + s.last) if s.last else ""
-    return head[:cols - 3], tail[:cols - 9]
+    return clip(head, cols - 4), clip(tail, cols - 10)
 
 
 def show_sessions(items: list, start: int = 0, out=None) -> None:
@@ -444,20 +467,20 @@ class Picker:
             self.top = self.cur - rows + 1
         scope = "すべてのディレクトリ" if self.all_dirs else self.cwd
         head = f"{scope} / {AGENT_LABEL.get(self.only, 'すべてのエージェント')} / {'絞り込み: ' + self.words + ('_' if self.typing else '') if (self.words or self.typing) else '絞り込みなし'}  {len(self.items)} 件"
-        lines = [head[:cols - 1]]
+        lines = [clip(head, cols - 1)]
         for i in range(self.top, min(len(self.items), self.top + rows)):
             h, tl = entry_lines(self.items[i], cols - 2)
             if i == self.cur:
                 lines.append("\033[7m▶ " + h + "\033[0m")
                 if tl:
-                    lines.append("\033[7m  " + tl.ljust(max(0, cols - 3)) + "\033[0m")
+                    lines.append("\033[7m  " + padw(tl, cols - 3) + "\033[0m")
             else:
                 lines.append("  " + h)
                 if tl:
                     lines.append("\033[2m  " + tl + "\033[0m")
         if not self.items:
             lines.append("  (該当するセッションはありません)")
-        lines.append("↑↓ 選ぶ  Enter 引き継ぐ  a 全ディレクトリ  c/x/g/h エージェント  / 絞り込み  Esc 中止"[:cols - 1])
+        lines.append(clip("↑↓ 選ぶ  Enter 引き継ぐ  a 全ディレクトリ  c/x/g/h エージェント  / 絞り込み  Esc 中止", cols - 1))
         return lines
 
 
@@ -679,7 +702,7 @@ class Meter:
 
     def _paint(self) -> None:
         cols = shutil.get_terminal_size().columns
-        self._w("\0337\033[%d;1H\033[2K\033[7m%s\033[0m\0338" % (self._rows, self.lines()[:cols - 1]))
+        self._w("\0337\033[%d;1H\033[2K\033[7m%s\033[0m\0338" % (self._rows, clip(self.lines(), cols - 1)))
 
     def _stop_bar(self) -> None:
         self._w("\0337\033[%d;1H\033[2K\033[r\0338" % self._rows)

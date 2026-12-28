@@ -1,6 +1,6 @@
 """cli/sessions.py and cli/housho_code.py without a server: synthetic Claude Code / Codex / Antigravity sessions are written
 into a temporary home, read back, handed over, and the tools and permission rules are checked.   python3 -m pytest tests/test_cli_sessions.py"""
-import json, os, sqlite3, sys, tempfile, time
+import json, re, os, sqlite3, sys, tempfile, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "cli"))
 import sessions as S          # noqa: E402
@@ -166,6 +166,19 @@ def test_clean_and_purpose():
     assert H.where("/mnt/ssd/zelpm") == "zelpm" and H.where(os.path.expanduser("~")) == "~"
     h, tl = H.entry_lines(S.Session("claude", "abcdef12-0000", "p", "/mnt/ssd/zelpm", "ログインを直す", 1000.0, last="テストも足して"), 100)
     assert "ログインを直す" in h and "zelpm" in h and "Claude" in h and "abcdef12" not in h and tl == "└ 直近: テストも足して"
+
+
+def test_no_line_exceeds_the_terminal_width():
+    items = _mk(6)
+    for s in items:
+        s.title = "次回の再起動時でいいからリアルタイムに生成されているトークンを見たい。これでは動いていると" * 2
+        s.last = "ベンチマーク終わったんならdeepseek動かしてほしい" * 3
+    for cols in (40, 60, 72, 100):
+        pk = H.Picker("/mnt/ssd/neptun", loader=lambda a: items)
+        for line in pk.render(4, cols):
+            plain = re.sub(r"\x1b\[[0-9;]*m", "", line)
+            assert H.dw(plain) <= cols - 1, (cols, H.dw(plain), plain)
+    assert H.clip("あいう", 5) == "あい" and H.dw("あaい") == 5
 
 
 def test_peek_purpose_and_last():

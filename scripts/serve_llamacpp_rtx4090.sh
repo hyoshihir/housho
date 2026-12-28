@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# HOUSHO's chat API on llama.cpp + DFlash, RTX 4090 (24 GB). See docs/rtx4090-llamacpp-gate.md.
+#   llama-server on $UPSTREAM_PORT (default 20563): Muse Glimmer UD-IQ4_XS + DFlash drafter, 4 slots on one unified
+#     64k KV pool with the full sliding-window cache (so that slots can copy each other's prompts), 6 drafted tokens,
+#     16 GiB RAM prompt cache, disk prompt cache in $DATA_DIR/kvcache (contexts survive a restart)
+#   housho-gate on $1 (default 20561): session_id / fork_from / cancel / stats
+# Usage: scripts/serve_llamacpp_rtx4090.sh [port]    env: LLAMA_BIN, MODEL, DRAFT, SLOTS, CTX, NMAX, CACHE_RAM, DATA_DIR
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PORT=${1:-20561}; UPSTREAM_PORT=${UPSTREAM_PORT:-20563}
+LLAMA_BIN=${LLAMA_BIN:-$HOME/workspace/llama.cpp/build/bin}
+G=$HOME/models/muse/gguf
+MODEL=${MODEL:-$G/Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf}
+DRAFT=${DRAFT:-$G/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf}
+DATA_DIR=${DATA_DIR:-serve-data}
+mkdir -p "$DATA_DIR/kvcache"
+disk=(); [ "${CACHE_DISK:-1}" = 1 ] && disk=(--cache-disk "$DATA_DIR/kvcache" --cache-disk-max-size "${CACHE_DISK_MIB:-32768}")
+"$LLAMA_BIN/llama-server" -m "$MODEL" -ngl 99 -fa on --jinja \
+  -c "${CTX:-65536}" -np "${SLOTS:-4}" --kv-unified --swa-full \
+  --spec-type draft-dflash -md "$DRAFT" -ngld 99 --spec-draft-n-max "${NMAX:-6}" \
+  --cache-ram "${CACHE_RAM:-16384}" "${disk[@]}" \
+  --host 127.0.0.1 --port "$UPSTREAM_PORT" > "$DATA_DIR/llama-server.log" 2>&1 &
+LP=$!
+GP=
+# bash runs a trap only after the foreground command ends, so both children run in the background
+trap 'kill $GP $LP 2>/dev/null; wait $GP $LP 2>/dev/null' EXIT INT TERM
+for i in $(seq 1 180); do
+  curl -s -m2 "http://127.0.0.1:$UPSTREAM_PORT/health" | grep -q ok && break
+  kill -0 $LP 2>/dev/null || { tail -20 "$DATA_DIR/llama-server.log"; exit 1; }
+  sleep 1
+done
+python3 -I scripts/housho_gate.py --port "$PORT" --upstream "http://127.0.0.1:$UPSTREAM_PORT" --state "$DATA_DIR/gate_sessions.json" &
+GP=$!
+wait $GP

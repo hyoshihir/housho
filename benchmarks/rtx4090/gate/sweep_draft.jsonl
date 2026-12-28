@@ -1,0 +1,5 @@
+{"label": "nmax=3 ", "one_at_a_time_tok_s": 106.2, "one_at_a_time_s": 14.8, "four_at_once_tok_s": 257.3, "four_at_once_s": 6.1, "draft_acceptance": 0.55}
+{"label": "nmax=6 ", "one_at_a_time_tok_s": 132.2, "one_at_a_time_s": 11.7, "four_at_once_tok_s": 267.9, "four_at_once_s": 5.9, "draft_acceptance": 0.4}
+{"label": "nmax=10 ", "one_at_a_time_tok_s": 134.5, "one_at_a_time_s": 11.6, "four_at_once_tok_s": 237.9, "four_at_once_s": 6.6, "draft_acceptance": 0.28}
+{"label": "nmax=15 ", "one_at_a_time_tok_s": 137.0, "one_at_a_time_s": 11.4, "four_at_once_tok_s": 235.6, "four_at_once_s": 6.7, "draft_acceptance": 0.2}
+{"label": "housho", "one_at_a_time_tok_s": 41.6, "one_at_a_time_s": 36.2, "four_at_once_tok_s": 147.7, "four_at_once_s": 10.2, "draft_acceptance": 0.0}

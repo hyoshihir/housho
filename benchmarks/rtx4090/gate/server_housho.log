@@ -1,0 +1,4 @@
+housho-serve: no --model given, loading /home/hayas/models/muse/gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+housho-serve: 5 sequences x 16384 tokens, 4 places for sessions, listening on 127.0.0.1:20561
+housho-serve: signal 15, ledger written for 0 session(s)
+EXIT 143

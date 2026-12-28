@@ -263,3 +263,18 @@ rejected if it solves 2 or more tasks fewer than A in the pair, or brings a new 
 repeated twice before any statement (single pairs do not rank arms). Reported: solved, wall, rows evaluated again
 and their share of wall (target < 5 %, never at the cost of solved tasks), mean context per generated token,
 memory-tool calls per compaction, compactions by cause.
+
+**Built and queued (2026-12-28).** Session option `digest_layout` ("" present, `append`, `external`; default off;
+needs `stable_prefix`, `external` also `memory_tools`). `tests/digest_recall_test.cpp` (scripted engine, real
+runtime, compaction every 12 turns, digest cap 36,000 characters; ALL PASS): the planted step's entry under
+`append` is the same text as under the present layout (1,550 characters), stays in view as long (24 turns), and a
+compaction that appends reuses system + the whole previous stable part; under `external` neither planted fact is
+in view after a compaction and the log shows the step's #address; under all three `mem_read` restores the result
+byte-equal (3,231 characters) and the fetch is counted. Rows evaluated again in that scripted session: present
+33,579, append 20,036 (3 stream starts in 5 compactions), external 2,129 - a scripted session, not a rate.
+Fetch behaviour of real agents is measured per run by `scripts/digest_layout_row.py`: memory-tool calls and the
+characters they bring back per compaction (counters `mem_calls`, `mem_chars`), and, as a PROXY for "a needed result
+was not fetched", commands issued again after a compaction with the same result as before it.
+GPU slots, after the AUTO_LCP pairs and stall_append A: `3zzj1` A, `3zzj2` B (pair 1), `3zzj3` E, `3zzj4` A (pair
+2); binary `bin_serve19` (commit b2997ea) and session seed 20261230 in every arm, 8 agents, 48,000, AUTO_LCP default
+on, 4 snapshot places. Results go to an ignored directory; only aggregates are committed.

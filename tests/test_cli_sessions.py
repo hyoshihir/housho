@@ -194,18 +194,18 @@ def test_meter_states():
     m = H.Meter("x", "sid1", draw=False)
     ctx = lambda **k: {"contexts": [dict({"owner": {"name": "sid1"}, "job": True, "admitted": True, "decoding": False, "pending": 10000, "evaluated": 0, "generated": 0}, **k),
                                       {"owner": {"name": "other"}, "job": True}, {"owner": {"name": "idle"}, "job": False}]}
-    assert "送信中" in m.lines()
-    m.feed({"contexts": []}); assert "送信中" in m.lines()
+    assert "Sending" in m.lines()
+    m.feed({"contexts": []}); assert "Sending" in m.lines()
     m.feed(ctx(), 100.0); m.feed(ctx(pending=7000, evaluated=3000), 102.0)
     s = m.lines(102.0)
-    assert "プリフィル 3.0k/10.0k tok (30%)" in s and "1.5k tok/s" in s and "残り約 5 s" in s and "ほか 1 本" in s
+    assert "Prefill 3.0k/10.0k tok (30%)" in s and "1.5k tok/s" in s and "~5 s left" in s and "1 other running" in s
     m.feed(ctx(decoding=True, pending=1, evaluated=10000, generated=40), 103.0); m.feed(ctx(decoding=True, pending=1, evaluated=10080, generated=80), 104.0)
-    assert "生成 80 tok" in m.lines(104.0) and "tok/s" in m.lines(104.0)
-    assert "メモリ待ち" in H.Meter("x", "sid1", False).__class__.lines(_fed(ctx(mem_wait=True)), 1.0)
-    assert "順番待ち" in H.Meter("x", "sid1", False).__class__.lines(_fed(ctx(admitted=False)), 1.0)
+    assert "Generating 80 tok" in m.lines(104.0) and "tok/s" in m.lines(104.0)
+    assert "Waiting for memory" in H.Meter("x", "sid1", False).__class__.lines(_fed(ctx(mem_wait=True)), 1.0)
+    assert "Queued" in H.Meter("x", "sid1", False).__class__.lines(_fed(ctx(admitted=False)), 1.0)
     m.usage = {"prompt_tokens": 28000, "completion_tokens": 53, "prompt_tokens_details": {"cached_tokens": 1000}}
     m.first_output = m.t0 + 2.0
-    assert "入力 28.0k tok(キャッシュ 1.0k)" in m.summary() and "生成 53 tok" in m.summary()
+    assert "input 28.0k tok (1.0k cached)" in m.summary() and "generated 53 tok" in m.summary()
 
 
 def _fed(live):
@@ -293,7 +293,7 @@ def test_warm_prefix_and_warmup():
     msgs = [m("user", "a"), m("assistant", "b")]
     with contextlib.redirect_stderr(err):
         w = H.Warmup(A, "sid9", msgs, {}, ui).start(); w.wait()
-    assert seen[0]["warm"] is True and seen[0]["session_id"] == "sid9" and seen[0]["messages"][-1] == m("assistant", "b") and "キャッシュ済み" in err.getvalue()
+    assert seen[0]["warm"] is True and seen[0]["session_id"] == "sid9" and seen[0]["messages"][-1] == m("assistant", "b") and "already in server memory" in err.getvalue()
     # the body the real request will send must begin with exactly the same messages and the same tools / reasoning
     real = H.build_body(A, "sid9", msgs + [m("user", "next")], {})
     assert real["messages"][:len(seen[0]["messages"])] == seen[0]["messages"] and real["tools"] == seen[0]["tools"] and real["reasoning_effort"] == seen[0]["reasoning_effort"]

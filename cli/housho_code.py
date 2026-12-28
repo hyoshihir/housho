@@ -659,23 +659,23 @@ class Meter:
     def _lines(self, now: float | None = None) -> str:
         now = now or time.time()
         age, c = now - self.t0, self.last
-        more = f"  | ほか {self.others} 本が実行中" if self.others else ""
+        more = f"  | {self.others} other running" if self.others else ""
         if not c or not c.get("job"):
-            return f"\u25b8 送信中\u2026  {age:.0f} s{more}"
+            return f"\u25b8 Sending\u2026  {age:.0f} s{more}"
         if c.get("mem_wait") or c.get("mem_deferred"):
-            return f"\u25b8 メモリ待ち  {age:.0f} s{more}"
+            return f"\u25b8 Waiting for memory  {age:.0f} s{more}"
         if c.get("prefix_wait"):
-            return f"\u25b8 共通プレフィックス待ち  {age:.0f} s{more}"
+            return f"\u25b8 Waiting for shared prefix  {age:.0f} s{more}"
         if not c.get("admitted"):
-            return f"\u25b8 順番待ち  {age:.0f} s{more}"
+            return f"\u25b8 Queued  {age:.0f} s{more}"
         if c["decoding"] and c["pending"] <= 1:
             r = self._rate(2)
-            return f"\u25b8 生成 {c['generated']} tok  {r:.1f} tok/s  {age:.0f} s{more}"
+            return f"\u25b8 Generating {c['generated']} tok  {r:.1f} tok/s  {age:.0f} s{more}"
         total = self.base_pending or (c["pending"] + 1)
         done = max(0, total - c["pending"])
         r = self._rate(1)
-        eta = f"  残り約 {c['pending'] / r:.0f} s" if r > 1 else ""
-        return f"\u25b8 プリフィル {fmt_tok(done)}/{fmt_tok(total)} tok ({100 * done // max(1, total)}%)  {fmt_tok(r)} tok/s  {age:.0f} s{eta}{more}"
+        eta = f"  ~{c['pending'] / r:.0f} s left" if r > 1 else ""
+        return f"\u25b8 Prefill {fmt_tok(done)}/{fmt_tok(total)} tok ({100 * done // max(1, total)}%)  {fmt_tok(r)} tok/s  {age:.0f} s{eta}{more}"
 
     def summary(self) -> str:
         u, now = self.usage, time.time()
@@ -685,7 +685,7 @@ class Meter:
         cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens")
         end = now - (self.first_output or self.t0)
         rate = f"  {gen / end:.1f} tok/s" if gen and end > 0.2 and self.first_output else ""
-        parts = [f"最初の出力まで {ttft:.1f} s" if ttft is not None else "", f"入力 {fmt_tok(prompt)} tok" + (f"(キャッシュ {fmt_tok(cached)})" if cached else "") if prompt else "", f"生成 {gen} tok{rate}" if gen else ""]
+        parts = [f"first output in {ttft:.1f} s" if ttft is not None else "", f"input {fmt_tok(prompt)} tok" + (f" ({fmt_tok(cached)} cached)" if cached else "") if prompt else "", f"generated {gen} tok{rate}" if gen else ""]
         return "  \u23f1 " + "・".join(p for p in parts if p)
 
     # -- terminal bar
@@ -956,19 +956,19 @@ class Warmup:
         return self
 
     def _run(self) -> None:
-        meter = Meter(self.a.url, self.sid, draw=sys.stderr.isatty() and not self.a.no_status, label="会話を読み込み中").start()
+        meter = Meter(self.a.url, self.sid, draw=sys.stderr.isatty() and not self.a.no_status, label="Loading conversation").start()
         t0 = time.time()
         try:
             r = chat(self.a.url, self.body, timeout=3600)
             self.result = r
             if r.get("warm") == "already":
-                self.ui.note(f"  \u2713 会話はサーバーのメモリに残っています(キャッシュ済み・{fmt_tok(r.get('context_tokens'))} tok)")
+                self.ui.note(f"  \u2713 Conversation already in server memory (cached, {fmt_tok(r.get('context_tokens'))} tok)")
             else:
                 h = r.get("housho", {})
-                self.ui.note(f"  \u2713 会話の読み込み完了: {fmt_tok(h.get('evaluated_prompt_tokens') + h.get('reused_context_tokens', 0))} tok を {time.time() - t0:.1f} s で(次の質問はキャッシュから始まります)")
+                self.ui.note(f"  \u2713 Conversation loaded: {fmt_tok(h.get('evaluated_prompt_tokens') + h.get('reused_context_tokens', 0))} tok in {time.time() - t0:.1f} s (your next message starts from the cache)")
         except Exception as e:                                   # an older server without "warm", or unreachable: the first question just pays the prefill
             self.error = e
-            self.ui.note(f"  (先読みは使えませんでした: {str(e)[:80]})")
+            self.ui.note(f"  (preload unavailable: {str(e)[:80]})")
         finally:
             meter.stop()
 

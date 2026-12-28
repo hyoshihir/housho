@@ -296,6 +296,21 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         }
         sess->valid = false;
         sess->ctx = sched.create();
+        // A context that starts from nothing parks a snapshot after the system turn (instructions and tools), which
+        // every conversation with the same system turn shares: the next such request starts from the snapshot and
+        // evaluates only what follows (Scheduler::try_reuse). The snapshots take the places --snapshots reserves.
+        // The boundary is the system turn as rendered alone; it counts only if the tokens of the whole prompt
+        // begin with the tokens of that text.
+        if (!msgs.empty() && (msgs[0].role == "system" || msgs[0].role == "developer")) {
+            try {
+                const std::string head = fmt.render(std::vector<ChatMessage>(msgs.begin(), msgs.begin() + 1), sys, false);
+                if (!head.empty() && head.size() < prompt.size() && prompt.compare(0, head.size(), head) == 0) {
+                    const std::vector<Token> ht = eng.tokenize(head, false, true);
+                    if (!ht.empty() && ht.size() < toks.size() && std::equal(ht.begin(), ht.end(), toks.begin())) p.cache_prefix = (int) ht.size();
+                }
+            } catch (const std::exception &) {
+            }
+        }
     }
     if (reused + (int) toks.size() + 16 > eng.n_ctx_seq()) {
         const int n = reused + (int) toks.size();

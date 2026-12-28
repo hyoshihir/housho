@@ -22,12 +22,14 @@ Pattern hits of the contamination search on record: 1 (K3 seed 8101 mailman: roo
 
 Secondary (sessions with final counters only; no rule):
 
-| Arm | Counters final | Stall verdicts (trials with one) | Appended notices | Rebuilds: all / at a stall / by budget | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |
-|---|---|---|---|---|---|---|---|---|---|---|
-| K1 | 10 of 10 | 16 (8) | 0 | 20 / 16 / 4 | 240,122 (0.370) | 342.0 (0.131) | 67,826 (0.529) | 1,016 | 7 / 7 / 2 | 0 / 0 / 0 / 0 |
-| K3 | 10 of 10 | 14 (8) | 14 | 7 / 0 / 7 | 101,422 (0.203) | 146.6 (0.057) | 50,913 (0.408) | 1,418 | 7 / 5 / 2 | 0 / 0 / 0 / 0 |
-| K4 | 10 of 10 | 11 (7) | 11 | 6 / 0 / 6 | 81,494 (0.174) | 116.2 (0.045) | 50,791 (0.416) | 1,378 | 6 / 1 / 4 | 190 / 11 / 1 / 137 |
-| K4L | 10 of 10 | 6 (5) | 5 | 10 / 1 / 9 | 139,271 (0.233) | 201.3 (0.076) | 16,583 (0.128) | 1,995 | 5 / 0 / 1 | 274 / 6 / 1 / 82 |
+| Arm | Counters final | Generated tokens (total) | Attributed GPU s (total) | Prompt rows (total) | Stall verdicts (trials with one) | Appended notices | Rebuilds: all / as the answer to a stall verdict / by budget (of these: at a verdict whose notice did not fit) | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| K1 | 10 of 10 | 128,245 | 2,617.3 | 649,133 | 16 (8) | 0 | 20 / 16 / 4 (0) | 240,122 (0.370) | 342.0 (0.131) | 67,826 (0.529) | 1,016 | 7 / 7 / 2 | 0 / 0 / 0 / 0 |
+| K3 | 10 of 10 | 124,747 | 2,579.0 | 498,971 | 14 (8) | 14 | 7 / 0 / 7 (0) | 101,422 (0.203) | 146.6 (0.057) | 50,913 (0.408) | 1,418 | 7 / 5 / 2 | 0 / 0 / 0 / 0 |
+| K4 | 10 of 10 | 122,003 | 2,556.1 | 469,094 | 11 (7) | 11 | 6 / 0 / 6 (0) | 81,494 (0.174) | 116.2 (0.045) | 50,791 (0.416) | 1,378 | 6 / 1 / 4 | 190 / 11 / 1 / 137 |
+| K4L | 10 of 10 | 129,818 | 2,665.7 | 596,768 | 6 (5) | 5 | 10 / 0 / 10 (1) | 139,271 (0.233) | 201.3 (0.076) | 16,583 (0.128) | 1,995 | 5 / 0 / 1 | 274 / 6 / 1 / 82 |
+
+In K3 / K4 / K4L a rebuild "as the answer to a stall verdict" must be 0 by registration: a verdict is answered by the appended notice, and a rebuild at a verdict is counted "by budget (notice did not fit)" only when the server's event log shows context + notice over the 48,000 budget at that verdict. Sessions with a rebuild at a verdict although the notice fitted (a DEFECT): K3 0, K4 0, K4L 0.
 
 Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = not, - = no reward; probe tasks apart):
 

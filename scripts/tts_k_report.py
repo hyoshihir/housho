@@ -39,7 +39,12 @@ def turn_account(d):
         out[str(led.get("task_id"))] = {"turns": len(main), "last_stop": main[-1]["stop"] if main else None, "status": led.get("status"),
                                         "gain_events": sum(1 for e in ev if e["event"] == "gain"),
                                         "rule_counted": sum(e.get("turns_since_progress", 0) for e in ev if e["event"] in ("progress", "stall", "end")),
-                                        "ended": any(e["event"] == "end" for e in ev)}
+                                        "ended": any(e["event"] == "end" for e in ev),
+                                        # a stall answered by a rebuild: did the notice fit? (the runtime's own test: context + (pending + notice) / 3 > budget)
+                                        "stall_rebuild_nofit": sum(1 for e in ev if e["event"] == "stall" and e.get("answered") == "rebuild" and
+                                                                   e["context_len"] + (e["pending_chars"] + e["notice_chars"]) // 3 > e["context_budget"]),
+                                        "stall_rebuild_fit": sum(1 for e in ev if e["event"] == "stall" and e.get("answered") == "rebuild" and
+                                                                 e["context_len"] + (e["pending_chars"] + e["notice_chars"]) // 3 <= e["context_budget"])}
     return out
 
 
@@ -96,6 +101,12 @@ def load(root, hits=None):
             g_cut = None if gap is None else int(ta["last_stop"] in ("callback", "cancelled") and gap > 0)
             g_fin = None if gap is None else int(ta["last_stop"] == "eog" and str(ta.get("status")) == "done" and gap > 0)
             g_lim = None if gap is None or cut is None else min(int(cut), gap - g_cut - g_fin)
+            append_arm = str(slot["arm5"]) != "K1"
+            # Append arms: a rebuild counted "at a stall" is the registered budget case when the notice did not fit (event log);
+            # one where the notice would have fitted would be a rebuild triggered by the verdict itself: a DEFECT.
+            rs = g("rebuilds_stall")
+            nofit = None if rs is None or not ta else (ta.get("stall_rebuild_nofit", 0) if append_arm else 0)
+            verdict_rb = None if rs is None or nofit is None else rs - nofit
             trials.append({
                 "slot": slot["slot"], "seed": slot["seed"], "arm": str(slot["arm5"]), "task": r["task"], "probe": int(r["task"] in PROBE),
                 "pattern_hit": (hits.get((slot["slot"], r["task"])) or {}).get("pattern", ""), "hit_ruling": (hits.get((slot["slot"], r["task"])) or {}).get("ruling", ""),
@@ -106,8 +117,9 @@ def load(root, hits=None):
                 # which turns got a verdict (server ledger; blank when the session left no end event)
                 "turns_generated": ta.get("turns"), "turns_with_verdict": tv, "verdict_gap": gap, "gap_cut_final_generation": g_cut, "gap_final_answer": g_fin,
                 "gap_cut_at_output_limit": g_lim, "gap_other": None if gap is None or g_lim is None else gap - g_cut - g_fin - g_lim,
-                "stalls": g("stalls"), "appends": g("appends"), "rebuilds": comp, "rebuilds_stall": g("rebuilds_stall"),
-                "rebuilds_budget": None if comp is None or g("rebuilds_stall") is None else comp - g("rebuilds_stall"),
+                "stalls": g("stalls"), "appends": g("appends"), "rebuilds": comp, "rebuilds_stall": verdict_rb, "rebuilds_notice_did_not_fit": nofit,
+                "rebuilds_budget": None if comp is None or verdict_rb is None else comp - verdict_rb,
+                "rebuilds_stall_counter": rs, "defect_verdict_rebuild_in_append_arm": None if verdict_rb is None else int(append_arm and verdict_rb != 0),
                 "rebuild_rows": g("rebuild_evaluated"), "rebuild_stall_rows": g("rebuild_stall_evaluated"), "rebuild_gpu_s": g("rebuild_gpu_s"), "rebuild_stall_gpu_s": g("rebuild_stall_gpu_s"),
                 "stall_generated": g("generated"), "stall_gpu_s": g("gpu_s"), "stall_turns": g("turns"),
                 "recovered": g("recovered"), "not_recovered": g("not_recovered"), "open": g("open"),
@@ -155,6 +167,8 @@ def agg(slots, trials):
             # everything below: sessions with final counters only
             "stalls": sm(fin, "stalls"), "trials_with_stall": sum(1 for t in fin if t["stalls"]), "appends": sm(fin, "appends"),
             "rebuilds": sm(fin, "rebuilds"), "rebuilds_at_stall": sm(fin, "rebuilds_stall"), "rebuilds_budget": sm(fin, "rebuilds_budget"),
+            "rebuilds_notice_did_not_fit": sm(fin, "rebuilds_notice_did_not_fit"), "defect_verdict_rebuild_in_append_arm": sm(fin, "defect_verdict_rebuild_in_append_arm"),
+            "generated_final": sm(fin, "generated"), "gpu_s_final": None if sm(fin, "gpu_row_share_s") is None else round(sm(fin, "gpu_row_share_s"), 1), "prompt_rows_final": sm(fin, "prompt_rows"),
             "rebuild_rows": sm(fin, "rebuild_rows"), "rebuild_rows_share": ratio(sm(fin, "rebuild_rows"), sm(fin, "prompt_rows")),
             "rebuild_gpu_s": None if sm(fin, "rebuild_gpu_s") is None else round(sm(fin, "rebuild_gpu_s"), 1), "rebuild_gpu_share": ratio(sm(fin, "rebuild_gpu_s"), sm(fin, "gpu_row_share_s")),
             "stall_generated": sm(fin, "stall_generated"), "stall_generated_share": ratio(sm(fin, "stall_generated"), sm(fin, "generated")),
@@ -246,14 +260,20 @@ def main():
         for arm, v in stab.items():
             md.append(f"| {arm} | {v['solved']} / {v['attempted']} ({v['invalid']}, {v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} |")
     md += ["", "Secondary (sessions with final counters only; no rule):", "",
-           "| Arm | Counters final | Stall verdicts (trials with one) | Appended notices | Rebuilds: all / at a stall / by budget | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
-           "Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| Arm | Counters final | Generated tokens (total) | Attributed GPU s (total) | Prompt rows (total) | Stall verdicts (trials with one) | Appended notices | "
+           "Rebuilds: all / as the answer to a stall verdict / by budget (of these: at a verdict whose notice did not fit) | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
+           "Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for arm, v in tab.items():
         d = v["detector"]
-        md.append(f"| {arm} | {v['counters_final']} of {v['trials']} | {cell(v['stalls'])} ({v['trials_with_stall']}) | {cell(v['appends'])} | {cell(v['rebuilds'])} / {cell(v['rebuilds_at_stall'])} / {cell(v['rebuilds_budget'])} | "
+        md.append(f"| {arm} | {v['counters_final']} of {v['trials']} | {cell(v['generated_final'])} | {cell(v['gpu_s_final'], '{:,.1f}')} | {cell(v['prompt_rows_final'])} | {cell(v['stalls'])} ({v['trials_with_stall']}) | {cell(v['appends'])} | "
+                  f"{cell(v['rebuilds'])} / {cell(v['rebuilds_at_stall'])} / {cell(v['rebuilds_budget'])} ({cell(v['rebuilds_notice_did_not_fit'])}) | "
                   f"{cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
                   f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) | {cell(v['effective_gpu_s'])} | {cell(v['recovered'])} / {cell(v['not_recovered'])} / {cell(v['open'])} | "
                   f"{cell(d['progress'])} / {cell(d['stall'])} / {cell(d['tool_stoppage'])} / {cell(d['warmup'])} |")
+    dfc = {arm: v["defect_verdict_rebuild_in_append_arm"] for arm, v in tab.items() if arm != "K1"}
+    md += ["", "In K3 / K4 / K4L a rebuild \"as the answer to a stall verdict\" must be 0 by registration: a verdict is answered by the appended notice, and a rebuild at a verdict is counted "
+           "\"by budget (notice did not fit)\" only when the server's event log shows context + notice over the 48,000 budget at that verdict. Sessions with a rebuild at a verdict although the notice fitted (a DEFECT): "
+           + ", ".join(f"{k} {cell(x)}" for k, x in dfc.items()) + "."]
     md += ["", "Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = not, - = no reward; probe tasks apart):", "",
            "| Arm | Seed | Solved | " + " | ".join(tasks) + " | probe: " + " / ".join(PROBE) + " |", "|---|---|---|" + "---|" * (len(tasks) + 1)]
     for arm in tab:

@@ -1339,3 +1339,13 @@ single command (once in the harness's command record, twice in the server's memo
 grep over the installed mailman package piped through `grep -v "/tests/"`; line class "filter string in the
 agent's own command". Adjudicated not contamination. Primary: K3 seed 8101 = 8 of 10; strict: 7 of 9, one
 invalid.
+
+**Note 4 to addendum 5a (2026-12-29, after seed 8101, before the K4L slots of seed 8202): rebuilds at a stall
+verdict in the append arms.** In K3 / K4 / K4L a verdict is answered by the appended notice and never by a
+rebuild. The session's counter "rebuild at a stall" also counts the registered budget case (the notice does not
+fit: context + (pending + notice) / 3 over 48,000, the runtime's own test). The report now separates them from the
+server's event log: such a rebuild is reported "by budget (notice did not fit)", and "as the answer to a stall
+verdict" is 0 by construction in the append arms; a rebuild at a verdict whose notice would have fitted is a
+harness DEFECT, reported at once. On record, seed 8101: one case, K4L protein-assembly, turn 27: context 47,214
+of 48,000, pending 6,141 and notice 895 characters (47,214 + 2,345 > 48,000): the budget case. The secondary
+table also gives per arm the totals (generated tokens, attributed GPU seconds, prompt rows) the shares refer to.

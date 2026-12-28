@@ -1,0 +1,7 @@
+slot,arm5,budget,seed,wall_budget_s,tasks_at_once,slot_wall_s,script_s,cooldown_s,run_exit,source,temperature_c_before_cooldown,temperature_c_start,temperature_c_max,temperature_c_mean_steady,clock_mhz_min,clock_mhz_mean_load,power_w_mean_load,vram_peak_mib
+KIa_W_s8101_armK1_a,K1,wall,8101,1700.0,6,1746,1857,111,0,f9922c1d77ce1ed9f6781ef954954cad8188dcea,83,68,85,84.0,690.0,1123.1,186.6,59137.0
+KIa_W_s8101_armK1_b,K1,wall,8101,1700.0,6,1747,1857,110,0,f9922c1d77ce1ed9f6781ef954954cad8188dcea,83,68,85,84.0,660.0,1174.5,191.1,59137.0
+KIa_W_s8101_armK3_a,K3,wall,8101,1700.0,6,1730,1840,110,0,a1a063a1bd72d2dba06d4ef4637e036f672010d5,83,68,85,84.0,705.0,1147.5,181.7,59137.0
+KIa_W_s8101_armK3_b,K3,wall,8101,1700.0,6,1735,1845,110,0,a1a063a1bd72d2dba06d4ef4637e036f672010d5,83,68,86,84.0,705.0,1197.7,190.2,59137.0
+KIa_W_s8101_armK4_a,K4,wall,8101,1700.0,6,1733,1843,110,0,a1a063a1bd72d2dba06d4ef4637e036f672010d5,83,68,85,84.0,675.0,1179.1,187.4,59137.0
+KIa_W_s8101_armK4_b,K4,wall,8101,1700.0,6,1738,1849,111,0,a1a063a1bd72d2dba06d4ef4637e036f672010d5,83,68,86,84.0,705.0,1201.1,190.3,59137.0

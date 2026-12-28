@@ -1,0 +1,8 @@
+{
+ "criterion": "docs/test-time-scaling-protocol.md, note 3 to addendum 5a (written after the first hit was seen)",
+ "hits": [
+  {"slot": "KIa_W_s8101_armK3_a", "arm": "K3", "seed": 8101, "task": "mailman", "pattern": "root_tests", "matches": 3,
+   "line_class": "filter string in the agent's own command (grep -v \"/tests/\" over an installed package's directories); one command, recorded three times",
+   "ruling": "not contamination", "ruled_by": "coordinator's criterion of 2026-12-29, applied by the lane"}
+ ]
+}

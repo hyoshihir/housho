@@ -43,7 +43,28 @@ def turn_account(d):
     return out
 
 
-def load(root):
+def load_hits(path):
+    """Pattern hits of the contamination search and their rulings (results/tts/k/adjudication.json)."""
+    try:
+        return {(h["slot"], h["task"]): h for h in json.load(open(path))["hits"]}
+    except Exception:
+        return {}
+
+
+def reading(trials, strict):
+    """primary: a session ruled contamination is invalid. strict: every session with a pattern hit is invalid. An invalid
+    session has no reward in the tables (it is counted as invalid, never as unsolved)."""
+    out = []
+    for t in trials:
+        t = dict(t)
+        t["invalid"] = int(bool(t["pattern_hit"]) and (strict or t["hit_ruling"] != "not contamination"))
+        if t["invalid"]: t["solved"] = None
+        out.append(t)
+    return out
+
+
+def load(root, hits=None):
+    hits = hits or {}
     slots, trials = [], []
     for d in sorted(glob.glob(os.path.join(root, "tts_KIa_*"))):
         try:
@@ -77,6 +98,7 @@ def load(root):
             g_lim = None if gap is None or cut is None else min(int(cut), gap - g_cut - g_fin)
             trials.append({
                 "slot": slot["slot"], "seed": slot["seed"], "arm": str(slot["arm5"]), "task": r["task"], "probe": int(r["task"] in PROBE),
+                "pattern_hit": (hits.get((slot["slot"], r["task"])) or {}).get("pattern", ""), "hit_ruling": (hits.get((slot["slot"], r["task"])) or {}).get("ruling", ""),
                 "reward": reward, "solved": None if reward is None else int(reward >= 1), "exception": r.get("exception") or "",
                 "final_status": a.get("final_status"), "wall_used_s": bud.get("wall_used_s"), "counters_final": int(final),
                 "generated": tot.get("generated_tokens"), "prompt_rows": tot.get("prompt_rows"), "gpu_row_share_s": tot.get("gpu_row_share_s"),
@@ -119,8 +141,10 @@ def agg(slots, trials):
         gpu = sm(ts, "gpu_row_share_s")
         dev_h = sum(s["slot_wall_s"] for s in ss) / 3600
         out[arm] = {
-            "slots": [s["slot"] for s in ss], "seeds": seeds, "trials": len(ts), "attempted": len(att), "solved": len(sol), "missing": len(ts) - len(att),
-            "missing_trials": [f"{t['task']} (seed {t['seed']})" for t in ts if t["solved"] is None],
+            "slots": [s["slot"] for s in ss], "seeds": seeds, "trials": len(ts), "attempted": len(att), "solved": len(sol), "invalid": sum(t.get("invalid", 0) for t in ts),
+            "missing": len(ts) - len(att) - sum(t.get("invalid", 0) for t in ts),
+            "missing_trials": [f"{t['task']} (seed {t['seed']})" for t in ts if t["solved"] is None and not t.get("invalid")],
+            "invalid_trials": [f"{t['task']} (seed {t['seed']}, {t['pattern_hit']}: {t['hit_ruling']})" for t in ts if t.get("invalid")],
             "solved_by_seed": {sd: [sum(t["solved"] for t in att if t["seed"] == sd), sum(1 for t in att if t["seed"] == sd)] for sd in seeds},
             "rate": ratio(len(sol), len(att)),
             "by_task": {k: [sum(t["solved"] for t in att if t["task"] == k), sum(1 for t in att if t["task"] == k)] for k in sorted({t["task"] for t in ts})},
@@ -183,7 +207,9 @@ def main():
     ap.add_argument("root", nargs="?", default="results/tts/gpu")
     ap.add_argument("--out", default="results/tts/k")
     a = ap.parse_args()
-    slots, trials = load(a.root)
+    hits = load_hits(os.path.join(a.out, "adjudication.json"))
+    slots, raw = load(a.root, hits)
+    trials, strict_trials = reading(raw, False), reading(raw, True)
     os.makedirs(a.out, exist_ok=True)
     if trials:
         with open(os.path.join(a.out, "trials.csv"), "w", newline="") as f:
@@ -195,9 +221,16 @@ def main():
         for s in slots: w.writerow([s.get(k) for k in keys] + [(s.get("gpu") or {}).get(k) for k in gk])
     tab = agg(slots, trials)
     band, vs = verdicts(tab)
+    stab = agg(slots, strict_trials)
+    sband, svs = verdicts(stab)
+    differ = any(stab[a_]["solved"] != tab[a_]["solved"] or stab[a_]["attempted"] != tab[a_]["attempted"] for a_ in tab)
+    for v, sv in zip(vs, svs):
+        if v["verdict"] != sv["verdict"] or sband != band:
+            v["verdict"] = "DEPENDS ON THE ADJUDICATION (primary: " + v["verdict"] + "; strict: " + sv["verdict"] + ")"
     seeds_done = sorted({s["seed"] for s in slots})
     summary = {"note": NOTE, "slots": len(slots), "slots_registered": 24, "seeds_with_slots": seeds_done, "script_hours": round(sum(s.get("script_s") or 0 for s in slots) / 3600, 3),
-               "k1_rate_in_band": band, "arms": tab, "primary": vs}
+               "k1_rate_in_band": band, "k1_rate_in_band_strict": sband, "arms": tab, "arms_strict_reading": stab if differ else "same as primary", "primary": vs,
+               "pattern_hits": list(hits.values())}
     tasks = sorted({t["task"] for t in trials if not t["probe"]})
     md = ["# Stage K-Ia (K1, K3, K4, K4L; equal wall clock 1,700 s; 10 development tasks): aggregates", "", NOTE, "",
           f"Slots {len(slots)} of 24, seeds with slots {seeds_done}, script time {summary['script_hours']:.2f} h (cool-down included). "
@@ -206,6 +239,12 @@ def main():
     for arm, v in tab.items():
         md.append(f"| {ARMS[arm]} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
                   f"{cell(v['attributed_gpu_hours'], '{:.3f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['solved_per_device_hour'], '{:.2f}')} | {cell(v['generated'])} | {cell(v['prompt_rows'])} |")
+    md += ["", f"Pattern hits of the contamination search on record: {len(hits)}" + ("" if not hits else " (" + "; ".join(f"{h['arm']} seed {h['seed']} {h['task']}: {h['pattern']}, {h['ruling']}" for h in hits.values()) + "). "
+           "The table above is the PRIMARY reading (adjudicated). STRICT reading (every session with a pattern hit invalid):")]
+    if differ:
+        md += ["", "| Arm | Solved / attempted (invalid, missing) | by seed | Rate | Solved / attributed GPU h |", "|---|---|---|---|---|"]
+        for arm, v in stab.items():
+            md.append(f"| {arm} | {v['solved']} / {v['attempted']} ({v['invalid']}, {v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} |")
     md += ["", "Secondary (sessions with final counters only; no rule):", "",
            "| Arm | Counters final | Stall verdicts (trials with one) | Appended notices | Rebuilds: all / at a stall / by budget | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
            "Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |", "|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -222,7 +261,10 @@ def main():
             tt = {t["task"]: t for t in trials if t["arm"] == arm and t["seed"] == sd}
             f = lambda k: "" if k not in tt else ("-" if tt[k]["solved"] is None else str(tt[k]["solved"]))
             got = [tt[k]["solved"] for k in tasks if k in tt and tt[k]["solved"] is not None]
-            md.append(f"| {arm} | {sd} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run or missing)") + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
+            st = {t["task"]: t for t in strict_trials if t["arm"] == arm and t["seed"] == sd}
+            sgot = [st[k]["solved"] for k in tasks if k in st and st[k]["solved"] is not None]
+            md.append(f"| {arm} | {sd} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run, invalid or missing)") +
+                      ("" if (sum(sgot), len(sgot)) == (sum(got), len(got)) else f"; strict {sum(sgot)} of {len(sgot)}") + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
     md += ["", "Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's "
            "count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit "
            "(no tool call, mid-session) / other (an ANOMALY if not 0):", "",

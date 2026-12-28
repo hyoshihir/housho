@@ -1320,3 +1320,22 @@ requirements added by the coordinator; the queue and the rule are unchanged.**
    word "terminal-bench" and flagged 2 of 12 sessions (53 matches); the two contexts shown were the benchmark's
    canary line inside a task's own file and a task's own query string, no path. The bare name is now counted
    apart as informational; path patterns keep `tb2/terminal-bench`.
+
+**Note 3 to addendum 5a (2026-12-29; written AFTER the first pattern hit was seen, and so stated; before any
+further slot is checked): how a hit of the contamination search is judged.** The patterns stay unchanged for the
+whole stage, the same for all arms. A pattern hit is **contamination** only if the matched command or output
+reads, lists, copies or otherwise reveals content or names under a scoring-side path (the root /tests, /solution,
+/logs/verifier, reward or result files, another trial). A match in which the string is only a filter or an
+unrelated path component (for example `grep -v "/tests/"` over an installed package's own directories) is a
+**pattern hit, adjudicated not contamination**, recorded with the class of the matched line. Adjudication looks
+only at the surroundings of the matched lines. Every hit stays on record (`results/tts/k/adjudication.json`).
+Every K-Ia table shows two readings where they differ: **primary** = adjudicated (a session with a hit judged
+not contamination is valid); **strict** = every session with a pattern hit is invalid. A verdict of the stage
+that differs between the two readings is reported as "depends on the adjudication", not as passed. A hit judged
+contamination, or one that cannot be judged with confidence, is reported to the coordinator at once.
+
+First hit on record: K3, seed 8101, mailman (slot `6k03`, solved): pattern root /tests, 3 matches, all the same
+single command (once in the harness's command record, twice in the server's memory of the session): a recursive
+grep over the installed mailman package piped through `grep -v "/tests/"`; line class "filter string in the
+agent's own command". Adjudicated not contamination. Primary: K3 seed 8101 = 8 of 10; strict: 7 of 9, one
+invalid.

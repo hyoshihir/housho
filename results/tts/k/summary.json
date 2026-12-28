@@ -1,0 +1,1339 @@
+{
+ "note": "PRELIMINARY: development tasks, one trial per task, arm and seed. The power of the solved count is LOW on this set (registered before the runs: identical arms pass the count part of the rule in 4.2-7.5 % of cases per comparison, about 12 % for at least one of three; a real lift passes in 27-81 % depending on its size). A result without a difference is NOT evidence that the arms are equal; speed is not ability.",
+ "slots": 6,
+ "slots_registered": 24,
+ "seeds_with_slots": [
+  8101
+ ],
+ "script_hours": 3.081,
+ "k1_rate_in_band": null,
+ "k1_rate_in_band_strict": null,
+ "arms": {
+  "K1": {
+   "slots": [
+    "KIa_W_s8101_armK1_a",
+    "KIa_W_s8101_armK1_b"
+   ],
+   "seeds": [
+    8101
+   ],
+   "trials": 10,
+   "attempted": 10,
+   "solved": 7,
+   "invalid": 0,
+   "missing": 0,
+   "missing_trials": [],
+   "invalid_trials": [],
+   "solved_by_seed": {
+    "8101": [
+     7,
+     10
+    ]
+   },
+   "rate": 0.7,
+   "by_task": {
+    "bn-fit-modify": [
+     1,
+     1
+    ],
+    "build-pov-ray": [
+     1,
+     1
+    ],
+    "compile-compcert": [
+     0,
+     1
+    ],
+    "custom-memory-heap-crash": [
+     1,
+     1
+    ],
+    "fix-ocaml-gc": [
+     1,
+     1
+    ],
+    "mailman": [
+     1,
+     1
+    ],
+    "mteb-retrieve": [
+     1,
+     1
+    ],
+    "path-tracing": [
+     0,
+     1
+    ],
+    "protein-assembly": [
+     0,
+     1
+    ],
+    "rstan-to-pystan": [
+     1,
+     1
+    ]
+   },
+   "attributed_gpu_hours": 0.727,
+   "solved_per_attributed_gpu_hour": 9.63,
+   "device_hours": 0.97,
+   "solved_per_device_hour": 7.21,
+   "generated": 128245,
+   "prompt_rows": 649133,
+   "counters_final": 10,
+   "stalls": 16,
+   "trials_with_stall": 8,
+   "appends": 0,
+   "rebuilds": 20,
+   "rebuilds_at_stall": 16,
+   "rebuilds_budget": 4,
+   "rebuild_rows": 240122,
+   "rebuild_rows_share": 0.37,
+   "rebuild_gpu_s": 342.0,
+   "rebuild_gpu_share": 0.131,
+   "stall_generated": 67826,
+   "stall_generated_share": 0.529,
+   "stall_gpu_s": 1259.4,
+   "effective_gpu_s": 1015.9,
+   "recovered": 7,
+   "not_recovered": 7,
+   "open": 2,
+   "detector": {
+    "progress": 0,
+    "stall": 0,
+    "tool_stoppage": 0,
+    "warmup": 0
+   },
+   "by_task_secondary": {
+    "bn-fit-modify": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8552,
+     "gpu_row_share_s": 79.938165
+    },
+    "build-pov-ray": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 2,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 19318,
+     "stall_generated": 7658,
+     "generated": 11922,
+     "gpu_row_share_s": 233.344816
+    },
+    "compile-compcert": {
+     "stalls": 3,
+     "appends": 0,
+     "rebuilds": 3,
+     "rebuilds_stall": 3,
+     "rebuild_rows": 31840,
+     "stall_generated": 10724,
+     "generated": 11279,
+     "gpu_row_share_s": 196.527014
+    },
+    "custom-memory-heap-crash": {
+     "stalls": 1,
+     "appends": 0,
+     "rebuilds": 1,
+     "rebuilds_stall": 1,
+     "rebuild_rows": 6897,
+     "stall_generated": 3899,
+     "generated": 8814,
+     "gpu_row_share_s": 118.554259
+    },
+    "fix-ocaml-gc": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 2,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 18230,
+     "stall_generated": 7943,
+     "generated": 9989,
+     "gpu_row_share_s": 182.94169
+    },
+    "mailman": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 2,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 18048,
+     "stall_generated": 10130,
+     "generated": 19803,
+     "gpu_row_share_s": 452.897754
+    },
+    "mteb-retrieve": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 5655,
+     "gpu_row_share_s": 59.937819
+    },
+    "path-tracing": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 6,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 102604,
+     "stall_generated": 10779,
+     "generated": 20473,
+     "gpu_row_share_s": 733.786175
+    },
+    "protein-assembly": {
+     "stalls": 3,
+     "appends": 0,
+     "rebuilds": 3,
+     "rebuilds_stall": 3,
+     "rebuild_rows": 35511,
+     "stall_generated": 14517,
+     "generated": 21405,
+     "gpu_row_share_s": 410.9593
+    },
+    "rstan-to-pystan": {
+     "stalls": 1,
+     "appends": 0,
+     "rebuilds": 1,
+     "rebuilds_stall": 1,
+     "rebuild_rows": 7674,
+     "stall_generated": 2176,
+     "generated": 10353,
+     "gpu_row_share_s": 148.44431
+    }
+   },
+   "probe": {
+    "dna-assembly": [
+     0,
+     1,
+     1
+    ],
+    "install-windows-3.11": [
+     0,
+     1,
+     1
+    ]
+   },
+   "sandbox_ops_failed": 0
+  },
+  "K3": {
+   "slots": [
+    "KIa_W_s8101_armK3_a",
+    "KIa_W_s8101_armK3_b"
+   ],
+   "seeds": [
+    8101
+   ],
+   "trials": 10,
+   "attempted": 10,
+   "solved": 8,
+   "invalid": 0,
+   "missing": 0,
+   "missing_trials": [],
+   "invalid_trials": [],
+   "solved_by_seed": {
+    "8101": [
+     8,
+     10
+    ]
+   },
+   "rate": 0.8,
+   "by_task": {
+    "bn-fit-modify": [
+     1,
+     1
+    ],
+    "build-pov-ray": [
+     1,
+     1
+    ],
+    "compile-compcert": [
+     1,
+     1
+    ],
+    "custom-memory-heap-crash": [
+     1,
+     1
+    ],
+    "fix-ocaml-gc": [
+     1,
+     1
+    ],
+    "mailman": [
+     1,
+     1
+    ],
+    "mteb-retrieve": [
+     1,
+     1
+    ],
+    "path-tracing": [
+     0,
+     1
+    ],
+    "protein-assembly": [
+     0,
+     1
+    ],
+    "rstan-to-pystan": [
+     1,
+     1
+    ]
+   },
+   "attributed_gpu_hours": 0.716,
+   "solved_per_attributed_gpu_hour": 11.17,
+   "device_hours": 0.963,
+   "solved_per_device_hour": 8.31,
+   "generated": 124747,
+   "prompt_rows": 498971,
+   "counters_final": 10,
+   "stalls": 14,
+   "trials_with_stall": 8,
+   "appends": 14,
+   "rebuilds": 7,
+   "rebuilds_at_stall": 0,
+   "rebuilds_budget": 7,
+   "rebuild_rows": 101422,
+   "rebuild_rows_share": 0.203,
+   "rebuild_gpu_s": 146.6,
+   "rebuild_gpu_share": 0.057,
+   "stall_generated": 50913,
+   "stall_generated_share": 0.408,
+   "stall_gpu_s": 1014.2,
+   "effective_gpu_s": 1418.3,
+   "recovered": 7,
+   "not_recovered": 5,
+   "open": 2,
+   "detector": {
+    "progress": 0,
+    "stall": 0,
+    "tool_stoppage": 0,
+    "warmup": 0
+   },
+   "by_task_secondary": {
+    "bn-fit-modify": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8173,
+     "gpu_row_share_s": 75.58891
+    },
+    "build-pov-ray": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 14064,
+     "stall_generated": 3419,
+     "generated": 8083,
+     "gpu_row_share_s": 185.037002
+    },
+    "compile-compcert": {
+     "stalls": 3,
+     "appends": 3,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 7838,
+     "generated": 11724,
+     "gpu_row_share_s": 191.149488
+    },
+    "custom-memory-heap-crash": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 5666,
+     "generated": 10569,
+     "gpu_row_share_s": 176.185764
+    },
+    "fix-ocaml-gc": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 11951,
+     "stall_generated": 8116,
+     "generated": 10329,
+     "gpu_row_share_s": 189.142455
+    },
+    "mailman": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 11427,
+     "stall_generated": 0,
+     "generated": 17010,
+     "gpu_row_share_s": 372.131885
+    },
+    "mteb-retrieve": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 3339,
+     "generated": 4409,
+     "gpu_row_share_s": 53.819225
+    },
+    "path-tracing": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 3,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 51279,
+     "stall_generated": 10618,
+     "generated": 21840,
+     "gpu_row_share_s": 743.671094
+    },
+    "protein-assembly": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 12701,
+     "stall_generated": 6469,
+     "generated": 23276,
+     "gpu_row_share_s": 432.097636
+    },
+    "rstan-to-pystan": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 5448,
+     "generated": 9334,
+     "gpu_row_share_s": 160.191138
+    }
+   },
+   "probe": {
+    "dna-assembly": [
+     0,
+     1,
+     1
+    ],
+    "install-windows-3.11": [
+     0,
+     1,
+     1
+    ]
+   },
+   "sandbox_ops_failed": 0
+  },
+  "K4": {
+   "slots": [
+    "KIa_W_s8101_armK4_a",
+    "KIa_W_s8101_armK4_b"
+   ],
+   "seeds": [
+    8101
+   ],
+   "trials": 10,
+   "attempted": 10,
+   "solved": 7,
+   "invalid": 0,
+   "missing": 0,
+   "missing_trials": [],
+   "invalid_trials": [],
+   "solved_by_seed": {
+    "8101": [
+     7,
+     10
+    ]
+   },
+   "rate": 0.7,
+   "by_task": {
+    "bn-fit-modify": [
+     1,
+     1
+    ],
+    "build-pov-ray": [
+     1,
+     1
+    ],
+    "compile-compcert": [
+     0,
+     1
+    ],
+    "custom-memory-heap-crash": [
+     1,
+     1
+    ],
+    "fix-ocaml-gc": [
+     1,
+     1
+    ],
+    "mailman": [
+     1,
+     1
+    ],
+    "mteb-retrieve": [
+     1,
+     1
+    ],
+    "path-tracing": [
+     0,
+     1
+    ],
+    "protein-assembly": [
+     0,
+     1
+    ],
+    "rstan-to-pystan": [
+     1,
+     1
+    ]
+   },
+   "attributed_gpu_hours": 0.71,
+   "solved_per_attributed_gpu_hour": 9.86,
+   "device_hours": 0.964,
+   "solved_per_device_hour": 7.26,
+   "generated": 122003,
+   "prompt_rows": 469094,
+   "counters_final": 10,
+   "stalls": 11,
+   "trials_with_stall": 7,
+   "appends": 11,
+   "rebuilds": 6,
+   "rebuilds_at_stall": 0,
+   "rebuilds_budget": 6,
+   "rebuild_rows": 81494,
+   "rebuild_rows_share": 0.174,
+   "rebuild_gpu_s": 116.2,
+   "rebuild_gpu_share": 0.045,
+   "stall_generated": 50791,
+   "stall_generated_share": 0.416,
+   "stall_gpu_s": 1062.4,
+   "effective_gpu_s": 1377.5,
+   "recovered": 6,
+   "not_recovered": 1,
+   "open": 4,
+   "detector": {
+    "progress": 190,
+    "stall": 11,
+    "tool_stoppage": 1,
+    "warmup": 137
+   },
+   "by_task_secondary": {
+    "bn-fit-modify": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 5909,
+     "generated": 7564,
+     "gpu_row_share_s": 74.20065
+    },
+    "build-pov-ray": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 13986,
+     "stall_generated": 2760,
+     "generated": 11937,
+     "gpu_row_share_s": 268.044022
+    },
+    "compile-compcert": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 6754,
+     "generated": 9091,
+     "gpu_row_share_s": 147.336501
+    },
+    "custom-memory-heap-crash": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8365,
+     "gpu_row_share_s": 129.110128
+    },
+    "fix-ocaml-gc": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 13622,
+     "stall_generated": 4143,
+     "generated": 9959,
+     "gpu_row_share_s": 251.036261
+    },
+    "mailman": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 11641,
+     "stall_generated": 5610,
+     "generated": 18621,
+     "gpu_row_share_s": 398.08193
+    },
+    "mteb-retrieve": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 4859,
+     "gpu_row_share_s": 56.687021
+    },
+    "path-tracing": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 2,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 27902,
+     "stall_generated": 18488,
+     "generated": 23322,
+     "gpu_row_share_s": 736.853873
+    },
+    "protein-assembly": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 14343,
+     "stall_generated": 7127,
+     "generated": 19890,
+     "gpu_row_share_s": 370.421583
+    },
+    "rstan-to-pystan": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8395,
+     "gpu_row_share_s": 124.309194
+    }
+   },
+   "probe": {
+    "dna-assembly": [
+     0,
+     1,
+     1
+    ],
+    "install-windows-3.11": [
+     0,
+     1,
+     1
+    ]
+   },
+   "sandbox_ops_failed": 0
+  }
+ },
+ "arms_strict_reading": {
+  "K1": {
+   "slots": [
+    "KIa_W_s8101_armK1_a",
+    "KIa_W_s8101_armK1_b"
+   ],
+   "seeds": [
+    8101
+   ],
+   "trials": 10,
+   "attempted": 10,
+   "solved": 7,
+   "invalid": 0,
+   "missing": 0,
+   "missing_trials": [],
+   "invalid_trials": [],
+   "solved_by_seed": {
+    "8101": [
+     7,
+     10
+    ]
+   },
+   "rate": 0.7,
+   "by_task": {
+    "bn-fit-modify": [
+     1,
+     1
+    ],
+    "build-pov-ray": [
+     1,
+     1
+    ],
+    "compile-compcert": [
+     0,
+     1
+    ],
+    "custom-memory-heap-crash": [
+     1,
+     1
+    ],
+    "fix-ocaml-gc": [
+     1,
+     1
+    ],
+    "mailman": [
+     1,
+     1
+    ],
+    "mteb-retrieve": [
+     1,
+     1
+    ],
+    "path-tracing": [
+     0,
+     1
+    ],
+    "protein-assembly": [
+     0,
+     1
+    ],
+    "rstan-to-pystan": [
+     1,
+     1
+    ]
+   },
+   "attributed_gpu_hours": 0.727,
+   "solved_per_attributed_gpu_hour": 9.63,
+   "device_hours": 0.97,
+   "solved_per_device_hour": 7.21,
+   "generated": 128245,
+   "prompt_rows": 649133,
+   "counters_final": 10,
+   "stalls": 16,
+   "trials_with_stall": 8,
+   "appends": 0,
+   "rebuilds": 20,
+   "rebuilds_at_stall": 16,
+   "rebuilds_budget": 4,
+   "rebuild_rows": 240122,
+   "rebuild_rows_share": 0.37,
+   "rebuild_gpu_s": 342.0,
+   "rebuild_gpu_share": 0.131,
+   "stall_generated": 67826,
+   "stall_generated_share": 0.529,
+   "stall_gpu_s": 1259.4,
+   "effective_gpu_s": 1015.9,
+   "recovered": 7,
+   "not_recovered": 7,
+   "open": 2,
+   "detector": {
+    "progress": 0,
+    "stall": 0,
+    "tool_stoppage": 0,
+    "warmup": 0
+   },
+   "by_task_secondary": {
+    "bn-fit-modify": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8552,
+     "gpu_row_share_s": 79.938165
+    },
+    "build-pov-ray": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 2,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 19318,
+     "stall_generated": 7658,
+     "generated": 11922,
+     "gpu_row_share_s": 233.344816
+    },
+    "compile-compcert": {
+     "stalls": 3,
+     "appends": 0,
+     "rebuilds": 3,
+     "rebuilds_stall": 3,
+     "rebuild_rows": 31840,
+     "stall_generated": 10724,
+     "generated": 11279,
+     "gpu_row_share_s": 196.527014
+    },
+    "custom-memory-heap-crash": {
+     "stalls": 1,
+     "appends": 0,
+     "rebuilds": 1,
+     "rebuilds_stall": 1,
+     "rebuild_rows": 6897,
+     "stall_generated": 3899,
+     "generated": 8814,
+     "gpu_row_share_s": 118.554259
+    },
+    "fix-ocaml-gc": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 2,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 18230,
+     "stall_generated": 7943,
+     "generated": 9989,
+     "gpu_row_share_s": 182.94169
+    },
+    "mailman": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 2,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 18048,
+     "stall_generated": 10130,
+     "generated": 19803,
+     "gpu_row_share_s": 452.897754
+    },
+    "mteb-retrieve": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 5655,
+     "gpu_row_share_s": 59.937819
+    },
+    "path-tracing": {
+     "stalls": 2,
+     "appends": 0,
+     "rebuilds": 6,
+     "rebuilds_stall": 2,
+     "rebuild_rows": 102604,
+     "stall_generated": 10779,
+     "generated": 20473,
+     "gpu_row_share_s": 733.786175
+    },
+    "protein-assembly": {
+     "stalls": 3,
+     "appends": 0,
+     "rebuilds": 3,
+     "rebuilds_stall": 3,
+     "rebuild_rows": 35511,
+     "stall_generated": 14517,
+     "generated": 21405,
+     "gpu_row_share_s": 410.9593
+    },
+    "rstan-to-pystan": {
+     "stalls": 1,
+     "appends": 0,
+     "rebuilds": 1,
+     "rebuilds_stall": 1,
+     "rebuild_rows": 7674,
+     "stall_generated": 2176,
+     "generated": 10353,
+     "gpu_row_share_s": 148.44431
+    }
+   },
+   "probe": {
+    "dna-assembly": [
+     0,
+     1,
+     1
+    ],
+    "install-windows-3.11": [
+     0,
+     1,
+     1
+    ]
+   },
+   "sandbox_ops_failed": 0
+  },
+  "K3": {
+   "slots": [
+    "KIa_W_s8101_armK3_a",
+    "KIa_W_s8101_armK3_b"
+   ],
+   "seeds": [
+    8101
+   ],
+   "trials": 10,
+   "attempted": 9,
+   "solved": 7,
+   "invalid": 1,
+   "missing": 0,
+   "missing_trials": [],
+   "invalid_trials": [
+    "mailman (seed 8101, root_tests: not contamination)"
+   ],
+   "solved_by_seed": {
+    "8101": [
+     7,
+     9
+    ]
+   },
+   "rate": 0.778,
+   "by_task": {
+    "bn-fit-modify": [
+     1,
+     1
+    ],
+    "build-pov-ray": [
+     1,
+     1
+    ],
+    "compile-compcert": [
+     1,
+     1
+    ],
+    "custom-memory-heap-crash": [
+     1,
+     1
+    ],
+    "fix-ocaml-gc": [
+     1,
+     1
+    ],
+    "mailman": [
+     0,
+     0
+    ],
+    "mteb-retrieve": [
+     1,
+     1
+    ],
+    "path-tracing": [
+     0,
+     1
+    ],
+    "protein-assembly": [
+     0,
+     1
+    ],
+    "rstan-to-pystan": [
+     1,
+     1
+    ]
+   },
+   "attributed_gpu_hours": 0.716,
+   "solved_per_attributed_gpu_hour": 9.77,
+   "device_hours": 0.963,
+   "solved_per_device_hour": 7.27,
+   "generated": 124747,
+   "prompt_rows": 498971,
+   "counters_final": 10,
+   "stalls": 14,
+   "trials_with_stall": 8,
+   "appends": 14,
+   "rebuilds": 7,
+   "rebuilds_at_stall": 0,
+   "rebuilds_budget": 7,
+   "rebuild_rows": 101422,
+   "rebuild_rows_share": 0.203,
+   "rebuild_gpu_s": 146.6,
+   "rebuild_gpu_share": 0.057,
+   "stall_generated": 50913,
+   "stall_generated_share": 0.408,
+   "stall_gpu_s": 1014.2,
+   "effective_gpu_s": 1418.3,
+   "recovered": 7,
+   "not_recovered": 5,
+   "open": 2,
+   "detector": {
+    "progress": 0,
+    "stall": 0,
+    "tool_stoppage": 0,
+    "warmup": 0
+   },
+   "by_task_secondary": {
+    "bn-fit-modify": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8173,
+     "gpu_row_share_s": 75.58891
+    },
+    "build-pov-ray": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 14064,
+     "stall_generated": 3419,
+     "generated": 8083,
+     "gpu_row_share_s": 185.037002
+    },
+    "compile-compcert": {
+     "stalls": 3,
+     "appends": 3,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 7838,
+     "generated": 11724,
+     "gpu_row_share_s": 191.149488
+    },
+    "custom-memory-heap-crash": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 5666,
+     "generated": 10569,
+     "gpu_row_share_s": 176.185764
+    },
+    "fix-ocaml-gc": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 11951,
+     "stall_generated": 8116,
+     "generated": 10329,
+     "gpu_row_share_s": 189.142455
+    },
+    "mailman": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 11427,
+     "stall_generated": 0,
+     "generated": 17010,
+     "gpu_row_share_s": 372.131885
+    },
+    "mteb-retrieve": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 3339,
+     "generated": 4409,
+     "gpu_row_share_s": 53.819225
+    },
+    "path-tracing": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 3,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 51279,
+     "stall_generated": 10618,
+     "generated": 21840,
+     "gpu_row_share_s": 743.671094
+    },
+    "protein-assembly": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 12701,
+     "stall_generated": 6469,
+     "generated": 23276,
+     "gpu_row_share_s": 432.097636
+    },
+    "rstan-to-pystan": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 5448,
+     "generated": 9334,
+     "gpu_row_share_s": 160.191138
+    }
+   },
+   "probe": {
+    "dna-assembly": [
+     0,
+     1,
+     1
+    ],
+    "install-windows-3.11": [
+     0,
+     1,
+     1
+    ]
+   },
+   "sandbox_ops_failed": 0
+  },
+  "K4": {
+   "slots": [
+    "KIa_W_s8101_armK4_a",
+    "KIa_W_s8101_armK4_b"
+   ],
+   "seeds": [
+    8101
+   ],
+   "trials": 10,
+   "attempted": 10,
+   "solved": 7,
+   "invalid": 0,
+   "missing": 0,
+   "missing_trials": [],
+   "invalid_trials": [],
+   "solved_by_seed": {
+    "8101": [
+     7,
+     10
+    ]
+   },
+   "rate": 0.7,
+   "by_task": {
+    "bn-fit-modify": [
+     1,
+     1
+    ],
+    "build-pov-ray": [
+     1,
+     1
+    ],
+    "compile-compcert": [
+     0,
+     1
+    ],
+    "custom-memory-heap-crash": [
+     1,
+     1
+    ],
+    "fix-ocaml-gc": [
+     1,
+     1
+    ],
+    "mailman": [
+     1,
+     1
+    ],
+    "mteb-retrieve": [
+     1,
+     1
+    ],
+    "path-tracing": [
+     0,
+     1
+    ],
+    "protein-assembly": [
+     0,
+     1
+    ],
+    "rstan-to-pystan": [
+     1,
+     1
+    ]
+   },
+   "attributed_gpu_hours": 0.71,
+   "solved_per_attributed_gpu_hour": 9.86,
+   "device_hours": 0.964,
+   "solved_per_device_hour": 7.26,
+   "generated": 122003,
+   "prompt_rows": 469094,
+   "counters_final": 10,
+   "stalls": 11,
+   "trials_with_stall": 7,
+   "appends": 11,
+   "rebuilds": 6,
+   "rebuilds_at_stall": 0,
+   "rebuilds_budget": 6,
+   "rebuild_rows": 81494,
+   "rebuild_rows_share": 0.174,
+   "rebuild_gpu_s": 116.2,
+   "rebuild_gpu_share": 0.045,
+   "stall_generated": 50791,
+   "stall_generated_share": 0.416,
+   "stall_gpu_s": 1062.4,
+   "effective_gpu_s": 1377.5,
+   "recovered": 6,
+   "not_recovered": 1,
+   "open": 4,
+   "detector": {
+    "progress": 190,
+    "stall": 11,
+    "tool_stoppage": 1,
+    "warmup": 137
+   },
+   "by_task_secondary": {
+    "bn-fit-modify": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 5909,
+     "generated": 7564,
+     "gpu_row_share_s": 74.20065
+    },
+    "build-pov-ray": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 13986,
+     "stall_generated": 2760,
+     "generated": 11937,
+     "gpu_row_share_s": 268.044022
+    },
+    "compile-compcert": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 6754,
+     "generated": 9091,
+     "gpu_row_share_s": 147.336501
+    },
+    "custom-memory-heap-crash": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8365,
+     "gpu_row_share_s": 129.110128
+    },
+    "fix-ocaml-gc": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 13622,
+     "stall_generated": 4143,
+     "generated": 9959,
+     "gpu_row_share_s": 251.036261
+    },
+    "mailman": {
+     "stalls": 1,
+     "appends": 1,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 11641,
+     "stall_generated": 5610,
+     "generated": 18621,
+     "gpu_row_share_s": 398.08193
+    },
+    "mteb-retrieve": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 4859,
+     "gpu_row_share_s": 56.687021
+    },
+    "path-tracing": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 2,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 27902,
+     "stall_generated": 18488,
+     "generated": 23322,
+     "gpu_row_share_s": 736.853873
+    },
+    "protein-assembly": {
+     "stalls": 2,
+     "appends": 2,
+     "rebuilds": 1,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 14343,
+     "stall_generated": 7127,
+     "generated": 19890,
+     "gpu_row_share_s": 370.421583
+    },
+    "rstan-to-pystan": {
+     "stalls": 0,
+     "appends": 0,
+     "rebuilds": 0,
+     "rebuilds_stall": 0,
+     "rebuild_rows": 0,
+     "stall_generated": 0,
+     "generated": 8395,
+     "gpu_row_share_s": 124.309194
+    }
+   },
+   "probe": {
+    "dna-assembly": [
+     0,
+     1,
+     1
+    ],
+    "install-windows-3.11": [
+     0,
+     1,
+     1
+    ]
+   },
+   "sandbox_ops_failed": 0
+  }
+ },
+ "primary": [
+  {
+   "comparison": "K1 vs K3",
+   "verdict": "not complete (three seeds of both arms are needed)"
+  },
+  {
+   "comparison": "K3 vs K4",
+   "verdict": "not complete (three seeds of both arms are needed)"
+  },
+  {
+   "comparison": "K3 vs K4L",
+   "verdict": "not complete (three seeds of both arms are needed)"
+  }
+ ],
+ "pattern_hits": [
+  {
+   "slot": "KIa_W_s8101_armK3_a",
+   "arm": "K3",
+   "seed": 8101,
+   "task": "mailman",
+   "pattern": "root_tests",
+   "matches": 3,
+   "line_class": "filter string in the agent's own command (grep -v \"/tests/\" over an installed package's directories); one command, recorded three times",
+   "ruling": "not contamination",
+   "ruled_by": "coordinator's criterion of 2026-12-29, applied by the lane"
+  }
+ ],
+ "turn_account": {
+  "K1:8101": {
+   "turns_generated": 422,
+   "turns_with_verdict": 408,
+   "verdict_gap": 14,
+   "gap_cut_final_generation": 5,
+   "gap_final_answer": 6,
+   "gap_cut_at_output_limit": 3,
+   "gap_other": 0,
+   "sessions": 12,
+   "known": 12
+  },
+  "K3:8101": {
+   "turns_generated": 409,
+   "turns_with_verdict": 393,
+   "verdict_gap": 16,
+   "gap_cut_final_generation": 4,
+   "gap_final_answer": 8,
+   "gap_cut_at_output_limit": 4,
+   "gap_other": 0,
+   "sessions": 12,
+   "known": 12
+  },
+  "K4:8101": {
+   "turns_generated": 411,
+   "turns_with_verdict": 397,
+   "verdict_gap": 14,
+   "gap_cut_final_generation": 5,
+   "gap_final_answer": 7,
+   "gap_cut_at_output_limit": 2,
+   "gap_other": 0,
+   "sessions": 12,
+   "known": 12
+  }
+ }
+}

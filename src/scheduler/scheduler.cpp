@@ -772,6 +772,8 @@ std::vector<LiveCtx> Scheduler::live() {
             if (c.job) {
                 l.generated = (int) c.job->r.tokens.size();
                 l.max_tokens = c.job->p.max_tokens;
+                const auto & gt = c.job->r.tokens;
+                if (!gt.empty()) l.tail = eng_.detokenize(std::vector<Token>(gt.end() - std::min<size_t>(gt.size(), 80), gt.end()), true);
                 l.job_age_s = std::chrono::duration<double>(now - c.job->t_submit).count();
             } else {
                 l.idle_s = std::chrono::duration<double>(now - c.idle_since).count();

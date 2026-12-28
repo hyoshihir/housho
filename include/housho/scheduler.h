@@ -165,6 +165,7 @@ struct LiveCtx {
     bool   has_job = false, admitted = false, decoding = false, paused = false;
     bool   mem_wait = false, mem_deferred = false, seated = true, parked = false, prefix_wait = false;
     int    tier = 2;                 // agent tier: 0 running, 1 ready, 2 blocked/idle, 3 dormant (as the scheduler numbers it)
+    std::string tail;                // the last tokens the job generated, as text (special tokens included)
     double job_age_s = 0;            // since the job was submitted (0: no job)
     double idle_s = 0;               // since its last job ended
 };

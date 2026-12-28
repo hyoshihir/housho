@@ -27,6 +27,8 @@ canvas{width:100%;height:150px;display:block}
 table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--mut);font-weight:600}
 td.n{text-align:right}.bar{display:inline-block;width:90px;height:7px;background:var(--free);border-radius:4px;vertical-align:middle;overflow:hidden}.bar u{display:block;height:100%;background:var(--pre)}
 .tag{padding:1px 7px;border-radius:9px;font-size:11.5px;color:#101418}.t-pre{background:var(--pre)}.t-dec{background:var(--dec)}.t-que{background:var(--que)}.t-wait{background:var(--wait)}.t-pfx{background:var(--pfx)}.t-idle{background:#7d8da3}
+.st{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:10px}.sc{background:#10161d;border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-height:70px}.sc b{font-size:12px;color:var(--mut);font-weight:600;display:block;margin-bottom:4px}
+.sc p{margin:0;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;color:#cfe8d8}.sc p em{font-style:normal;color:#e6d35a}.sc p mark{background:#37c47a;color:#08140d;border-radius:2px;padding:0 1px}
 </style></head><body>
 <header><h1>housho live</h1><span id="sub">接続中…</span><span id="err"></span></header>
 <main>
@@ -35,6 +37,7 @@ td.n{text-align:right}.bar{display:inline-block;width:90px;height:7px;background
 <div class="legend"><span><s style="background:var(--pre)"></s>プリフィル(明るさ=進み具合)</span><span><s style="background:var(--dec)"></s>デコード(生成中)</span><span><s style="background:var(--que)"></s>順番待ち</span><span><s style="background:var(--wait)"></s>メモリ待ち</span><span><s style="background:var(--pfx)"></s>共通プレフィックス待ち</span><span><s style="background:var(--idle)"></s>保持(ジョブなし)</span><span><s style="background:var(--free)"></s>空き</span></div></div>
 <div class="two"><div class="panel"><h2>トークン/秒(過去2分)</h2><canvas id="cv1" width="700" height="150"></canvas></div>
 <div class="panel"><h2>最初のトークンまで(TTFT)の分布</h2><canvas id="cv2" width="700" height="150"></canvas></div></div>
+<div class="panel"><h2>いまデコードされているトークン(各コンテキストの直近80トークン)</h2><div id="streams"></div></div>
 <div class="panel"><h2>動いているコンテキスト</h2><table><thead><tr><th>seq</th><th>状態</th><th>持ち主</th><th class=n>評価済み</th><th class=n>残り</th><th>進み</th><th class=n>生成</th><th class=n>経過</th></tr></thead><tbody id="rows"></tbody></table></div>
 </main>
 <script>
@@ -81,6 +84,11 @@ async function tick(){
   const act=L.contexts.filter(c=>c.job).sort((a,b)=>b.job_age_s-a.job_age_s).slice(0,40);
   $('rows').innerHTML=act.map(c=>{const tot=c.evaluated+c.pending,p=c.k==='pre'&&tot?100*c.evaluated/tot:(c.k==='dec'?100:0);
    return `<tr><td>${c.seq}</td><td><span class="tag t-${c.k}">${NAME[c.k]}</span></td><td>${owner(c)}</td><td class=n>${fmt(c.evaluated)}</td><td class=n>${c.k==='dec'?'-':fmt(c.pending)}</td><td><span class="bar"><u style="width:${p}%"></u></span></td><td class=n>${c.generated}</td><td class=n>${c.job_age_s.toFixed(1)} s</td></tr>`}).join('')||'<tr><td colspan=8 style="color:var(--mut)">いま動いているジョブはありません</td></tr>';
+  const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const dec=L.contexts.filter(c=>c.job&&c.tail).sort((a,b)=>b.generated-a.generated).slice(0,24);
+  $('streams').className='st';$('streams').innerHTML=dec.map(c=>{const raw=c.tail,cut=Math.max(0,raw.length-12);
+   const s=esc(raw.slice(0,cut)).replace(/(&lt;\|[^|]*?\|&gt;)/g,'<em>$1</em>')+'<mark>'+esc(raw.slice(cut))+'</mark>';
+   return `<div class="sc"><b>seq ${c.seq} ・ ${owner(c)} ・ 生成 ${c.generated} トークン</b><p>${s}</p></div>`}).join('')||'<div style="color:var(--mut)">いま生成中のコンテキストはありません</div>';
   spark($('cv1'),[hist.map(h=>h[0]),hist.map(h=>h[1])],['#37c47a','#f0a030'],Math.max(100,...hist.map(h=>Math.max(h[0],h[1]))));
   const e=S.wait_hist_edges_s||[],lab=['<'+e[0].toFixed(2)].concat(e.map(x=>x<1?x.toFixed(2):x<10?x.toFixed(1):Math.round(x)+''));
   bars($('cv2'),S.ttft_hist||[],lab);

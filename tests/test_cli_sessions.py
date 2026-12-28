@@ -133,20 +133,42 @@ def test_compact():
     assert H.compact(msgs[:4], 6000) == msgs[:4]
 
 
+def test_streaming_and_tool_output():
+    import io, contextlib
+    events = [("thinking", "考え"), ("thinking", "中"), ("text", "実行します"), ("done", {"role": "assistant", "content": "実行します", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"echo one; echo two\"}"}}]})]
+    final = [("text", "完了"), ("done", {"role": "assistant", "content": "完了"})]
+    seq = [events, final]
+    H.chat_stream = lambda url, body, timeout=600: iter(seq.pop(0))
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["HOUSHO_HOME"] = os.path.join(tmp, "hh"); H.SESS_DIR = os.path.join(tmp, "hh", "sessions")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = H.main(["-p", "--dangerously-skip-permissions", "--cwd", tmp, "--url", "x", "やって"])
+        assert rc == 0 and "実行します" in out.getvalue() and "完了" in out.getvalue()
+        e = err.getvalue()
+        assert "考え中" in e and "▶ bash" in e and "echo one; echo two" in e and "│ one" in e and "│ two" in e and "exit 0" in e
+        seq[:] = [[("thinking", "t"), ("done", {"role": "assistant", "content": "x"})]]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            H.main(["-p", "--output-format", "stream-json", "--cwd", tmp, "--url", "x", "a"])
+        kinds = [json.loads(l)["type"] for l in out.getvalue().splitlines()]
+        assert kinds == ["thinking", "result"]
+
+
 def test_resume_flow(monkeypatch=None):
     with tempfile.TemporaryDirectory() as tmp:
         make_home(tmp)
         os.environ["HOUSHO_HOME"] = os.path.join(tmp, "hh"); H.SESS_DIR = os.path.join(tmp, "hh", "sessions")
         seen = []
         H.chat = lambda url, body, timeout=600: (seen.append(body), {"choices": [{"message": {"role": "assistant", "content": "了解"}}]})[1]
-        assert H.main(["-r", "codex:bbbb2222", "-p", "続けて", "--cwd", tmp, "--url", "x"]) == 0
+        assert H.main(["-r", "codex:bbbb2222", "-p", "続けて", "--cwd", tmp, "--url", "x", "--no-stream"]) == 0
         msgs = seen[0]["messages"]
         assert msgs[0]["role"] == "system" and "別のエージェント(codex)" in msgs[1]["content"] and msgs[-1]["content"] == "続けて"
         sid = seen[0]["session_id"]
-        assert H.main(["-c", "-p", "もう一回", "--cwd", tmp, "--url", "x"]) == 0
+        assert H.main(["-c", "-p", "もう一回", "--cwd", tmp, "--url", "x", "--no-stream"]) == 0
         assert seen[1]["session_id"] == sid and len(seen[1]["messages"]) > len(msgs)                  # -c continues our own copy
-        assert H.main(["-r", sid[:6], "-p", "また", "--cwd", tmp, "--url", "x"]) == 0 and seen[2]["session_id"] == sid
-        assert H.main(["-r", "nonexistent-id", "-p", "x", "--cwd", tmp, "--url", "x"]) == 1
+        assert H.main(["-r", sid[:6], "-p", "また", "--cwd", tmp, "--url", "x", "--no-stream"]) == 0 and seen[2]["session_id"] == sid
+        assert H.main(["-r", "nonexistent-id", "-p", "x", "--cwd", tmp, "--url", "x", "--no-stream"]) == 1
 
 
 if __name__ == "__main__":

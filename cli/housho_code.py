@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import uuid
@@ -63,10 +64,31 @@ class Tools:
     def __init__(self, cwd: str, skills: dict | None = None):
         self.cwd, self.skills = cwd, skills or {}
 
+    emit = None
+
+    def _spawn(self, cmd, shell: bool, timeout: int):
+        """Run, merge stderr into stdout, pass each line to self.emit as it arrives. -> (output, returncode | "timeout")."""
+        p = subprocess.Popen(cmd, shell=shell, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+        timed_out = []
+        timer = threading.Timer(timeout, lambda: (timed_out.append(1), p.kill()))
+        timer.start()
+        out = []
+        try:
+            for line in p.stdout:
+                out.append(line)
+                if self.emit:
+                    self.emit(line)
+            p.wait()
+        finally:
+            timer.cancel()
+        return "".join(out), ("timeout" if timed_out else p.returncode)
+
     def _p(self, path: str) -> str:
         return path if os.path.isabs(path) else os.path.join(self.cwd, path)
 
-    def run(self, name: str, a: dict) -> str:
+    def run(self, name: str, a: dict, emit=None) -> str:
+        """`emit(line)` receives the output of a command while it runs (bash, escalate)."""
+        self.emit = emit
         try:
             return getattr(self, "t_" + name)(**a)
         except TypeError as e:
@@ -75,14 +97,10 @@ class Tools:
             return f"error: {type(e).__name__}: {e}"
 
     def t_bash(self, command: str, timeout: int = 120) -> str:
-        try:
-            r = subprocess.run(command, shell=True, cwd=self.cwd, capture_output=True, text=True, timeout=timeout, errors="replace")
-        except subprocess.TimeoutExpired:
-            return f"error: timed out after {timeout} s"
-        out = (r.stdout or "") + (r.stderr or "")
+        out, rc = self._spawn(command, True, timeout)
         if len(out) > 20000:
             out = out[:10000] + f"\n…({len(out) - 20000} chars cut)…\n" + out[-10000:]
-        return f"{out}\n[exit {r.returncode}]"
+        return f"{out}\n[exit {rc}]" if rc != "timeout" else f"{out}\nerror: timed out after {timeout} s"
 
     def t_read(self, path: str, offset: int = 1, limit: int = 2000) -> str:
         with open(self._p(path), encoding="utf-8", errors="replace") as f:
@@ -112,15 +130,15 @@ class Tools:
         """Call agy non-interactively, always with --dangerously-skip-permissions (the user's standing instruction)."""
         cmd = [ESCALATE_CMD, "--dangerously-skip-permissions", "--print", task]
         try:
-            r = subprocess.run(cmd, cwd=self.cwd, capture_output=True, text=True, timeout=ESCALATE_TIMEOUT, errors="replace")
+            out, rc = self._spawn(cmd, False, ESCALATE_TIMEOUT)
         except FileNotFoundError:
             return f"error: {ESCALATE_CMD} is not installed"
-        except subprocess.TimeoutExpired:
+        if rc == "timeout":
             return f"error: {ESCALATE_CMD} did not finish within {ESCALATE_TIMEOUT} s"
-        out = (r.stdout or "").strip() or (r.stderr or "").strip()
+        out = out.strip()
         if len(out) > 12000:
             out = out[:6000] + f"\n…({len(out) - 12000} chars cut)…\n" + out[-6000:]
-        return f"[agy exit {r.returncode}]\n{out}"
+        return f"[agy exit {rc}]\n{out}"
 
     def t_glob(self, pattern: str) -> str:
         hits = sorted(globmod.glob(self._p(pattern), recursive=True), key=lambda x: -os.path.getmtime(x))
@@ -343,6 +361,117 @@ def chat(url: str, body: dict, timeout: int = 600) -> dict:
     return json.load(urllib.request.urlopen(req, timeout=timeout))
 
 
+class UI:
+    """What the person sees while a turn runs. text: the answer (stdout); thinking, tool calls and their live output: stderr
+    (dim), so `-p` keeps stdout clean. mode "json" prints one JSON event per line instead (--output-format stream-json)."""
+    DIM, CYAN, YEL, RED, OFF = "\033[2m", "\033[36m", "\033[33m", "\033[31m", "\033[0m"
+
+    def __init__(self, mode="text", show_thinking=True, color=None):
+        self.mode, self.show_thinking = mode, show_thinking
+        self.color = sys.stderr.isatty() if color is None else color
+        self._in_think = False
+        self._at_line_start = True
+
+    def _c(self, code):
+        return code if self.color else ""
+
+    def event(self, **ev):
+        sys.stdout.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    def think(self, s):
+        if self.mode == "json":
+            return self.event(type="thinking", text=s)
+        if not self.show_thinking:
+            return
+        if not self._in_think:
+            sys.stderr.write(self._c(self.DIM) + "\u2234 ")
+            self._in_think = True
+        sys.stderr.write(s)
+        sys.stderr.flush()
+
+    def _end_think(self):
+        if self._in_think:
+            sys.stderr.write(self._c(self.OFF) + "\n")
+            self._in_think = False
+
+    def text(self, s):
+        if self.mode == "json":
+            return self.event(type="text", text=s)
+        self._end_think()
+        sys.stdout.write(s)
+        sys.stdout.flush()
+        self._at_line_start = s.endswith("\n")
+
+    def end_text(self):
+        if self.mode != "json" and not self._at_line_start:
+            sys.stdout.write("\n")
+            self._at_line_start = True
+
+    def tool_start(self, name, args):
+        if self.mode == "json":
+            return self.event(type="tool_use", name=name, input=args)
+        self._end_think()
+        self.end_text()
+        self._n_out = 0
+        what = args.get("command") if name == "bash" else (args.get("task") if name == "escalate" else json.dumps(args, ensure_ascii=False))
+        sys.stderr.write(f"{self._c(self.CYAN)}\u25b6 {name}{self._c(self.OFF)} {str(what)[:300]}\n")
+        sys.stderr.flush()
+
+    def tool_out(self, line):
+        if self.mode == "json":
+            return self.event(type="tool_output", text=line)
+        self._n_out = getattr(self, "_n_out", 0) + 1
+        if self._n_out > 40:                                  # a long output is not shown in full on the terminal (the model gets it)
+            if self._n_out == 41:
+                sys.stderr.write(f"{self._c(self.DIM)}  \u2502 …(more output not shown)…{self._c(self.OFF)}\n")
+            return
+        sys.stderr.write(f"{self._c(self.DIM)}  \u2502 {line.rstrip()[:240]}{self._c(self.OFF)}\n")
+        sys.stderr.flush()
+
+    def tool_end(self, ok, summary):
+        if self.mode == "json":
+            return self.event(type="tool_result", ok=ok, summary=summary)
+        sys.stderr.write(f"{self._c(self.DIM if ok else self.RED)}  \u2514 {summary}{self._c(self.OFF)}\n")
+        sys.stderr.flush()
+
+
+def chat_stream(url: str, body: dict, timeout: int = 600):
+    """Yield ("thinking"|"text", delta) while the model writes and finally ("done", message) with the whole assistant message
+    (content, tool_calls). Server-sent events of housho-serve: delta.reasoning_content, delta.content, delta.tool_calls."""
+    body = dict(body, stream=True)
+    req = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    content, calls = [], {}
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        for raw in r:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                ch = json.loads(data)["choices"][0]
+            except (ValueError, KeyError, IndexError):
+                continue
+            d = ch.get("delta") or {}
+            if d.get("reasoning_content"):
+                yield "thinking", d["reasoning_content"]
+            if d.get("content"):
+                content.append(d["content"])
+                yield "text", d["content"]
+            for tc in d.get("tool_calls") or []:
+                slot = calls.setdefault(tc.get("index", 0), {"id": tc.get("id"), "type": "function", "function": {"name": "", "arguments": ""}})
+                fn = tc.get("function") or {}
+                slot["id"] = tc.get("id") or slot["id"]
+                slot["function"]["name"] += fn.get("name") or ""
+                slot["function"]["arguments"] += fn.get("arguments") or ""
+    msg = {"role": "assistant", "content": "".join(content)}
+    if calls:
+        msg["tool_calls"] = [calls[k] for k in sorted(calls)]
+    yield "done", msg
+
+
 def system_prompt(cwd: str, skills: dict | None = None) -> str:
     return (f"You are housho-code, a coding agent in the terminal. Working directory: {cwd}. Platform: {sys.platform}. "
             f"Date: {datetime.date.today().isoformat()}.\n"
@@ -394,32 +523,58 @@ def compact(msgs: list, limit: int) -> list:
     return [{"role": "user", "content": S.digest(text)}, {"role": "assistant", "content": "了解。続けます。"}] + msgs[keep:]
 
 
-def run_turn(a, sid: str, msgs: list, tools: Tools, perms: Permissions, meta: dict, quiet: bool, skills: dict | None = None) -> str:
-    """Send until the model answers without a tool call. `msgs` (without the system message) grows in place and is saved."""
+def _summary(name: str, out: str) -> str:
+    first = next((l.strip() for l in out.splitlines() if l.strip()), "")
+    n = len(out.splitlines())
+    if name == "bash":
+        m = re.search(r"\[exit (\S+)\]\s*$", out)
+        return f"exit {m.group(1)}" if m else first[:100]
+    return f"{first[:100]}" + (f"  (+{n - 1} lines)" if n > 1 and name in ("read", "glob", "grep", "escalate") else "")
+
+
+def run_turn(a, sid: str, msgs: list, tools: Tools, perms: Permissions, meta: dict, ui: UI, skills: dict | None = None) -> str:
+    """Send until the model answers without a tool call. `msgs` (without the system message) grows in place and is saved.
+    Streaming (default): thinking, answer and tool calls appear as they are produced, and a command's output while it runs."""
     final = ""
     for _ in range(a.max_turns):
         msgs[:] = compact(msgs, a.ctx_limit)
         body = {"model": "housho", "session_id": sid, "messages": [{"role": "system", "content": system_prompt(a.cwd, skills)}] + msgs,
                 "tools": [x for x in TOOLS if not (a.no_escalate and x["function"]["name"] == "escalate")], "max_tokens": a.max_tokens, "reasoning_effort": a.reasoning}
-        r = chat(a.url, body)
-        msg = r["choices"][0]["message"]
+        if a.no_stream:
+            msg = chat(a.url, body)["choices"][0]["message"]
+            if msg.get("reasoning_content"):
+                ui.think(msg["reasoning_content"])
+            if msg.get("content"):
+                ui.text(msg["content"] + "\n")
+        else:
+            msg = {}
+            for kind, val in chat_stream(a.url, body):
+                if kind == "thinking":
+                    ui.think(val)
+                elif kind == "text":
+                    ui.text(val)
+                else:
+                    msg = val
+            ui.end_text()
         text = msg.get("content") or ""
         calls = parse_calls(msg)
         entry = {"role": "assistant", "content": text}
         if msg.get("tool_calls"):
             entry["tool_calls"] = [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["args"], ensure_ascii=False)}} for c in calls]
         msgs.append(entry)
-        if text and not quiet:
-            print(text)
         final = text or final
         if not calls:
             save(sid, meta, msgs)
             return final
         for c in calls:
             ok, why = perms.check(c["name"], c["args"])
-            if not quiet:
-                sys.stderr.write(f"\033[2m· {c['name']} {json.dumps(c['args'], ensure_ascii=False)[:120]}{'' if ok else '  [denied]'}\033[0m\n")
-            out = tools.run(c["name"], c["args"]) if ok else f"error: {why}"
+            ui.tool_start(c["name"], c["args"])
+            if ok:
+                out = tools.run(c["name"], c["args"], ui.tool_out if c["name"] in ("bash", "escalate") else None)
+                ui.tool_end(not out.startswith("error"), _summary(c["name"], out))
+            else:
+                out = f"error: {why}"
+                ui.tool_end(False, f"denied: {why}")
             msgs.append({"role": "tool", "tool_call_id": c["id"], "content": out})
         save(sid, meta, msgs)
     return final + "\n(stopped: --max-turns reached)"
@@ -437,7 +592,9 @@ def main(argv=None) -> int:
     ap.add_argument("--dangerously-skip-permissions", action="store_true", help="never ask before running a tool")
     ap.add_argument("--permission-mode", choices=["default", "acceptEdits", "plan", "bypassPermissions"], default="default")
     ap.add_argument("--allowedTools", "--allowed-tools", dest="allowed", default="", help="comma separated, e.g. 'bash(git status:*),write'")
-    ap.add_argument("--output-format", choices=["text", "json"], default="text")
+    ap.add_argument("--output-format", choices=["text", "json", "stream-json"], default="text", help="json: one result object at the end; stream-json: one event per line while it runs")
+    ap.add_argument("--no-stream", action="store_true", help="wait for each whole reply instead of showing it as it is written")
+    ap.add_argument("--hide-thinking", action="store_true", help="do not show the model's thinking")
     ap.add_argument("--url", default=os.environ.get("HOUSHO_URL", "http://127.0.0.1:8400"))
     ap.add_argument("--cwd", default=os.getcwd())
     ap.add_argument("--max-turns", type=int, default=40)
@@ -505,15 +662,20 @@ def main(argv=None) -> int:
         print("no prompt", file=sys.stderr)
         return 2
 
-    quiet = a.print_mode and a.output_format == "json"
+    ui = UI("json" if a.output_format == "stream-json" else "text", not a.hide_thinking and a.output_format != "json")
+    if a.output_format == "json":
+        ui = UI("quiet", False)
+        ui.text = ui.end_text = ui.tool_start = ui.tool_out = ui.tool_end = lambda *x, **k: None
     final = ""
     try:
         if first:
             msgs.append({"role": "user", "content": first})
-            final = run_turn(a, sid, msgs, tools, perms, meta, quiet or a.print_mode and not interactive and False, skills)
+            final = run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
         if a.print_mode:
             if a.output_format == "json":
                 print(json.dumps({"session_id": sid, "result": final}, ensure_ascii=False))
+            elif a.output_format == "stream-json":
+                ui.event(type="result", session_id=sid, result=final)
             return 0
         while interactive:
             sys.stderr.write("\n\033[36m> \033[0m")
@@ -522,7 +684,7 @@ def main(argv=None) -> int:
                 break
             if line.strip():
                 msgs.append({"role": "user", "content": line.strip()})
-                run_turn(a, sid, msgs, tools, perms, meta, False, skills)
+                run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
     except KeyboardInterrupt:
         pass
     except urllib.error.URLError as e:

@@ -31,6 +31,15 @@ The server's `--ctx-per-seq` bounds the conversation. Muse Glimmer supports 1,04
 During a run `--ctx-limit` (default 900,000, `$HOUSHO_CTX_LIMIT`) makes the oldest part a digest in the same way; set it to the
 server's `--ctx-per-seq` minus ~10,000 (16,384 server: 6,000).
 
+## Streaming
+
+Replies are streamed (server-sent events of housho-serve): the model's **thinking** appears dimmed with a `∴` as it is written,
+the answer follows on stdout, and every tool call is shown (`▶ bash <command>`) with the command's **output line by line while it
+runs** (`│ …`, at most 40 lines on screen; the model gets all of it) and a closing line (`└ exit 0`). Thinking, tool calls and output go
+to stderr, so `-p` keeps stdout clean. `--hide-thinking` hides the thinking, `--no-stream` waits for whole replies.
+`--output-format stream-json` prints one JSON event per line instead (`thinking`, `text`, `tool_use`, `tool_output`, `tool_result`,
+`result`) for programs; `--output-format json` prints only the final `{"session_id", "result"}`.
+
 ## Escalation to agy
 
 housho-code offers an `escalate` tool: when the model has tried and cannot solve the task, it hands a self-contained task to

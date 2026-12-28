@@ -153,3 +153,19 @@ if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
             f(); print("ok", n)
+
+
+def test_skills():
+    import importlib.util, os, tempfile
+    spec = importlib.util.spec_from_file_location("hc", "cli/housho_code.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "demo-skill"))
+    open(os.path.join(d, "demo-skill", "SKILL.md"), "w").write(
+        "---\nname: demo-skill\ndescription: Demo skill for tests.\n---\n\n# Demo\nFollow these steps.\n")
+    open(os.path.join(d, "demo-skill", "notes.md"), "w").write("extra")
+    sk = m.load_skills([d])
+    assert sk["demo-skill"][1].startswith("Demo skill")
+    out = m.Tools("/tmp", sk).run("skill", {"name": "DEMO-SKILL"})
+    assert out.startswith("# Demo") and "notes.md" in out
+    assert "demo-skill" in m.skills_index(sk)
+    assert m.Permissions("plan", [], False).check("skill", {})[0]

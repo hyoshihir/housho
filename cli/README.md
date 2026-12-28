@@ -58,3 +58,12 @@ global-attention K/V, about 14 GB), `HOUSHO_MUSE_KV_REF_CTX=32768` (size the win
 and **no host tier** (`HOUSHO_KV_HOST_GIB` unset: with one the server reports free room as the smaller pool and refuses prompts over ~53k).
 Since a72fb2a the sliding-window pool is no longer asked to hold the whole prompt. Measured: a 77k-token prompt, 157 s
 prefill (~490 tokens/s: attention grows with the length), the next turn 3 s from the cache, a question about the middle answered correctly.
+
+
+## Claude Code skills
+
+`housho-code` loads Claude Code's skill library by default: `~/.claude/skills/*/SKILL.md` plus every
+`skills/` directory under `~/.claude/plugins/`. The system prompt carries a compact index (name + one-line
+description), and the model loads a skill's full instructions with the read-only `skill` tool (allowed even in
+plan mode) before starting work that matches it. `--no-skills` disables this, `--skills-dir DIR` (repeatable)
+and `HOUSHO_SKILLS_DIRS` add directories; the first directory containing a skill wins.

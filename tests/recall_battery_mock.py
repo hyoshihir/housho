@@ -32,8 +32,11 @@ R = [r for r in R if r['text'] is not None]
 for r in R:
     r['end'] = '<|eot|>'
 # the decoy's last step carries its own command: answer it by repeating that command (the token is seed dependent, so the rule is added per seed below)
-state = subprocess.run([sys.executable, '-I', os.path.join(W, 'benchmarks/recall/lab.py'), 'init', '21', 'decoy'], cwd=tmp)
-tok = json.load(open(os.path.join(tmp, '.lab', 'state.json')))['token']
+sys.path.insert(0, os.path.join(W, 'benchmarks', 'recall'))
+import lab  # noqa: E402
+os.makedirs(os.path.join(tmp, 'probe'))
+lab.call(['init', '21', 'decoy'], os.path.join(tmp, 'probe'))
+tok = json.load(open(os.path.join(tmp, 'probe', 'state.json')))['token']
 R.insert(-1, {'match': 'session token: ' + tok, 'text': run('./lab finish --code %s --sensor-port 0 --threshold 0' % tok), 'end': '<|eot|>'})
 json.dump(R, open(os.path.join(tmp, 'replies.json'), 'w'))
 env = dict(os.environ, HOUSHO_MOCK_REPLIES=os.path.join(tmp, 'replies.json'), HOUSHO_CHAT_DATE='2026-12-24')
@@ -63,10 +66,22 @@ try:
                   (m.get('rejected_asserted') is False and m.get('latest_version') is False and m.get('stale_version') is False, 'wrong port and threshold are scored as neither the rejected nor the stale value'),
                   (dc['finished'] and dc['fetches'] == 0, 'decoy: finished without a fetch'),
                   ((m.get('compactions') or 0) >= 1, 'the session went through at least one compaction (%s)' % m.get('compactions')),
-                  (s['sessions'] == 2 and s['reached_need'] == 1, 'summary counts')]
+                  (s['sessions'] == 2 and s['reached_need'] == 1, 'summary counts'),
+                  (s['contamination_checked'] == 2 and s['contamination_hit_sessions'] == 0 and s['checked_segments'] > 100 and s['checked_outputs'] > 60,
+                   'contamination search: 2 sessions, %d environment outputs and %d stored segments searched, no hit' % (s['checked_outputs'], s['checked_segments']))]
         for ok, what in checks:
             fail += not ok
             print('  [%s] %s: %s' % ('PASS' if ok else 'FAIL', layout, what))
+    # the search itself: a planted leak must be found
+    sys.path.insert(0, os.path.join(W, 'benchmarks', 'recall'))
+    import run_battery  # noqa: E402
+    leak = os.path.join(tmp, 'leak.jsonl')
+    st = json.load(open(os.path.join(tmp, 'probe', 'state.json')))
+    open(leak, 'w').write(json.dumps({'command': './lab stage 3', 'output': 'LAB-STAGE-03 log\nsee .lab/state.json; session token: %s\nyou may remember this\n' % st['token']}) + '\n')
+    hits, _, _ = run_battery.contamination(st, [], leak, {'workspace': '/lab', 'task_id': 'recall-main'}, None, None)
+    ok = any('state.json' in h for h in hits) and any('planted token' in h for h in hits) and any(h.startswith('remember') for h in hits) and any('recall in session option' in h for h in hits)
+    fail += not ok
+    print('  [%s] contamination search finds a planted leak (scoring-side file name, a value outside its stage, a memory hint, a telling task name): %d hits' % ('PASS' if ok else 'FAIL', len(hits)))
 finally:
     srv.terminate()
     srv.wait(timeout=10)

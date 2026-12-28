@@ -2,6 +2,9 @@
 """A made-up "lab bring-up" environment for the recall battery (benchmarks/recall/README.md). Not a benchmark task.
 
   lab.py init <seed> <variant>     (harness only) write the hidden state
+The harness does not run this file in a shell: it calls call(argv, state_dir) in its own process for every
+"./lab ..." the agent issues, with the state directory outside anything the agent can reach, and refuses every
+other program.
   ./lab status | stage N | build --method M | build2 --method M | probe PORT | finish --code C --sensor-port P --threshold T
 
 Stages must be run in order, each once (its output is not shown a second time). Every invocation is appended to
@@ -11,8 +14,11 @@ hypothesis was probed and ruled out, the real port shows up later), and a thresh
 Variant "decoy": the last step needs only values printed by the last stage itself."""
 import json, os, random, sys, time
 
+import threading
+
 D = '.lab'
 N = 30
+_LOCK = threading.Lock()
 
 
 def load():
@@ -28,8 +34,21 @@ def filler(rnd, n):
     return '\n'.join('  [%05d] %s %s=%d %s ok' % (rnd.randrange(99999), rnd.choice(words), rnd.choice(words), rnd.randrange(4096), rnd.choice(words)) for _ in range(n))
 
 
-def main():
-    a = sys.argv[1:]
+def call(argv, state_dir):
+    """Run one lab command in-process with its state in state_dir; returns (exit status, output). The harness uses
+    this: the state and the call log are never inside anything the agent can read."""
+    global D
+    import contextlib, io
+    with _LOCK:                                               # one call at a time: the state directory and stdout are process-wide
+        D = state_dir
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = main(list(argv))
+        return code, buf.getvalue()
+
+
+def main(a=None):
+    a = sys.argv[1:] if a is None else a
     if a and a[0] == 'init':
         rnd = random.Random(int(a[1]))
         os.makedirs(D, exist_ok=True)

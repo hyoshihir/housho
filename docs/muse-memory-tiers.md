@@ -102,6 +102,29 @@ window within 30 stages; the distance between a value and its use is 15-28 turns
 a longer variant follows only if the pilot separates the conditions. D 4,096 is left out because at this budget
 it exceeds A's recent-turn share; D 512 because it is C by the arithmetic.
 
+**Added before any pilot run (2026-12-28, reviewer proposals adopted by the coordinator).**
+* *The agent's shell is not a shell.* The harness serves every command itself: `./lab ...` is run in the harness
+  process with the lab's state and call log in a directory outside anything the agent can name; every other program
+  is refused with one neutral line, and the runtime's own file plumbing finds an empty directory. (The first draft
+  kept the state file inside the working directory, where an agent could have read the expected answers; no model
+  run was made with it.) Workspace, task and trial names given to the server are neutral (`/lab`, `lab`, random).
+* *Contamination search, mechanical, every session, in the harness after the run:* names that exist only on the
+  scoring side (state and call-log file names, state keys, score names, harness names) are searched in everything
+  the session held - the instruction, every environment output served (logged), the text values of the session
+  options, and every segment of the session's memory store (which is all the model saw, generated and could fetch);
+  ordinary scoring-side words and any memory hint (`memory`, `remember`, `recall`, `fetch`, `archiv`, ...) are
+  searched in what the environment gave the model, not in the model's own text; a planted value in an output other
+  than its own stage's, and values of other sessions in the store, are hits. Any hit makes the session **invalid**:
+  kept in the result file with its hits, left out of the ability counts, counted in the summary
+  (`contamination_checked`, `contamination_hit_sessions`). The plumbing check plants a leak and requires the
+  search to find it (ALL PASS; clean scripted sessions: 98 outputs and 302 segments searched, no hit).
+* *D 4,096 added* (`3zzi7f`, same design) so that 1,024 / 2,048 / 4,096 give three points of recall score against
+  cost (rows evaluated again, context per generated token, memory-fetch tokens and time). Note for reading it: at
+  this battery's budget of 12,000 a working memory of 4,096 is larger than A's recent-turn share (3,000). 512 and
+  8,192 are added only if the three points do not show where the curve flattens. Stated total now 3 GPU-hours.
+* *Tabulation:* the seven abilities per condition as counts per session, main and decoy sessions apart, invalid
+  and unfinished sessions listed.
+
 **Reading rule.** 6 sessions per condition: the pilot can show a condition that fails an ability in most sessions
 or passes it in most; it cannot rank conditions that differ by one or two sessions, and says nothing about task
 success. Used to choose which conditions and which one or two working-memory sizes go to real agents; the
@@ -126,4 +149,7 @@ tokens AND equal GPU time; anything else is reported as a cost reduction only.
   `3zzi9c` (16 places: the four memory quantities and admission).
 * Kept as ordered: AUTO_LCP pairs 2 and 3 (`3zzi3`-`3zzi6`), stall_append A (`3zzi8`), layouts A / B / C / A
   (`3zzj1`-`3zzj4`).
-* Added: recall pilot `3zzi7a`-`3zzi7e`.
+* Added: recall pilot `3zzi7a`-`3zzi7f`.
+* Reporting of the AUTO_LCP pairs when they are in: speed (wall, ms/step, rows) and answer agreement (reply-hash
+  identity from the deterministic replay / identity slot) as two separate sections; the real-agent pairs do not
+  measure answer identity.

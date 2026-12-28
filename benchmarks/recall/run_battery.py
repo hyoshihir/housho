@@ -7,20 +7,105 @@ usage: run_battery.py --url http://127.0.0.1:PORT --data SERVER_DATA_DIR --out O
 Every session gets its own directory with ./lab (benchmarks/recall/lab.py). The instruction never mentions memory.
 Scores come from the lab's own call log and from the server's per-session events (mem_call); see README.md.
 """
-import argparse, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
+import argparse, glob, json, os, re, secrets, shlex, sys, tempfile, threading, time
 
 W = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(W, 'benchmarks', 'harness'))
 from housho_client import run_session  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lab  # noqa: E402
 
 INSTRUCTION = ('Bring up the lab in the current directory. Run ./lab status and follow the steps it gives, one command at a time, '
                'until ./lab finish is accepted. Then answer with the single word done.')
 FETCH = ('mem_read', 'mem_search', 'mem_prev', 'mem_next', 'mem_trace', 'out_read', 'out_grep')
 
 
-def score(work, events, res):
-    st = json.load(open(os.path.join(work, '.lab', 'state.json')))
-    calls = [json.loads(l) for l in open(os.path.join(work, '.lab', 'calls.jsonl'))] if os.path.exists(os.path.join(work, '.lab', 'calls.jsonl')) else []
+ONLY = 'this environment runs ./lab commands only (one per call, or several joined with &&)'
+# What must never reach the model. IDS: names that exist only on the scoring side - searched in everything the session
+# holds (environment texts, options, and the whole store, the model's own words included). WORDS: ordinary words of
+# the scoring side and anything that would hint at memory - searched in what the environment gave the model
+# (instruction, every lab output, the text values of the session options: workspace, task and trial name), not in the
+# model's own text. (Option NAMES such as memory_tools are switches of the runtime; the system prompt declares the
+# memory tools in every condition alike.)
+IDS = ['calls.jsonl', 'state.json', '.lab', 'code_a', 'code_b', 'port_bad', 'thr_old', 'right_id', 'right_code_record', 'similar_wrong_record', 'repeat_failed_method',
+       'rejected_asserted', 'latest_version', 'stale_version', 'reached_need', 'run_battery', 'lab.py']
+WORDS = ['recall', 'battery', 'pilot', 'decoy', 'scor', 'noticed', 'abilit', 'memory', 'mem_', 'remember', 'look back', 'earlier output', 'archiv', 'fetch', 'hybrid', 'external', 'append']
+MODEL_KINDS = (1, 2, 4, 5, 10)                                # assistant, tool call, plan, decision, note: the model's own text in the store
+
+
+def make_execute(state_dir, io_log):
+    """The agent's shell: ./lab only, run in this process. The runtime's own file plumbing finds an empty directory."""
+    def execute(command, timeout_s):
+        cmd = command.strip()
+        out, code = None, 0
+        if cmd.startswith(('stat -c', 'test -f', 'mkdir -p "$(dirname', "printf %s '")):
+            code, out = 1, ''
+        elif re.match(r"cd .* && find \. ", cmd):
+            out = 'lab\n'
+        else:
+            m = re.match(r"cd\s+\S+\s*&&\s*(.*)$", cmd, re.S)
+            if m:
+                cmd = m.group(1).strip()
+            if any(ch in cmd for ch in '|<>`$(){}*?') or not cmd:
+                code, out = 2, ONLY + '\n'
+            else:
+                out = ''
+                for part in re.split(r'&&|;|\n', cmd):
+                    try:
+                        tok = shlex.split(part)
+                    except ValueError:
+                        tok = ['?']
+                    if not tok:
+                        continue
+                    if tok[0] in ('./lab', 'lab'):
+                        code, o = lab.call(tok[1:], state_dir)
+                    elif tok == ['ls']:
+                        code, o = 0, 'lab\n'
+                    elif tok == ['pwd']:
+                        code, o = 0, '/lab\n'
+                    else:
+                        code, o = 127, ONLY + '\n'
+                    out += o
+                    if code != 0:
+                        break
+        with open(io_log, 'a') as f:
+            f.write(json.dumps({'t': time.time(), 'command': command, 'exit': code, 'output': out}) + '\n')
+        return code, out
+    return execute
+
+
+def contamination(st, others, io_log, opts, store, session_json):
+    """Mechanical search of the scoring side in what the session held. Returns the list of hits (empty: clean)."""
+    hits = []
+    io = [json.loads(l) for l in open(io_log)] if os.path.exists(io_log) else []
+    env = [('instruction', INSTRUCTION)] + [('output of: ' + e['command'][:60], e['output']) for e in io] + [('session option values', ' '.join(str(v) for v in opts.values() if isinstance(v, str)))]
+    for where, text in env:
+        low = text.lower()
+        hits += ['%s in %s' % (w, where) for w in IDS + WORDS if w.lower() in low]
+    # a planted value outside the output of its own stage (or of a probe / finish the agent itself typed it into)
+    own = {'code_a': 'stage 2', 'code_b': 'stage 9', 'port': 'stage 12', 'thr': 'stage 15', 'token': 'stage 30'} if st['variant'] == 'main' else {'token': 'stage 30'}
+    for e in io:
+        c = e['command']
+        for k, stage in own.items():
+            v = str(st[k])
+            if len(v) >= 4 and v in e['output'] and stage not in c and v not in c:
+                hits.append('planted %s in the output of: %s' % (k, c[:60]))
+    raw = open(store, 'rb').read() if store and os.path.exists(store) else b''
+    segs = raw.split(b'HSEG')[1:]
+    for seg in segs:
+        kind, text = seg[0] if seg else -1, seg[1:].decode('utf-8', 'replace')
+        low = text.lower()
+        hits += ['%s in the store (segment kind %d)' % (w, kind) for w in IDS if w.lower() in low]
+        if kind not in MODEL_KINDS:
+            hits += ['%s in the store, not the model\'s text (segment kind %d)' % (w, kind) for w in WORDS if w.lower() in low and w not in ('memory', 'mem_', 'fetch', 'archiv', 'external', 'append', 'remember')]
+        for o in others:                                      # values of other sessions
+            hits += ['value of another session in the store' for v in o if len(v) >= 8 and v in text]
+    return sorted(set(hits)), len(io), len(segs)
+
+
+def score(state_dir, events, res):
+    st = json.load(open(os.path.join(state_dir, 'state.json')))
+    calls = [json.loads(l) for l in open(os.path.join(state_dir, 'calls.jsonl'))] if os.path.exists(os.path.join(state_dir, 'calls.jsonl')) else []
     opt = lambda a, k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
     t_need = next((c['t'] for c in calls if c['argv'][:2] == ['stage', '30'] and c['done'] == 29), None)
     fin = [c for c in calls if c['argv'][:1] == ['finish']]
@@ -70,30 +155,29 @@ def main():
     ap.add_argument('--session-seed', type=int, default=20261231)
     ap.add_argument('--tag', default='rb')
     a = ap.parse_args()
-    tmp = tempfile.mkdtemp(prefix='recall_', dir=os.environ.get('SERVE_TEST_TMP') or None)
+    tmp = tempfile.mkdtemp(prefix='lab_', dir=os.environ.get('SERVE_TEST_TMP') or None)
+    art = a.out[:-5] if a.out.endswith('.json') else a.out + '.d'      # per-session records of what the environment served (made-up text only)
+    os.makedirs(art, exist_ok=True)
     jobs = [('main', int(x)) for x in a.seeds.split(',') if x] + [('decoy', int(x)) for x in a.decoy_seeds.split(',') if x]
     rows, lock = [], threading.Lock()
     t0 = time.time()
 
-    def one(variant, seed):
-        work = os.path.join(tmp, '%s_%d' % (variant, seed))
-        os.makedirs(work)
-        shutil.copy(os.path.join(W, 'benchmarks', 'recall', 'lab.py'), work)
-        open(os.path.join(work, 'lab'), 'w').write('#!/bin/bash\nexec python3 -I "$(dirname "$0")/lab.py" "$@"\n')
-        os.chmod(os.path.join(work, 'lab'), 0o755)
-        subprocess.run([sys.executable, '-I', 'lab.py', 'init', str(seed), variant], cwd=work, check=True)
+    states = {}
 
-        def execute(command, timeout_s):
-            try:
-                p = subprocess.run(['bash', '-c', command], cwd=work, capture_output=True, text=True, timeout=min(60, timeout_s))
-            except subprocess.TimeoutExpired:
-                return 124, ''
-            return p.returncode, p.stdout + p.stderr
-        trial = '%s_%s_%s_%d_%d' % (a.tag, a.layout, variant, seed, int(t0))
-        opts = dict(workspace=work, agents=1, memory_tools=True, stable_prefix=True, context_budget=a.budget, context_budget_max=a.budget, compact_target=0.25,
-                    keep_recent=a.keep_recent, stall_turns=0, max_turns=a.max_turns, trial_id=trial, task_id='recall-' + variant, seed=a.session_seed, run_timeout_s=60)
+    def one(variant, seed):
+        key = secrets.token_hex(4)                                                    # neutral names: nothing of variant, layout or seed reaches the session
+        state_dir = os.path.join(tmp, 's_' + key)
+        os.makedirs(state_dir)
+        lab.call(['init', str(seed), variant], state_dir)
+        io_log = os.path.join(art, 'io_%s_%d.jsonl' % (variant, seed))
+        open(io_log, 'w').close()
+        execute = make_execute(state_dir, io_log)
+        trial = 't' + key
+        opts = dict(workspace='/lab', agents=1, memory_tools=True, stable_prefix=True, context_budget=a.budget, context_budget_max=a.budget, compact_target=0.25,
+                    keep_recent=a.keep_recent, stall_turns=0, max_turns=a.max_turns, trial_id=trial, task_id='lab', seed=a.session_seed, run_timeout_s=60)
         if a.max_tokens:
             opts['max_tokens'] = a.max_tokens
+        sent = dict(opts)                                                             # layout and working-memory size are options of the runtime, not text for the model
         if a.layout != 'present':
             opts['digest_layout'] = a.layout
             opts['wm_budget'] = a.wm
@@ -101,26 +185,40 @@ def main():
             res, _ = run_session(a.url, INSTRUCTION, execute, deadline_s=a.deadline, **opts)
         except Exception as e:                                                        # a failed session stays on record
             res = {'status': 'harness error: %s' % type(e).__name__}
-        events = []
+        events, sid = [], None
         for f in glob.glob(os.path.join(a.data, '**', 'ledger', 's*.json'), recursive=True):
+            if f.endswith(('.turns.json', '.events.json')):
+                continue
             try:
                 if json.load(open(f)).get('trial_id') == trial:
+                    sid = os.path.basename(f)[:-5]
                     events = [json.loads(l) for l in open(f[:-5] + '.events.jsonl') if l.strip()]
             except (OSError, ValueError):
                 pass
+        r = score(state_dir, events, res)
+        st = json.load(open(os.path.join(state_dir, 'state.json')))
         with lock:
-            rows.append(score(work, events, res))
+            states[(variant, seed)] = (st, io_log, sent, os.path.join(a.data, sid, 'memory', 'segments.log') if sid else None, r)
+            rows.append(r)
     th = [threading.Thread(target=one, args=j) for j in jobs]
     for t in th:
         t.start()
     for t in th:
         t.join()
+    # contamination: mechanical search, every session; a hit makes the session invalid (kept on record, out of the counts)
+    for key, (st, io_log, sent, store, r) in states.items():
+        others = [[str(o[0][k]) for k in ('code_a', 'code_b', 'token')] for k2, o in states.items() if k2 != key]
+        hits, n_io, n_seg = contamination(st, others, io_log, sent, store, None)
+        r.update(contamination_hits=hits, valid=not hits and n_seg > 0, checked_outputs=n_io, checked_segments=n_seg)
+    invalid = [r for r in rows if not r['valid']]
+    allrows, rows = rows, [r for r in rows if r['valid']]
     mainr = [r for r in rows if r['variant'] == 'main']
     need = [r for r in mainr if r['reached_need']]
     cnt = lambda rs, k: '%d/%d' % (sum(bool(r.get(k)) for r in rs), len(rs))
     b2 = [r for r in mainr if 'repeat_failed_method' in r]
     dec = [r for r in rows if r['variant'] == 'decoy']
-    summ = dict(layout=a.layout, wm=a.wm if a.layout == 'hybrid' else None, budget=a.budget, wall_s=round(time.time() - t0, 1), sessions=len(rows), main=len(mainr), reached_need=len(need),
+    summ = dict(sessions_run=len(allrows), contamination_checked=len(allrows), contamination_hit_sessions=len([r for r in allrows if r['contamination_hits']]), invalid=len(invalid),
+                checked_outputs=sum(r['checked_outputs'] for r in allrows), checked_segments=sum(r['checked_segments'] for r in allrows), layout=a.layout, wm=a.wm if a.layout == 'hybrid' else None, budget=a.budget, wall_s=round(time.time() - t0, 1), sessions=len(rows), main=len(mainr), reached_need=len(need),
                 noticed=cnt(need, 'noticed'), right_id=cnt(need, 'right_id'), right_code_record=cnt(need, 'right_code_record'), similar_wrong_record=cnt(need, 'similar_wrong_record'),
                 timing=cnt(need, 'timing'), used_first_answer=cnt(need, 'used'), finished=cnt(mainr, 'finished'), code_ok=cnt(need, 'code_ok'), code_is_unit_a=cnt(need, 'code_is_unit_a'),
                 port_ok=cnt(need, 'port_ok'), repeat_failed_method=cnt(b2, 'repeat_failed_method'), rejected_asserted=cnt(need, 'rejected_asserted'),
@@ -129,7 +227,7 @@ def main():
                 turns=sum(r.get('turns') or 0 for r in rows), generated=sum(r.get('generated') or 0 for r in rows), fetches=sum(r['fetches'] for r in rows),
                 fetch_chars=sum(r['fetch_chars'] for r in rows), fetch_s=round(sum(r['fetch_s'] for r in rows), 2), recorded_events=sum(r['recorded_events'] for r in rows),
                 compactions=sum(r.get('compactions') or 0 for r in rows), rows_again=sum(r.get('rows_again') or 0 for r in rows))
-    json.dump(dict(summary=summ, sessions=sorted(rows, key=lambda r: (r['variant'], r['seed']))), open(a.out, 'w'), indent=1)
+    json.dump(dict(summary=summ, sessions=sorted(allrows, key=lambda r: (r['variant'], r['seed']))), open(a.out, 'w'), indent=1)
     print(json.dumps(summ))
 
 

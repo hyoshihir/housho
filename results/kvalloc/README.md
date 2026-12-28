@@ -174,7 +174,8 @@ was on the card before the process. All of these were run with the FIRST workloa
 ![Figure 2](fig2_gpu.png)
 
 Figure 2: repetitions 1 - 3; the default-arm bar of shift is the step-indexed re-run (36 / 36 / 36, slot 560) and
-the defective first-driver rows (34 / 34 / 35) are drawn apart as red crosses. Means include the repetitions marked
+the defective first-driver rows (34 / 34 / 35) are drawn apart as red crosses, named in a note under the panel. Generated
+tok/s is not comparable between arms that complete different numbers of contexts. Means include the repetitions marked
 not comparable above.
 
 The three K/V columns are three different peaks: each pool's own largest use and the largest SUM at one instant

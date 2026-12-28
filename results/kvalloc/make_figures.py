@@ -81,17 +81,18 @@ def gpu():
                 vo = [float(r[col]) for r in old if r["scenario"] == s and r["budget_gib"] == b and r["arm"] == arm]
                 if vo:
                     ax.scatter([x + 0.38] * len(vo), vo, s=26, marker="x", color="#c0392b", zorder=4, linewidth=1.2)
-                    ax.annotate("first driver\n(defective):\n" + " / ".join(("%.0f" if col == "completed" else "%.1f") % q for q in vo), (x + 0.38, max(vo)), xytext=(x + 0.55, max(vo) * 1.45 if col == "completed" else max(vo) * 1.12), fontsize=6.5, color="#c0392b", ha="left", va="bottom", zorder=6, bbox=dict(fc="white", ec="#c0392b", lw=0.5, alpha=0.92, pad=1.5))
+                    ax.text(0.0, -0.47, "red crosses beside the default bar: first driver (defective), " + " / ".join(("%.0f" if col == "completed" else "%.1f") % q for q in vo), transform=ax.transAxes, fontsize=7, color="#c0392b", ha="left", va="top")
                 ticks.append(label.split(",")[0].split(" (")[0] + ("\n" + label.split(", ")[1] if ", " in label else "\n" + label.split("(")[1].rstrip(")") if "(" in label else ""))
                 x += 1
             ax.set_xticks(range(len(ticks)))
-            ax.set_xticklabels([t.replace("start-up automatic", "start-up\nautomatic").replace("run-time dynamic", "run-time\ndynamic") for t in ticks], fontsize=6.5)
+            ax.set_xticklabels([t.replace("start-up automatic", "start-up\nautomatic").replace("run-time dynamic", "run-time\ndynamic").replace(" reference", "\nreference").replace("declared mix", "declared\nmix").replace("first wave only", "first wave\nonly").replace("shared arena", "shared\narena") for t in ticks], fontsize=6.5)
             ax.set_ylabel(ylabel, fontsize=8.5, color=SUB)
             if row == 0:
                 n = [r["contexts"] for r in rows if r["scenario"] == s and r["budget_gib"] == b]
                 ax.set_title("%s, %s GiB (%s contexts)" % (s, b, n[0]), fontsize=9, color=TXT, loc="left")
     fig.suptitle("GPU (A100), synthetic mixed-context workload, bars = mean, dots = the repetitions (each its own process); shift default bar = step-indexed driver", fontsize=10, color=TXT, x=0.01, ha="left")
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.text(0.01, 0.012, "Lower row: generated tok/s is NOT comparable between arms that complete different numbers of contexts (many_short: default 15, 16K 44, others 72; shift: default 36, others 94).", fontsize=8.5, color=TXT, ha="left", va="bottom")
+    fig.tight_layout(rect=(0, 0.045, 1, 0.95), h_pad=2.6)
     fig.savefig(os.path.join(D, "fig2_gpu.png"), dpi=100)
 
 

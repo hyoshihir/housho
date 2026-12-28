@@ -67,7 +67,7 @@ def sweep(argv):
 
 COLS = ["engine", "scenario", "arm", "budget_gib", "host_tier_gib", "rep", "contexts", "completed", "refused", "refused_kv_full", "steps_refused_global_only", "steps_refused_local_only", "steps_refused_both",
         "generated_tokens", "generated_tok_s_wall", "wall_s", "ttft_p95_s", "wait_mean_s", "wait_p95_s", "mem_defers", "prompt_rows",
-        "global_kv_in_use_max_gb", "local_kv_in_use_max_gb", "total_kv_in_use_max_gb", "reserved_vram_peak_mib", "global_capacity_pages", "local_capacity_pages", "kv_reserved_arithmetic_gb",
+        "global_kv_in_use_max_gb", "local_kv_in_use_max_gb", "total_kv_in_use_peak_of_sum_gb", "reserved_vram_peak_mib", "global_capacity_pages", "local_capacity_pages", "kv_reserved_arithmetic_gb",
         "frag_global_holes_max_share", "frag_global_hole_pages_max", "evicted_to_host_gb", "kv_mgmt_s", "arena_allocator_s", "sched_plan_s", "chunks_moved_to_global", "chunks_moved_to_local",
         "gpu_temp_start_c", "gpu_temp_min_c", "gpu_temp_max_c", "gpu_clock_mean_mhz", "gpu_clock_min_mhz", "gpu_power_mean_w", "replies_hash", "file"]
 
@@ -96,7 +96,7 @@ def row_of(path):
         r["steps_refused_global_only"], r["steps_refused_local_only"], r["steps_refused_both"] = g.get("fit_refused_this_pool_only", ""), l.get("fit_refused_this_pool_only", ""), g.get("fit_refused_both_pools", "")
         r["global_kv_in_use_max_gb"] = "%.3f" % (g.get("gpu_pages_in_use_max_at_fit_checks", 0) * g["page_bytes"] / 1e9)
         r["local_kv_in_use_max_gb"] = "%.3f" % (l.get("gpu_pages_in_use_max_at_fit_checks", 0) * l["page_bytes"] / 1e9)
-        r["total_kv_in_use_max_gb"] = "%.3f" % (kv.get("gpu_bytes_in_use_max_at_fit_checks", 0) / 1e9)
+        r["total_kv_in_use_peak_of_sum_gb"] = "%.3f" % (kv.get("gpu_bytes_in_use_max_at_fit_checks", 0) / 1e9)
         r["evicted_to_host_gb"] = "%.3f" % ((g.get("bytes_to_host", 0) + l.get("bytes_to_host", 0)) / 1e9)
         r["kv_mgmt_s"] = "%.4f" % kv.get("kv_mgmt_s", 0)
         if not a:

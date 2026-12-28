@@ -51,7 +51,12 @@ def gpu():
     p = os.path.join(D, "gpu_runs.csv")
     if not os.path.exists(p):
         return
-    rows = [r for r in csv.DictReader(open(p)) if r["rep"].isdigit()]
+    allrows = list(csv.DictReader(open(p)))
+    # shift, default arm: repetitions 1 - 3 were run with the defective workload driver (README section 1.5); the bar
+    # is the step-indexed re-run (d1 - d3) and the defective rows are drawn apart as crosses
+    bad = lambda r: r["scenario"] == "shift" and r["arm"] == "fixed_default" and r["rep"].isdigit()
+    rows = [r for r in allrows if (r["rep"].isdigit() and not bad(r)) or (r["scenario"] == "shift" and r["arm"] == "fixed_default" and r["rep"][0] == "d")]
+    old = [r for r in allrows if bad(r)]
     cells = []
     for r in rows:
         k = (r["scenario"], r["budget_gib"])
@@ -73,15 +78,19 @@ def gpu():
                 ax.bar(x, sum(v) / len(v), width=0.6, color=color, label=label)
                 ax.scatter([x + (j - (len(v) - 1) / 2) * 0.12 for j in range(len(v))], v, s=22, color=TXT, zorder=3, edgecolor="white", linewidth=0.8)
                 ax.text(x, max(v), ("%.0f" if col == "completed" else "%.1f") % (sum(v) / len(v)), ha="center", va="bottom", fontsize=8, color=TXT)
+                vo = [float(r[col]) for r in old if r["scenario"] == s and r["budget_gib"] == b and r["arm"] == arm]
+                if vo:
+                    ax.scatter([x + 0.38] * len(vo), vo, s=26, marker="x", color="#c0392b", zorder=4, linewidth=1.2)
+                    ax.annotate("first driver\n(defective):\n" + " / ".join(("%.0f" if col == "completed" else "%.1f") % q for q in vo), (x + 0.38, max(vo)), xytext=(x + 0.55, max(vo) * 1.45 if col == "completed" else max(vo) * 1.12), fontsize=6.5, color="#c0392b", ha="left", va="bottom", zorder=6, bbox=dict(fc="white", ec="#c0392b", lw=0.5, alpha=0.92, pad=1.5))
                 ticks.append(label.split(",")[0].split(" (")[0] + ("\n" + label.split(", ")[1] if ", " in label else "\n" + label.split("(")[1].rstrip(")") if "(" in label else ""))
                 x += 1
             ax.set_xticks(range(len(ticks)))
-            ax.set_xticklabels(ticks, fontsize=7)
+            ax.set_xticklabels([t.replace("start-up automatic", "start-up\nautomatic").replace("run-time dynamic", "run-time\ndynamic") for t in ticks], fontsize=6.5)
             ax.set_ylabel(ylabel, fontsize=8.5, color=SUB)
             if row == 0:
                 n = [r["contexts"] for r in rows if r["scenario"] == s and r["budget_gib"] == b]
                 ax.set_title("%s, %s GiB (%s contexts)" % (s, b, n[0]), fontsize=9, color=TXT, loc="left")
-    fig.suptitle("GPU (A100), synthetic mixed-context workload, bars = mean, dots = the repetitions (each its own process)", fontsize=10, color=TXT, x=0.01, ha="left")
+    fig.suptitle("GPU (A100), synthetic mixed-context workload, bars = mean, dots = the repetitions (each its own process); shift default bar = step-indexed driver", fontsize=10, color=TXT, x=0.01, ha="left")
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     fig.savefig(os.path.join(D, "fig2_gpu.png"), dpi=100)
 

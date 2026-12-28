@@ -173,12 +173,18 @@ was on the card before the process. All of these were run with the FIRST workloa
 
 ![Figure 2](fig2_gpu.png)
 
-Figure 2 shows repetitions 1 - 3 only; its default-arm bar of shift is the first-driver row (34 / 34 / 35), the
-step-indexed result is 36 / 36 / 36. Its means include the repetitions marked not comparable above.
+Figure 2: repetitions 1 - 3; the default-arm bar of shift is the step-indexed re-run (36 / 36 / 36, slot 560) and
+the defective first-driver rows (34 / 34 / 35) are drawn apart as red crosses. Means include the repetitions marked
+not comparable above.
+
+The three K/V columns are three different peaks: each pool's own largest use and the largest SUM at one instant
+(CSV: `global_kv_in_use_max_gb`, `local_kv_in_use_max_gb`, `total_kv_in_use_peak_of_sum_gb`). The pools peak at
+different moments when the mix changes during a run, so the third is not the sum of the first two (shift, default,
+slot 560: 2.198 and 1.350 against 2.557; an earlier report line of mine gave these as "total" without that label).
 
 **many_short (72 contexts), 12 GiB**
 
-| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use GB: Global peak / Local peak / peak of the sum | reserved VRAM MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | fixed_default | 15 / 15 / 15 | 12010 / 12006 / 12009 | 42.3 / 42.0 / 42.1 | 38.4 / 38.6 / 38.5 | 3.70 / 3.72 / 3.71 |  | 0.05 / 0.05 / 0.05 | 67 / 68 / 68 | 1307 / 1300 / 1305 | 298 / 289 / 276 | 0.745 / 1.265 / 2.011 | 27457 |
 | fixed_ref16k | 44 / 44 / 44 | 8993 / 8964 / 8993 | 36.4 / 35.7 / 40.6 | 142.7 / 145.7 / 126.7 | 12.22 / 12.47 / 11.10 |  | 0.18 / 0.22 / 0.16 | 67 / 68 / 50 | 1136 / 1099 / 1283 | 222 / 215 / 259 | 2.150 / 3.711 / 5.862 | 27461 |
@@ -187,7 +193,7 @@ step-indexed result is 36 / 36 / 36. Its means include the repetitions marked no
 
 **shift (94 contexts, three waves), 12 GiB**
 
-| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use GB: Global peak / Local peak / peak of the sum | reserved VRAM MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | fixed_default | 34 / 34 / 35 | 18941 / 18943 / 14438 | 17.7 / 16.2 / 13.7 | 202.9 / 224.7 / 150.1 | 20.35 / 22.40 / 4.09 |  | 0.25 / 0.27 / 0.64 | 51 / 69 / 68 | 1209 / 1085 / 1083 | 236 / 201 / 198 | 1.758 / 1.350 / 3.108 | 27479 |
 | fixed_ref16k | 94 / 94 / 94 | 1511 / 1508 / 1510 | 23.9 / 23.4 / 23.5 | 100.7 / 104.0 / 103.5 | 8.82 / 8.87 / 8.79 |  | 0.33 / 0.38 / 0.33 | 67 / 68 / 68 | 1053 / 1038 / 1022 | 193 / 190 / 193 | 2.198 / 3.796 / 5.212 | 27475 |
@@ -198,7 +204,7 @@ step-indexed result is 36 / 36 / 36. Its means include the repetitions marked no
 The default-arm row above is the defective-driver row (section 1.5). **Default arm, step-indexed driver** (slot
 560, binary `hier_bench.kva3`, labels d1 - d3):
 
-| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use GB: Global peak / Local peak / peak of the sum | reserved VRAM MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | fixed_default | 36 / 36 / 36 | 14454 / 14454 / 14454 | 12.2 / 12.2 / 12.1 | 200.6 / 201.6 / 202.3 | 4.01 / 3.97 / 3.97 |  | 0.86 / 0.84 / 0.88 | 68 / 69 / 68 | 1094 / 1084 / 1079 | 194 / 196 / 200 | 2.198 / 1.350 / 2.557 | 27479 |
 
@@ -212,7 +218,7 @@ their waiting times are first-driver figures.
 
 **few_long (12 contexts), 48 GiB: the no-regression case**
 
-| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use GB: Global peak / Local peak / peak of the sum | reserved VRAM MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | fixed_default | 12 / 12 / 12 | 0 / 0 / 0 | 3.3 / 3.3 / 3.3 | 457.8 / 458.1 / 458.4 | 0.43 / 0.43 / 0.43 |  | 0.33 / 0.33 / 0.33 | 68 / 68 / 68 | 1071 / 1065 / 1068 | 190 / 192 / 194 | 3.432 / 1.012 / 4.444 | 33767 |
 | auto | 12 / 12 / 12 | 0 / 0 / 0 | 3.3 / 3.3 / 3.3 | 461.1 / 457.1 / 457.9 | 0.43 / 0.43 / 0.43 |  | 0.34 / 0.33 / 0.33 | 68 / 68 / 68 | 1065 / 1073 / 1063 | 192 / 194 / 194 | 3.432 / 1.012 / 4.444 | 33767 |
@@ -220,7 +226,7 @@ their waiting times are first-driver figures.
 
 **known 120 x 2K + 8 x 32K (128 contexts), 48 GiB: no-regression against the tuned fixed split**
 
-| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use GB: Global peak / Local peak / peak of the sum | reserved VRAM MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | fixed_ref16k | 128 / 128 / 128 | 1608 / 1608 / 1596 | 24.9 / 24.6 / 24.8 | 651.6 / 659.1 / 654.8 | 10.92 / 11.02 / 10.74 |  | 1.70 / 1.72 / 1.74 | 68 / 68 / 68 | 998 / 984 / 995 | 191 / 187 / 190 | 7.306 / 10.796 / 18.103 | 64365 |
 | dynamic | 128 / 128 / 128 | 0 / 0 / 0 | 25.1 / 25.1 / 24.9 | 646.1 / 646.8 / 651.0 | 0.41 / 0.41 / 0.41 | 3 / 3 / 3 | 2.05 / 2.10 / 2.12 | 68 / 68 / 68 | 1000 / 990 / 993 | 191 / 193 / 189 | 7.306 / 10.796 / 18.103 | 64365 |
@@ -289,3 +295,48 @@ the declared mix does not change the capped pools (696 / 20,860 in both fixed ar
 is not capped, 64,365 MiB in both arms. The split of the 14.69 GiB remainder into weights and workspace is NOT in
 these logs (the kvmix output stores only the K/V part of the engine's memory report); the smallest probe is one
 model load per arm with the full report written out, about 2 minutes of GPU time. Not run.
+
+## 3. Recommendation (from the measured cells only; no default changes)
+
+**No default is changed by this branch.** Every switch here is off unless set; the default path gives the replies
+of the base commit (gate, 24 of 24 hashes equal). What follows is what the measured cells support, not a setting.
+
+| measured cell (GPU, synthetic) | fixed with a reference length | start-up automatic (mix declared) | run-time dynamic |
+|---|---|---|---|
+| many_short, 12 GiB | default 15 of 72; 16K 44 of 72 | 72 of 72 | 72 of 72 |
+| shift, 12 GiB | default 36 of 94; 16K 94 of 94, mean wait 8.8 s | 94 of 94, wait 0.1 - 0.2 s (also with the first wave's mix only) | 94 of 94, wait 0.1 - 0.3 s |
+| few_long, 48 GiB | default 12 of 12 | 12 of 12, same pools as the default | 12 of 12, +30,500 MiB reserved VRAM |
+| known, 48 GiB | 16K 128 of 128, mean wait 10.9 s | not run on the GPU in this lane | 128 of 128, wait 0.41 s, tok/s +0.6 to +1.9 % |
+
+* **A fixed reference length** is supported only where it was tuned for the mix: 16K is right for known and for
+  shift, short of both other arms on many_short (44 of 72), and on the CPU model worse than the default on an
+  all-short load (45 of 96 against 96). It is not a safe constant.
+* **Start-up automatic** is supported by every cell it was run in: it completes what dynamic completes (72, 94, 12)
+  at the same tok/s (within 1.5 % at comparable start temperatures), reserves no more VRAM than the fixed split,
+  and adds no run-time mechanism. It needs the mix; where the mix it was given was wrong, the GPU cell still
+  completed 94 of 94, and the CPU model shows one cell where it does not (shift at 8 GiB: 86 against 94).
+* **Run-time dynamic** is supported by every cell and needs no parameter. What it buys OVER automatic, measured:
+  shorter waits on many_short (0.3 s against 1.8 s mean) and no Local-only refused steps (0 against 149); on shift
+  nothing (waits 0.1 - 0.3 s in both). Against the tuned fixed split on known: wait 10.9 s -> 0.41 s and +0.6 to
+  +1.9 % generated tok/s; automatic was not run on that cell, so "dynamic over automatic" is not measured there.
+  On the CPU model only: up to 6 more contexts than automatic when the budget is under what either phase needs
+  (shift_extreme at 6 GiB, 117 against 111).
+* **What dynamic costs, measured:** reserved VRAM equal to the whole budget where the fixed split is capped below
+  it (few_long at 48 GiB: 64,267 against 33,767 MiB; fully accounted for by the arena size, section 2.3); K/V
+  management +0.0 to +0.7 s per run (largest: shift, 1.0 s against 0.35 s for fixed 16K; equal to automatic's
+  1.0 s there); Global hole pages of at most 258 (0.22 GB, shift) and 630 (0.54 GB, identity run with contexts
+  released as they end), usable by Global but not by Local. No step was refused because of holes.
+* **Reading:** on these cells the cheapest arm that removes the refusals is start-up automatic when the mix is
+  known in advance; dynamic is the arm to prefer when it is not known or changes, and its measured advantage over
+  automatic is waiting time, not capacity or throughput.
+
+**Unmeasured, so not part of the recommendation:**
+
+* the arena-size cap on the GPU (CPU: pool bytes 19.553 GB against 51.537 GB, arithmetic; no VRAM figure);
+* eviction across pools with the host tier (not implemented; within-pool host tier on the CPU model only);
+* any real-agent load: everything here is the synthetic kvmix workload, not Terminal-Bench;
+* greedy identity of a workload cell against the DEFAULT fixed arm (official sampling: 72 of 72 equal in the
+  identity run; greedy: against fixed 16K only, 44 of 72, and the gate's 15 contexts);
+* the four completing arms of shift with the step-indexed driver (their waits are first-driver figures), and
+  start-up automatic on the known workload;
+* the split of the 14.69 GiB of non-K/V reserved memory into weights and workspace.

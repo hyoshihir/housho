@@ -480,6 +480,7 @@ static int run_kvmix(Ctl & c, const std::vector<std::vector<std::pair<int, int>>
     const int N = (int) jobs.size();
     const auto t0 = Clock::now();
     std::vector<double> wave_t(waves.size(), -1);
+    std::vector<long> wave_tok(waves.size(), -1), wave_ended(waves.size(), -1);      // logical position of a wave change: tokens generated and contexts ended before it
     // Wave changes are tied to scheduler steps, not to this thread's clock. (First version: this thread polled every
     // 5 ms and submitted / released from here, one call at a time; the scheduler drains its commands between steps,
     // so a step could see half a wave, or a wave submitted in the middle of a burst of refusals. Slots 520 - 522,
@@ -514,6 +515,8 @@ static int run_kvmix(Ctl & c, const std::vector<std::vector<std::pair<int, int>>
     };
     submit_wave = [&](int w) {                     // mu held
         wave_t[(size_t) w] = since(t0);
+        wave_tok[(size_t) w] = 0, wave_ended[(size_t) w] = n_ended;
+        for (int v : n_tok) wave_tok[(size_t) w] += v;
         for (Job & j : jobs) {
             if (j.wave != w) continue;
             GenParams g = c.params(j.k);
@@ -624,7 +627,7 @@ static int run_kvmix(Ctl & c, const std::vector<std::vector<std::pair<int, int>>
     for (size_t w = 0; w < waves.size(); ++w) {
         json items = json::array();
         for (const auto & it : waves[w]) items.push_back({it.first, it.second});
-        wj.push_back({{"mix", items}, {"submitted_s", wave_t[w]}});
+        wj.push_back({{"mix", items}, {"submitted_s", wave_t[w]}, {"submitted_after_generated", wave_tok[w]}, {"submitted_after_ended", wave_ended[w]}});
     }
     auto env = [](const char * n) { const char * v = getenv(n); return v ? json(std::string(v)) : json(nullptr); };
     out = {{"mode", "kvmix"}, {"contexts", N}, {"waves", wj}, {"next_at", next_at}, {"hold", hold}, {"driver", "step-indexed"}, {"wave_changes_at_ticks", tick_actions}, {"wave_changes_when_idle", idle_actions}, {"non_atomic_submissions", non_atomic}, {"max_tokens", c.max_tokens}, {"greedy", c.greedy}, {"wall_s", wall}, {"completed", completed}, {"refused", errors},

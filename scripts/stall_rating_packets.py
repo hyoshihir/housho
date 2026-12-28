@@ -17,7 +17,7 @@ runtime issues twice in a row is shown once. Development runs only; never harbor
 """
 import argparse, collections, csv, glob, json, os, random, re, sys
 
-PROBE = re.compile(r"^stat -c '%s %Y' -- ")
+PROBE = re.compile(r"^stat -c '%s %[Yy]' -- ")
 
 
 def jl(p):

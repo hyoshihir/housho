@@ -8,7 +8,7 @@ Every column is a heuristic over shell commands; the rules are in the code below
 import csv, glob, json, os, re, sys
 
 WRITE = re.compile(r"printf %s '[A-Za-z0-9+/=]{8,}'|cat\s*>+\s*\S+\s*<<|\btee\b|\bsed -i\b|\bpatch\b|git apply|>\s*/(app|workspace|root|home)\S+\.\w+")
-PROBE = re.compile(r"^(mkdir -p \"\$\(dirname|test -f '|stat -c '%s %Y')")      # the runtime's own file plumbing
+PROBE = re.compile(r"^(mkdir -p \"\$\(dirname|test -f '|stat -c '%s %[Yy]')")      # the runtime's own file plumbing
 TEST = re.compile(r"\bpytest\b|\bunittest\b|\bctest\b|make\s+(test|check)|cargo test|go test|npm (run )?test|bun test|lake build|\blean\b|\./[\w./-]*test[\w.-]*|python3? \S*test\S*\.py|g\+\+ .*&&\s*\./|gcc .*&&\s*\./|\./a\.out|python3? (-c|-|\S+\.py)")
 PYTEST = re.compile(r"(\d+) passed|(\d+) failed|(\d+) error")
 def norm_err(s):

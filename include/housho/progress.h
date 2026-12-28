@@ -119,6 +119,11 @@ public:
     static const char * command_class(const std::string & command);   // "build", "install", "test" or ""
     static uint64_t error_signature(const std::string & output, int exit);   // 0: no error
     static uint64_t hash(const std::string & s);
+    // The state of a `run` call when the turn's record is taken, from what the runtime knows without asking anyone:
+    // ended by the time limit (exit 124 / 137 after at least 0.9 of the limit) = TimedOut; ended by another signal
+    // (exit above 128) = Stopped; put in the background by the agent (trailing &, " & ", nohup) and returned 0 =
+    // Running (what it printed so far is not its result); otherwise Done.
+    static ToolState run_state(const std::string & command, int exit, double dur_s, double limit_s);
 
 private:
     struct CmdSeen { uint64_t out = 0, state = 0, err = 0; int exit = 0, flaps = 0; std::vector<uint64_t> lines; };

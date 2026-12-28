@@ -588,7 +588,6 @@ private:
     std::map<std::string, int> window_calls_;    // tool calls since the last progress, by target
     std::string last_file_;                  // previous file accessed (for the successor statistics)
     int access_seq_ = 0, turns_since_progress_ = 0;
-    std::map<std::string, std::pair<long, uint64_t>> env_seen_; uint64_t env_epoch_ = 1;   // environment fingerprint for the detector
     ProgressDetector prog_; TurnObs prog_turn_; ProgressVerdict prog_verdict_ = ProgressVerdict::Warmup;   // progress_info / progress_log
     bool stall_due() const;
     bool branched_ = false;
@@ -766,6 +765,7 @@ private:
     std::atomic<int> bg_seq_{0};
     std::map<std::string, std::map<std::string, int>> file_next_;
 public:
+    uint64_t env_fingerprint(const std::vector<std::string> & abs_paths);   // state a command is about to run in (progress detector)
     long fs_stamp(const std::string & abs);  // size and modification time in one number; 0: no such file
     bool remote() const { return (bool) cfg_.remote_exec; }
     bool fs_read_text(const std::string & abs, std::string * out) { return fs_read(abs, out); }

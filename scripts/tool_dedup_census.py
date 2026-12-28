@@ -231,7 +231,7 @@ def readonly_class(cmd):
 
 
 # ---------------------------------------------------------------- relay entries ----------------------------------
-RUNTIME = [("fs_stamp", re.compile(r"^stat -c '%s %Y' -- ")), ("fs_read", re.compile(r"^test -f '.*' && head -c 4000000 -- ")),
+RUNTIME = [("fs_stamp", re.compile(r"^stat -c '%s %[Yy]' -- ")), ("fs_read", re.compile(r"^test -f '.*' && head -c 4000000 -- ")),
            ("fs_write", re.compile(r'^mkdir -p "\$\(dirname ')), ("fs_write", re.compile(r"^printf %s '[A-Za-z0-9+/=]*' \| base64 -d >> ")),
            ("fs_list", re.compile(r"^cd '.*' && find \. \\\( -name \.git -o -name __pycache__")), ("fs_remove", re.compile(r"^test -f '.*' && rm -f -- ")),
            ("bg_start", re.compile(r"^nohup bash -lc ")), ("branch_mgmt", re.compile(r"^(rm -rf '/tmp/housho-branches/|cd '?[^ ]+'? && find \. -type f \| while )"))]

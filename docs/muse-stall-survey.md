@@ -156,6 +156,10 @@ repetition without new result, the same failing fix, a side issue, turning over 
 judge the window as a whole at its end; do not use "a file was written" as the criterion; a command repeated after a
 change is a legitimate re-run; `tool_stoppage` over `true_stall` only when the tools are the main reason.
 
+**Raters.** Three LLM readers of three different models, run by the coordinator, each given the instructions
+verbatim, without the key and without the others' answers. They are not human raters: every agreement figure
+below is agreement between models, and the reference label is what two of three models said, not ground truth.
+
 **Agreement.** Fleiss' kappa over all raters and the four labels, Cohen's kappa for every pair, and the same with
 the labels merged to intervene (`true_stall`, `tool_stoppage`) / do not intervene (`normal_exploration`), the
 undecidable ones left out. Reported whatever they are.

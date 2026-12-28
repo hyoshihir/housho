@@ -1,0 +1,27 @@
+start 2026-12-29T05:33:36+09:00 gpu 77, 1410 MHz, 427 MiB, 105.92 W
+d292f2b0d018b7a79ab172408abc806784716d59e7cbeac2566c57a10c4c1b5a  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.kva3
+shift__fixed_default__b12__rd1: cooled: 68, 1410 MHz, 427 MiB, 92.37 W
+KVMIX contexts 94 in 3 wave(s) | completed 36, refused 58 (KV full 58) | generated 4608, 12.2 tok/s over the wall time of 378.8 s | first token p95 200.604524 s, wait mean 4.008552 p95 30.175813 s | memory deferrals 63, waits 0 | replies hash 2f804d2dc8c5d263
+KVMIX first error: KV cache is full
+  global K/V: most in use 2.20 GB (2580 pages of 13485), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.35 GB (528 pages of 545), steps refused by this pool alone 14454, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.56 GB | page bookkeeping 0.8621 s in 16544 fit checks + steps, scheduler planning 0.0146 s
+shift__fixed_default__b12__rd1: exit 0
+shift__fixed_default__b12__rd1: end 2026-12-29T05:41:08+09:00 gpu 83, 1410 MHz, 427 MiB, 125.97 W
+shift__fixed_default__b12__rd2: cooled: 68, 1410 MHz, 427 MiB, 91.88 W
+KVMIX contexts 94 in 3 wave(s) | completed 36, refused 58 (KV full 58) | generated 4608, 12.2 tok/s over the wall time of 379.2 s | first token p95 201.560384 s, wait mean 3.971475 p95 29.937723 s | memory deferrals 63, waits 0 | replies hash 2f804d2dc8c5d263
+KVMIX first error: KV cache is full
+  global K/V: most in use 2.20 GB (2580 pages of 13485), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.35 GB (528 pages of 545), steps refused by this pool alone 14454, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.56 GB | page bookkeeping 0.8397 s in 16544 fit checks + steps, scheduler planning 0.0152 s
+shift__fixed_default__b12__rd2: exit 0
+shift__fixed_default__b12__rd2: end 2026-12-29T05:49:20+09:00 gpu 83, 1410 MHz, 427 MiB, 130.41 W
+shift__fixed_default__b12__rd3: cooled: 68, 1410 MHz, 427 MiB, 91.21 W
+KVMIX contexts 94 in 3 wave(s) | completed 36, refused 58 (KV full 58) | generated 4608, 12.1 tok/s over the wall time of 380.3 s | first token p95 202.316413 s, wait mean 3.967855 p95 29.645090 s | memory deferrals 63, waits 0 | replies hash 2f804d2dc8c5d263
+KVMIX first error: KV cache is full
+  global K/V: most in use 2.20 GB (2580 pages of 13485), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.35 GB (528 pages of 545), steps refused by this pool alone 14454, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.56 GB | page bookkeeping 0.8790 s in 16544 fit checks + steps, scheduler planning 0.0161 s
+shift__fixed_default__b12__rd3: exit 0
+shift__fixed_default__b12__rd3: end 2026-12-29T05:57:43+09:00 gpu 83, 1410 MHz, 427 MiB, 125.55 W
+end 2026-12-29T05:57:43+09:00 gpu 83, 1410 MHz, 427 MiB, 127.52 W

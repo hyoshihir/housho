@@ -150,6 +150,7 @@ Stated before the run:
   reproduction of both behaviours from the two drivers.
 
 Consequences for the cells already run with the first driver: `many_short`, `few_long`, `known` and the identity
-slot have one wave (no wave change, the race does not exist). `shift`, the four arms that complete 94 / 94: the
+slot have one wave (no wave change; correction after slot 542: the first wave too was submitted call by call, so the
+composition of the first step and the count of refused fit checks vary slightly, completed sets and hashes do not). `shift`, the four arms that complete 94 / 94: the
 completed set cannot differ, but their waiting times were measured with wave changes that were not atomic; they
 are reported with that note. The default-arm rows of 520 - 522 stay on record as defective-driver rows.

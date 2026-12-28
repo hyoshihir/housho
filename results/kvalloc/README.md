@@ -121,8 +121,9 @@ Table `driver_defect/shift_default_b12.csv`:
   the run; the set the driver got admitted did. **Benchmark defect, not an engine finding.**
 * The step-indexed driver gives one result on the CPU model (36, 716 steps, 14,454 Local-only refused steps, wave
   changes after 2,048 and 2,526 generated tokens) in 27 processes. The GPU re-run of the default arm
-  (`560_kva_shift_default_stepdriver.sh`) is pending; agreement there is a consequence to check, not the proof.
-* One-wave workloads (many_short, few_long, known, the identity slot) have no wave change and are unaffected. The
+  (`560_kva_shift_default_stepdriver.sh`): 36 / 36 / 36, section 2.2; a checked consequence, not the proof.
+* One-wave workloads (many_short, few_long, known, the identity slot) have no wave change: completed sets and hashes
+  are unaffected (first-step composition is not, section 2.2, open points). The
   94 / 94 arms of shift on the GPU keep their completed sets; their waiting times carry the note "first driver".
 
 ### 1.6 Arena-size cap (`HOUSHO_MUSE_KV_SHARED_CAP=1`, default off; CPU only so far)
@@ -160,9 +161,114 @@ reference, the same bound the fixed split applies.
 
 The ring checks started at 77 - 83 C (they compare bits, not speed); the identity runs started at <= 68 C.
 
-### 2.2 Workload cells
+### 2.2 Workload cells (`gpu_runs.csv`, `gpu_identity.csv`, `fig2_gpu.png`; slot logs 510 - 560)
 
-Pending (slots `510` - `542`). Nothing is claimed until measured.
+Official sampling, 128 generated tokens per context, every run its own process cooled to <= 68 C first. Values are
+repetition 1 / 2 / 3. Generated tok/s is generated tokens over the wall time of the run (prompt tokens are not in
+it). In every run: Global-only refused steps 0, refused by both 0, bytes evicted to host 0 (no host tier). The four
+memory quantities are separate columns; reserved VRAM is the sampler's peak `memory.used` and includes 427 MiB that
+was on the card before the process. All of these were run with the FIRST workload driver except the block marked
+"step-indexed driver" (section 1.5). A speed figure whose start temperature is more than 5 C from its partner's is
+**not comparable** (many_short: dynamic r2 at 50 C, fixed 16K r3 at 50 C; shift: default r1 at 51 C).
+
+![Figure 2](fig2_gpu.png)
+
+Figure 2 shows repetitions 1 - 3 only; its default-arm bar of shift is the first-driver row (34 / 34 / 35), the
+step-indexed result is 36 / 36 / 36. Its means include the repetitions marked not comparable above.
+
+**many_short (72 contexts), 12 GiB**
+
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed_default | 15 / 15 / 15 | 12010 / 12006 / 12009 | 42.3 / 42.0 / 42.1 | 38.4 / 38.6 / 38.5 | 3.70 / 3.72 / 3.71 |  | 0.05 / 0.05 / 0.05 | 67 / 68 / 68 | 1307 / 1300 / 1305 | 298 / 289 / 276 | 0.745 / 1.265 / 2.011 | 27457 |
+| fixed_ref16k | 44 / 44 / 44 | 8993 / 8964 / 8993 | 36.4 / 35.7 / 40.6 | 142.7 / 145.7 / 126.7 | 12.22 / 12.47 / 11.10 |  | 0.18 / 0.22 / 0.16 | 67 / 68 / 50 | 1136 / 1099 / 1283 | 222 / 215 / 259 | 2.150 / 3.711 / 5.862 | 27461 |
+| auto | 72 / 72 / 72 | 149 / 149 / 149 | 23.5 / 23.4 / 23.1 | 179.1 / 182.8 / 183.3 | 1.79 / 1.81 / 1.82 |  | 0.56 / 0.57 / 0.58 | 68 / 68 / 68 | 1062 / 1066 / 1032 | 199 / 200 / 196 | 4.233 / 6.073 / 10.305 | 27457 |
+| dynamic | 72 / 72 / 72 | 0 / 0 / 0 | 23.5 / 25.0 / 23.4 | 179.4 / 157.3 / 177.1 | 0.29 / 0.29 / 0.31 | 3 / 3 / 3 | 0.52 / 0.48 / 0.54 | 68 / 50 / 68 | 1066 / 1136 / 1063 | 202 / 221 / 201 | 4.233 / 6.073 / 10.305 | 27457 |
+
+**shift (94 contexts, three waves), 12 GiB**
+
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed_default | 34 / 34 / 35 | 18941 / 18943 / 14438 | 17.7 / 16.2 / 13.7 | 202.9 / 224.7 / 150.1 | 20.35 / 22.40 / 4.09 |  | 0.25 / 0.27 / 0.64 | 51 / 69 / 68 | 1209 / 1085 / 1083 | 236 / 201 / 198 | 1.758 / 1.350 / 3.108 | 27479 |
+| fixed_ref16k | 94 / 94 / 94 | 1511 / 1508 / 1510 | 23.9 / 23.4 / 23.5 | 100.7 / 104.0 / 103.5 | 8.82 / 8.87 / 8.79 |  | 0.33 / 0.38 / 0.33 | 67 / 68 / 68 | 1053 / 1038 / 1022 | 193 / 190 / 193 | 2.198 / 3.796 / 5.212 | 27475 |
+| auto | 94 / 94 / 94 | 0 / 0 / 0 | 23.6 / 23.6 / 23.4 | 104.1 / 103.5 / 105.7 | 0.16 / 0.09 / 0.15 |  | 1.01 / 1.03 / 1.04 | 68 / 67 / 68 | 1042 / 1035 / 1030 | 196 / 191 / 193 | 2.198 / 4.049 / 5.562 | 27471 |
+| auto_stale | 94 / 94 / 94 | 0 / 0 / 0 | 23.6 / 23.4 / 23.5 | 103.6 / 104.3 / 105.1 | 0.14 / 0.14 / 0.12 |  | 1.01 / 1.04 / 1.02 | 68 / 68 / 68 | 1036 / 1024 / 1039 | 193 / 192 / 193 | 2.198 / 4.049 / 5.562 | 27479 |
+| dynamic | 94 / 94 / 94 | 0 / 0 / 0 | 23.6 / 23.5 / 23.4 | 103.8 / 105.7 / 104.5 | 0.15 / 0.28 / 0.14 | 258 / 258 / 258 | 1.01 / 1.02 / 1.03 | 68 / 68 / 68 | 1042 / 1029 / 1036 | 195 / 194 / 192 | 2.198 / 4.049 / 5.562 | 27475 |
+
+The default-arm row above is the defective-driver row (section 1.5). **Default arm, step-indexed driver** (slot
+560, binary `hier_bench.kva3`, labels d1 - d3):
+
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed_default | 36 / 36 / 36 | 14454 / 14454 / 14454 | 12.2 / 12.2 / 12.1 | 200.6 / 201.6 / 202.3 | 4.01 / 3.97 / 3.97 |  | 0.86 / 0.84 / 0.88 | 68 / 69 / 68 | 1094 / 1084 / 1079 | 194 / 196 / 200 | 2.198 / 1.350 / 2.557 | 27479 |
+
+Against the requirement registered before the run (PROTOCOL section 9): same completed set in the three processes
+(yes: 36 contexts, the same 36), same wave positions (yes: after 2,048 tokens / 48 ended and 2,526 / 50), same reply
+hash per context (yes), `non_atomic_submissions` 0 (yes); also 716 steps and 14,454 Local-only refused steps in all
+three. **Requirement met.** The CPU page model's prediction (36; contexts 0 - 15, 48 - 51, 52 - 66, 68; 716 steps;
+14,454 refused steps) is matched exactly. This agreement is a checked consequence; the cause rests on section 1.5.
+The other four arms of shift were NOT re-run with the new driver: their completed sets cannot change (94 of 94),
+their waiting times are first-driver figures.
+
+**few_long (12 contexts), 48 GiB: the no-regression case**
+
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed_default | 12 / 12 / 12 | 0 / 0 / 0 | 3.3 / 3.3 / 3.3 | 457.8 / 458.1 / 458.4 | 0.43 / 0.43 / 0.43 |  | 0.33 / 0.33 / 0.33 | 68 / 68 / 68 | 1071 / 1065 / 1068 | 190 / 192 / 194 | 3.432 / 1.012 / 4.444 | 33767 |
+| auto | 12 / 12 / 12 | 0 / 0 / 0 | 3.3 / 3.3 / 3.3 | 461.1 / 457.1 / 457.9 | 0.43 / 0.43 / 0.43 |  | 0.34 / 0.33 / 0.33 | 68 / 68 / 68 | 1065 / 1073 / 1063 | 192 / 194 / 194 | 3.432 / 1.012 / 4.444 | 33767 |
+| dynamic | 12 / 12 / 12 | 0 / 0 / 0 | 3.3 / 3.3 / 3.3 | 458.9 / 458.7 / 459.9 | 0.43 / 0.43 / 0.43 | 3 / 3 / 3 | 0.33 / 0.34 / 0.34 | 68 / 68 / 68 | 1072 / 1073 / 1068 | 195 / 190 / 194 | 3.432 / 1.012 / 4.444 | 64267 |
+
+**known 120 x 2K + 8 x 32K (128 contexts), 48 GiB: no-regression against the tuned fixed split**
+
+| arm | completed | Local-only refused steps | generated tok/s | TTFT p95 s | wait mean s | Global hole pages, most | K/V management s | start C | mean clock MHz | mean W | K/V in use, peak GB: Global / Local / total | reserved VRAM MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed_ref16k | 128 / 128 / 128 | 1608 / 1608 / 1596 | 24.9 / 24.6 / 24.8 | 651.6 / 659.1 / 654.8 | 10.92 / 11.02 / 10.74 |  | 1.70 / 1.72 / 1.74 | 68 / 68 / 68 | 998 / 984 / 995 | 191 / 187 / 190 | 7.306 / 10.796 / 18.103 | 64365 |
+| dynamic | 128 / 128 / 128 | 0 / 0 / 0 | 25.1 / 25.1 / 24.9 | 646.1 / 646.8 / 651.0 | 0.41 / 0.41 / 0.41 | 3 / 3 / 3 | 2.05 / 2.10 / 2.12 | 68 / 68 / 68 | 1000 / 990 / 993 | 191 / 193 / 189 | 7.306 / 10.796 / 18.103 | 64365 |
+
+**Speed / capacity verdict (MEASURED-GPU, synthetic):**
+
+* many_short at 12 GiB: completed 15 -> 44 (fixed 16K) -> 72 of 72 (start-up automatic and dynamic), 3 of 3
+  repetitions each. Total generated tok/s falls from 42 to 23 because 4.8 times as many contexts, including the
+  long ones, are served; that is not a like-for-like speed. Automatic against dynamic at the same 72: tok/s within
+  1.5 % (comparable repetitions), mean wait 1.8 s against 0.3 s.
+* shift at 12 GiB: completed 36 of 94 (default, step-indexed driver) against 94 of 94 for fixed 16K, automatic
+  (also with the first wave's mix only) and dynamic; fixed 16K waits 8.8 s on average against 0.1 - 0.3 s.
+* few_long and known at 48 GiB: nothing gained in completed contexts (12 of 12, 128 of 128 in every arm) and
+  nothing lost: tok/s within 1 % (few_long) and +0.6 to +1.9 % for dynamic (known); known: mean wait 10.9 s ->
+  0.41 s, K/V management 1.7 s -> 2.1 s of a 655 s run.
+* Cost of dynamic: reserved VRAM where the fixed split is capped below the budget (section 2.3); Global holes of
+  at most 258 pages (0.22 GB) in shift and 630 pages (0.54 GB) in the identity run with `--hold 0`; management
+  time +0.0 to +0.7 s per run against the fixed arm that completes the same contexts (largest: shift, 1.0 s against 0.35 s).
+* Start-up automatic with the mix declared equalled dynamic in completed contexts in every GPU cell; the CPU sweep
+  shows where it does not (section 1.3).
+
+**Answer identity verdict (per-context reply hashes; compared / different / no counterpart):**
+
+| workload | sampling | reference -> arm | compared | different | no counterpart |
+|---|---|---|---:|---:|---:|
+| many_short 12 GiB, r1 - r3 | official | default -> fixed 16K, auto, dynamic | 15 | 0 | 57 |
+| many_short 12 GiB, r1 - r3 | official | fixed 16K -> auto, dynamic | 44 | 0 | 28 |
+| many_short 12 GiB, g1 (slot 551) | greedy | fixed 16K -> auto, dynamic | 44 | 0 | 28 |
+| many_short 24 GiB `--hold 0`, i1 (slot 550, identity run, not a capacity row) | official | default -> fixed 16K, auto, dynamic | 72 | 0 | 0 |
+| shift 12 GiB, r1 - r3 | official | fixed 16K -> auto, auto (first wave), dynamic | 94 | 0 | 0 |
+| shift 12 GiB, r1 / r2 / r3 (first driver) | official | default -> the four others | 34 / 34 / 35 | 0 | 60 / 60 / 59 |
+| shift 12 GiB, d1 - d3 (step-indexed) against dynamic r1 | official | default -> dynamic | 36 | 0 | 58 |
+| few_long 48 GiB, r1 - r3 | official | default -> auto, dynamic | 12 | 0 | 0 |
+| known 48 GiB, r1 - r3 | official | fixed 16K -> dynamic | 128 | 0 | 0 |
+| gate (slot 500) | greedy and official | base f0bc284 -> this branch default; fixed -> auto, dynamic | 24; 15 | 0 | 0 |
+
+0 different in every comparison. Greedy identity against the DEFAULT fixed arm on a workload cell rests on the
+gate's 15 contexts only.
+
+**Open / unexplained:**
+
+* Refused fit-check counts vary by a few between repetitions of one-wave cells with identical completed sets, step
+  counts and hashes (known, fixed 16K: 1,608 / 1,608 / 1,596; many_short default: 12,010 / 12,006 / 12,009). In
+  known r3 only 6 contexts waited more than 0.5 s for their first batch against 125 in r1 and r2, i.e. the first
+  step saw a different number of the call-by-call submissions of the first driver. That is the same driver defect
+  acting on the first wave (shown for known; HYPOTHESIS for many_short); it is not re-measured with the new driver.
+* The CPU page model matched the GPU in every completed count and, for slot 560, step and refusal counts; it has
+  no clock, so no time in section 1 is a measurement of the engine.
 
 ### 2.3 Reserved VRAM of the uncapped arena: breakdown (few_long, 48 GiB; `gpu_runs.csv`, slot logs 530 - 532)
 

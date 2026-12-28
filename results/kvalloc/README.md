@@ -27,7 +27,7 @@ Seeded random schedules of steps, forks, snapshots, releases, evictions to host 
 three ways (two fixed pools; a tight arena; an arena with the fixed pools' bytes), with `KvManager::check()` and the
 arena's check after every operation and every row a step may read compared with what was written: 6 configurations
 (host tier on / off, events completing late, affinity on / off), 30,000 operations each, **0 rows different of
-382 million compared**, chunks changed pool 1,441 - 7,993 times per run, no page in use after the last release.
+513 million compared**, chunks changed pool 1,441 - 7,993 times per run, no page in use after the last release.
 With the same bytes the arena refused 0 steps in every configuration (the two fixed half-and-half pools: 0 - 14).
 Negative control (a chunk given back with one page still in use): caught by `check()` and, with the check off, by
 the row comparison (2 of 2).
@@ -92,7 +92,21 @@ in any cell (rows `dynamic_affinity`): **not worth having**; by the protocol it 
 The bookkeeping time is host time of the real page-manager code without its CUDA calls: about 0.1 s over a run of
 38,000 fit checks and steps in the largest cell, +0.009 s for the arena.
 
-## 2. GPU results
+## 2. GPU results (MEASURED-GPU)
 
-Pending: gate (slot `500_kva_gate.sh`), then the cells of the protocol. This section is filled from the slot logs;
-nothing here is claimed until measured.
+### 2.1 Correctness gate (slot `500_kva_gate.sh`, log `slot_logs/500_kva_gate.sh.log`, binary `hier_bench.kva2`)
+
+| check | result |
+|---|---|
+| fork / snapshot / copy-on-write / eviction matrix, whole model, arena on, page-table check and poison on | 21,120 positions against clean executions, **0 different**, 0 NaN / Inf, 448 invariant checks, no page leaked |
+| random stress, 4,000 operations, 4 layers, window 200, arena on (seeds 2, 7; seed 3 with affinity) | 2,985 / 3,317 / 3,572 positions verified against clean recomputation, **0 different**, 4,001 invariant checks each, no leak |
+| negative controls with the arena on (`counts`, `early`, `stale`) | all three fail as required (page accounting; page-table check; illegal memory access through a stale entry) |
+| rule 1: default path of this branch against the binary built from base commit f0bc284 (mixed 20 x 2K + 4 x 8K, 64 tokens) | replies hash **equal**: official sampling e05e9ca98f07be73, greedy 91874d163afa2ffa; 24 / 24 completed in both |
+| rule 2: arena against the base binary, same workload (greedy run with the page-table check on) | **equal**, sampled and greedy |
+| rule 2: kvmix 12 x 2K + 2 x 8K + 1 x 16K, greedy, fixed vs automatic vs dynamic | 15 contexts completed in each, **0 different** per-context reply hashes |
+
+The ring checks started at 77 - 83 C (they compare bits, not speed); the identity runs started at <= 68 C.
+
+### 2.2 Workload cells
+
+Pending (slots `510` - `542`). Nothing is claimed until measured.

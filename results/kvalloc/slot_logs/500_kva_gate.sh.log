@@ -1,0 +1,106 @@
+start 2026-12-28T08:37:15+09:00 gpu 77, 1410 MHz, 427 MiB, 105.17 W
+9d22663a25468f5a8859792ec4e9c1b30bb14117c471de8e534f76285a2356f0  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.kva2
+32c30f9396f64291e96be1f936b8267cb5a0e738b46bddf88c8f1fe74cb15e86  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/hier_bench.base_f0bc284
+356a4c82a3601f65f17e212cfe4b5dc385189de6c8d6de0a1b10060db0d7e07f  /tmp/claude-1000/s/361883821474/scratchpad/kva/bin/muse_kv_ring_check.kva2
+=== matrix_shared: --mode matrix --ring 1 --many 4
+EXIT matrix_shared 0 2026-12-28T08:37:48+09:00 gpu 83, 1410 MHz, 427 MiB, 121.29 W
+      1 MATRIX ring=1 layers=-1: 21120 positions compared with clean executions, 0 different, 0 without a reference, 0 rows with NaN/Inf; 448 invariant checks; pages leaked: no
+      1 MUSE_KV_RING_CHECK matrix ok
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 933 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 81, global 64 chunks
+=== stress_shared_s2: --layers 4 --mode stress --ring 1 --window 200 --ops 4000 --seed 2
+EXIT stress_shared_s2 0 2026-12-28T08:38:08+09:00 gpu 83, 1410 MHz, 427 MiB, 124.14 W
+      1 MUSE_KV_RING_CHECK stress ok
+      1 STRESS ring=1 window=200 layers=4 seed=2: 4000 operations, 92877 rows, 240 checkpoints (clean recomputations), 2985 positions verified, 0 different, 0 rows with NaN/Inf; 4001 invariant checks; pages leaked: no; 19 s
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 145 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 41, global 18 chunks
+=== stress_shared_s7: --layers 4 --mode stress --ring 1 --window 200 --ops 4000 --seed 7
+EXIT stress_shared_s7 0 2026-12-28T08:38:28+09:00 gpu 83, 1410 MHz, 427 MiB, 122.76 W
+      1 MUSE_KV_RING_CHECK stress ok
+      1 STRESS ring=1 window=200 layers=4 seed=7: 4000 operations, 89559 rows, 243 checkpoints (clean recomputations), 3317 positions verified, 0 different, 0 rows with NaN/Inf; 4001 invariant checks; pages leaked: no; 19 s
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 145 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 41, global 18 chunks
+=== stress_shared_aff_s3: --layers 4 --mode stress --ring 1 --window 200 --ops 4000 --seed 3
+EXIT stress_shared_aff_s3 0 2026-12-28T08:38:49+09:00 gpu 83, 1410 MHz, 427 MiB, 112.85 W
+      1 MUSE_KV_RING_CHECK stress ok
+      1 STRESS ring=1 window=200 layers=4 seed=3: 4000 operations, 94031 rows, 253 checkpoints (clean recomputations), 3572 positions verified, 0 different, 0 rows with NaN/Inf; 4001 invariant checks; pages leaked: no; 21 s
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 145 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 41, global 18 chunks; affinity on
+--- negative controls with the arena on: each of the three must end FAILED / EXCEPTION
+=== counts: --layers 4 --mode stress --ring 1 --window 200 --ops 300 --seed 1 --fault counts
+EXIT counts 1 2026-12-28T08:38:50+09:00 gpu 83, 1395 MHz, 427 MiB, 111.01 W
+      1 muse-glimmer: FAULT INJECTION 'early': local pages are freed while still in the window
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 145 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 41, global 18 chunks
+      1 muse_kv_ring_check: EXCEPTION: after create: slot 8 at length 250 holds 4 global and 2 local pages, expected 4 and 4
+=== early: --layers 4 --mode stress --ring 1 --window 200 --ops 300 --seed 1 --fault early
+EXIT early 1 2026-12-28T08:38:51+09:00 gpu 83, 1395 MHz, 427 MiB, 118.39 W
+      1 muse-glimmer: FAULT INJECTION 'early': local pages are freed while still in the window
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 145 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 41, global 18 chunks
+      1 muse_kv_ring_check: EXCEPTION: muse kv check: the step would read 0 global and 2 local page-table entries that are not held pages
+=== stale: --layers 4 --mode stress --ring 1 --window 200 --ops 300 --seed 1 --fault stale
+EXIT stale 1 2026-12-28T08:38:52+09:00 gpu 82, 1410 MHz, 427 MiB, 125.17 W
+      1 muse-glimmer: FAULT INJECTION 'stale': local pages are freed while still in the window
+      1 muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 145 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 41, global 18 chunks
+      1 muse_kv_ring_check: EXCEPTION: argmax: an illegal memory access was encountered
+--- default path against the base commit (rule 1), and the arena on the same workload (rule 2): replies hash
+id_base_sampled: cooled: 67, 1410 MHz, 427 MiB, 90.92 W
+HIER mixed workers 24 (every 6-th long: 8192 tokens, others 2048) | wall 58.6 s, completed 24, errors 0, memory deferrals 0 | admission order sLsssssLsssssssLsLssssss | mean rank long 10.0 short 11.8
+  replies hash e05e9ca98f07be73
+id_base_sampled: exit 0
+id_base_sampled: end 2026-12-28T08:41:33+09:00 gpu 82, 1410 MHz, 427 MiB, 125.07 W
+id_mine_sampled: cooled: 67, 1410 MHz, 427 MiB, 91.10 W
+HIER mixed workers 24 (every 6-th long: 8192 tokens, others 2048) | wall 58.4 s, completed 24, errors 0, memory deferrals 0 | admission order LsssssssssLssssssLsssssL | mean rank long 12.5 short 11.3
+  replies hash e05e9ca98f07be73
+id_mine_sampled: exit 0
+id_mine_sampled: end 2026-12-28T08:44:04+09:00 gpu 82, 1410 MHz, 427 MiB, 124.59 W
+id_shared_sampled: cooled: 68, 1410 MHz, 427 MiB, 90.71 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 6229 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 81, global 65 chunks
+HIER mixed workers 24 (every 6-th long: 8192 tokens, others 2048) | wall 58.7 s, completed 24, errors 0, memory deferrals 0 | admission order sssLsssssLssssLssssLssss | mean rank long 11.2 short 11.6
+  replies hash e05e9ca98f07be73
+id_shared_sampled: exit 0
+id_shared_sampled: end 2026-12-28T08:46:36+09:00 gpu 83, 1410 MHz, 427 MiB, 129.24 W
+id_base_greedy: cooled: 68, 1410 MHz, 427 MiB, 91.79 W
+HIER mixed workers 24 (every 6-th long: 8192 tokens, others 2048) | wall 58.7 s, completed 24, errors 0, memory deferrals 0 | admission order sssssLsssssLsssLsssssssL | mean rank long 13.5 short 11.1
+  replies hash 91874d163afa2ffa (greedy)
+id_base_greedy: exit 0
+id_base_greedy: end 2026-12-28T08:49:07+09:00 gpu 83, 1410 MHz, 427 MiB, 128.56 W
+id_mine_greedy: cooled: 68, 1410 MHz, 427 MiB, 91.29 W
+HIER mixed workers 24 (every 6-th long: 8192 tokens, others 2048) | wall 58.2 s, completed 24, errors 0, memory deferrals 0 | admission order sssssLsLssssLssssssssssL | mean rank long 11.8 short 11.4
+  replies hash 91874d163afa2ffa (greedy)
+id_mine_greedy: exit 0
+id_mine_greedy: end 2026-12-28T08:51:38+09:00 gpu 83, 1410 MHz, 427 MiB, 126.44 W
+id_shared_greedy: cooled: 68, 1410 MHz, 427 MiB, 94.72 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 6229 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 81, global 65 chunks
+HIER mixed workers 24 (every 6-th long: 8192 tokens, others 2048) | wall 58.8 s, completed 24, errors 0, memory deferrals 0 | admission order ssssLsssssLsssssLsssLsss | mean rank long 12.5 short 11.3
+  replies hash 91874d163afa2ffa (greedy)
+id_shared_greedy: exit 0
+id_shared_greedy: end 2026-12-28T08:53:59+09:00 gpu 83, 1410 MHz, 427 MiB, 128.70 W
+--- kvmix, greedy, three arms (rule 2): per-context hashes
+idk_fixed_greedy: cooled: 68, 1410 MHz, 427 MiB, 92.17 W
+KVMIX contexts 15 in 1 wave(s) | completed 15, refused 0 (KV full 0) | generated 960, 20.0 tok/s over the wall time of 47.9 s | first token p95 35.857187 s, wait mean 0.300881 p95 0.501417 s | memory deferrals 0, waits 0 | replies hash 23b4213dc9bbdd02 (greedy)
+  global K/V: most in use 0.81 GB (956 pages of 6302), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.27 GB (495 pages of 798), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.08 GB | page bookkeeping 0.0491 s in 670 fit checks + steps, scheduler planning 0.0018 s
+idk_fixed_greedy: exit 0
+idk_fixed_greedy: end 2026-12-28T08:56:19+09:00 gpu 82, 1410 MHz, 427 MiB, 123.11 W
+idk_auto_greedy: cooled: 68, 1410 MHz, 427 MiB, 91.12 W
+muse-glimmer: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:12,8192:2,16384:1: local 798 -> 798 pages, global 6302 -> 6302 pages
+KVMIX declared mix: HOUSHO_MUSE_KV_SPLIT_AUTO=2048:12,8192:2,16384:1
+KVMIX contexts 15 in 1 wave(s) | completed 15, refused 0 (KV full 0) | generated 960, 20.1 tok/s over the wall time of 47.8 s | first token p95 35.818186 s, wait mean 0.000258 p95 0.000266 s | memory deferrals 0, waits 0 | replies hash 23b4213dc9bbdd02 (greedy)
+  global K/V: most in use 0.81 GB (956 pages of 6302), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.27 GB (495 pages of 798), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.08 GB | page bookkeeping 0.0337 s in 680 fit checks + steps, scheduler planning 0.0018 s
+idk_auto_greedy: exit 0
+idk_auto_greedy: end 2026-12-28T08:58:40+09:00 gpu 82, 1410 MHz, 427 MiB, 127.28 W
+idk_dynamic_greedy: cooled: 68, 1410 MHz, 427 MiB, 93.17 W
+muse-glimmer: HOUSHO_MUSE_KV_SHARED=1: one arena of 8402 chunks x 2555904 bytes for both pools (1 local page or 3 global pages each); reserved: local 72, global 104 chunks
+KVMIX contexts 15 in 1 wave(s) | completed 15, refused 0 (KV full 0) | generated 960, 20.0 tok/s over the wall time of 47.9 s | first token p95 35.834914 s, wait mean 0.000256 p95 0.000265 s | memory deferrals 0, waits 0 | replies hash 23b4213dc9bbdd02 (greedy)
+  global K/V: most in use 0.81 GB (956 pages of 957), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  local  K/V: most in use 1.27 GB (495 pages of 495), steps refused by this pool alone 0, by both 0, to host 0.00 GB
+  both pools: most K/V in use together 2.08 GB | page bookkeeping 0.0341 s in 680 fit checks + steps, scheduler planning 0.0019 s
+  arena: 8402 chunks, fewest free 7572, most held global 319 local 513, chunks that changed pool: to global 150, to local 0 | global holes at most 1.3 % of its pages (2 pages) | allocator 0.0001 s
+idk_dynamic_greedy: exit 0
+idk_dynamic_greedy: end 2026-12-28T09:00:50+09:00 gpu 82, 1410 MHz, 427 MiB, 128.16 W
+GATE identity id_base_sampled vs id_mine_sampled: EQUAL (e05e9ca98f07be73 / e05e9ca98f07be73), completed 24 / 24
+GATE identity id_base_sampled vs id_shared_sampled: EQUAL (e05e9ca98f07be73 / e05e9ca98f07be73), completed 24 / 24
+GATE identity id_base_greedy vs id_mine_greedy: EQUAL (91874d163afa2ffa / 91874d163afa2ffa), completed 24 / 24
+GATE identity id_base_greedy vs id_shared_greedy: EQUAL (91874d163afa2ffa / 91874d163afa2ffa), completed 24 / 24
+GATE identity kvmix fixed vs idk_auto_greedy: 15 contexts completed in both, 0 different
+GATE identity kvmix fixed vs idk_dynamic_greedy: 15 contexts completed in both, 0 different
+end 2026-12-28T09:00:50+09:00 gpu 82, 1410 MHz, 427 MiB, 128.16 W

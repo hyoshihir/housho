@@ -331,7 +331,7 @@ def resolve(ref: str | None, cwd: str, want_latest: bool) -> S.Session | None:
         pick = sys.stdin.readline().strip()
         return items[int(pick) - 1] if pick.isdigit() and 0 < int(pick) <= len(items) else None
     for s in own_sessions(None):
-        if ref in s.id:
+        if ref in s.id or (ref.startswith("housho:") and ref[7:] in s.id):
             return s
     return S.load(ref)
 

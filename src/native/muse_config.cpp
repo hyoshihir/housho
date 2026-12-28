@@ -26,16 +26,23 @@ MuseConfig MuseConfig::from(const Gguf & g) {
     c.n_head_kv = (int) g.u64(k("attention.head_count_kv"));
     c.key_length = (int) g.u64(k("attention.key_length"));
     c.value_length = (int) g.u64(k("attention.value_length"));
-    c.n_rot = (int) g.u64(k("rope.dimension_count"));
+    // Files made by other converters (llama.cpp based quantizations) omit three keys that the original file has; each is
+    // determined by what the file does say: the rotated part is the whole head, the sliding layers use the same base, and the
+    // vocabulary is the token list. Anything else missing is still an error.
+    c.n_rot = (int) g.u64(k("rope.dimension_count"), (uint64_t) c.key_length);
     c.rope_freq_base = (float) g.f64(k("rope.freq_base"));
-    c.rope_freq_base_swa = (float) g.f64(k("rope.freq_base_swa"));
+    c.rope_freq_base_swa = (float) g.f64(k("rope.freq_base_swa"), (double) c.rope_freq_base);
     c.eps = (float) g.f64(k("attention.layer_norm_rms_epsilon"));
     c.sliding_window = (int) g.u64(k("attention.sliding_window"));
     if (!g.has(k("attention.sliding_window_pattern"))) bad("missing key " + k("attention.sliding_window_pattern"));
     for (uint64_t v : g.u64s(k("attention.sliding_window_pattern"))) c.sliding.push_back(v != 0);
     c.logit_scale = (float) g.f64(k("logit_scale"));
     c.final_logit_softcapping = (float) g.f64(k("final_logit_softcapping"));
-    c.n_vocab = (int) g.u64(k("vocab_size"));
+    {
+        const auto tk = g.metadata().find("tokenizer.ggml.tokens");
+        const uint64_t from_tokens = tk != g.metadata().end() && std::holds_alternative<std::vector<std::string>>(tk->second) ? std::get<std::vector<std::string>>(tk->second).size() : 0;
+        c.n_vocab = (int) (g.has(k("vocab_size")) ? g.u64(k("vocab_size")) : from_tokens);
+    }
     c.n_ctx_train = (int) g.u64(k("context_length"));
     c.bos = (int) g.u64("tokenizer.ggml.bos_token_id", (uint64_t) -1);
     c.eos = (int) g.u64("tokenizer.ggml.eos_token_id", (uint64_t) -1);

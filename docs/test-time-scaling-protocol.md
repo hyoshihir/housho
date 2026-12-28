@@ -1142,3 +1142,71 @@ All six arms under all three budgets would be 108 slots, about 60 GPU h on a 10-
 set). Only K-Ia (about 10 GPU h, under the 15 allowed for a first stage) is proposed to run after addendum 5a;
 everything after it waits for the coordinator. With four primary comparisons the chance that at least one passes
 the count part of the rule by chance is several times that of one comparison; this is stated, not corrected away.
+
+# Addendum 5a (2026-12-28, before any run of a K arm): detector setting of K2 / K4 / K5 / K6
+
+Part 1 of the run registration; part 2 (comparison set from the screen, seeds, slots, recomputed pass rates of
+the rule) is added when the screen is in, still before any K slot is queued.
+
+**Setting, fixed before the K runs:** `progress_info` with `progress_window` 8, `progress_points` 6,
+`progress_diminish` on, `progress_latch` 0 (no latch), detector code as merged from `muse-int` 0d69ba6. It is
+the integration lane's registered primary setting, passed on by the coordinator; this lane did not choose or
+tune it and will not change it after seeing a K result. The latch variant (detector version 2) is NOT an arm.
+
+**What is known about it before the runs** (the integration lane's offline evaluation,
+`docs/muse-stall-survey.md`, not this lane's result): on the second rated sample the detector is again not
+called better than the present rule. It flags fewer normal windows (weighted false positives 28.3 % against
+50.4 %) and misses more reference stalls (6 of 18 against 5 of 18 in the sample; weighted 43.7 % against
+13.1 %); the reference is unstable (Fleiss kappa 0.58, 18 stalls). The setting therefore trades fewer false
+alarms for more misses, and the offline evaluation cannot decide; the K ablation on real agents is the test.
+Consequences for reading K results: fewer interventions and a lower re-prefill rate in K2 / K4 are EXPECTED
+from the setting alone and are not by themselves evidence of better detection; the success count decides
+(rule of 5.3 and 5.4). K1 and K3 keep the built-in rule (12 turns). In K5 / K6 a level needs a full window of
+8 turns after the last intervention, so the ladder's levels are 8 turns apart at least.
+
+# Addendum 5b (2026-12-28, before any run of a K arm): owner's instruction set L - the first stage changes
+
+Owner's instruction set L of 2026-12-28, item 1: tuning of the detector's threshold ends; the present rule, the
+registered revised detector and the verdict-holding (latch) variant are compared by what the INTERVENTION
+does to task success and successes per GPU hour, not by classification accuracy; the first intervention is an
+appended notice that leaves the K/V cache intact; a stall verdict alone must never compact the context at once.
+This addendum corrects addenda 5 and 5a where they differ; nothing had been run or queued.
+
+- **K2 is withdrawn before any run** (detector + immediate rebuild: a stall verdict alone would compact the
+  context). Not a failed experiment; no result of K2 will exist.
+- **The latch variant is an arm, K4L**, against the sentence of 5a part 1 that it is not.
+- K5 / K6 (ladder, fork at level 3) are not in the first stage; a later stage on the coordinator's go-ahead.
+  Memory layouts of the integration lane are not combined into any K arm.
+
+**First stage K-Ia, equal wall clock, 3 seeds per arm:**
+
+| Arm | Stall verdict from | Answer to a verdict |
+|---|---|---|
+| K1 | present rule: 12 turns without a file change or a new test outcome | rebuild of the context with the notice (what runs today) |
+| K3 | present rule, the same | appended notice |
+| K4 | detector, `progress_window` 8, `progress_points` 6, `progress_diminish` on, no latch | appended notice |
+| K4L | detector at the latch variant's evaluated setting: `progress_window` 6, `progress_points` 4, `progress_diminish` on, `progress_latch` 4 | appended notice |
+
+**When a stall persists (K3, K4, K4L, identical):** every further verdict is answered by another appended
+notice; a verdict never rebuilds the context. The context is rebuilt only by the budget rule that every arm
+has (the context would pass `context_budget`, 48,000 tokens; this includes the case that the notice itself no
+longer fits). No strategy request, no fork, no return to a parked state, no ending of the session. After an
+answer the next verdict needs a full stretch again (K3: 12 turns; K4 / K4L: the detector's window), so only the
+source of the verdict differs between the three arms.
+
+**Primary comparisons (three):** K1 vs K3 (append-first against rebuild under the present rule), K3 vs K4,
+K3 vs K4L (does the source of the verdict matter once the intervention is cheap). Judged on solved count and
+solved per attributed GPU hour by the rule of 4.7 in its form; the detector's accuracy is not an outcome. With
+three primary comparisons the chance that at least one passes the count part by chance is about three times
+that of one comparison (simulated figure in part 2); this stands next to every verdict. Other indicators of 5.3
+are reported, including the re-prefill rate with its rejection rule.
+
+**Cost (ARITHMETIC):** 4 arms x 3 seeds x 2 slots x 0.56 GPU h = 13.4 GPU h on a set of 7-12 tasks; a set of
+13-18 tasks would be 20.2 GPU h and is not queued without the coordinator.
+
+**K4L is a second detector sensitivity, not a test of latching** (found by reading the module, no run; decided
+by the coordinator before registration, module unchanged): `ProgressDetector::reset_window()` clears the latch,
+and the runtime calls it whenever a stall verdict is answered - which is at once for every verdict in K3 / K4 /
+K4L. A latch, which in the offline evaluation kept an earlier flag inside a window from being read as progress
+at the window's last turn, has nothing to hold at run time. The latch is therefore inert in K-Ia, and K4 vs K4L
+compares two sensitivities of the detector (8 turns / 6 points against 6 turns / 4 points, both diminishing on).

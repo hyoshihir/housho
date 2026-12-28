@@ -2810,6 +2810,9 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     // and only what follows is evaluated. A log that has grown past a fifth of the budget starts again from its
     // newer half: one full evaluation, then append-only again.
     std::string stable;
+    const bool lay_append = cfg_.stable_prefix && cfg_.digest_layout == "append";
+    const bool lay_external = cfg_.stable_prefix && cfg_.memory_tools && cfg_.digest_layout == "external";
+    size_t digest_appended = 0;
     bool log_restarted = false;                                  // (event log only)
     if (cfg_.stable_prefix) {
         log_ += log_new_;
@@ -2819,8 +2822,42 @@ void Agent::compact(const std::string & task, const std::string & notice) {
             size_t h = log_.find('\n', log_.size() / 2);
             log_ = "- (older steps are in memory)\n" + (h == std::string::npos ? std::string() : log_.substr(h + 1));
         }
-        body += "\n\n# Activity log (every step so far, oldest first)\n" + log_;
-        stable = body;
+        if (lay_append) {
+            // Digest layout "append": the per-step entries (the same text the default layout writes behind the state)
+            // join the stable part and only ever grow at its end; a compaction appends the steps since the last one.
+            // Past the cap, or when the header changed, the stream starts again from its newer half under the log as it
+            // is then: one full evaluation. Tokens are kept and extended piece by piece, so the earlier tokens are
+            // the same by construction and the snapshot at their end is found.
+            std::string chunk;
+            for (; dstream_upto_ < turns_.size(); ++dstream_upto_) {
+                const std::string d = digest(turns_[dstream_upto_], 1u << 20);
+                if (!d.empty()) chunk += "\n" + d;
+            }
+            const size_t cap = (size_t) cfg_.keep_recent * 3;
+            digest_appended = chunk.size();
+            if (dstream_toks_.empty() || body != dstream_header_ || dstream_.size() + chunk.size() > cap) {
+                std::string all = dstream_ + chunk;
+                if (all.size() > cap / 2) {
+                    const size_t h = all.find("\n#", all.size() - cap / 2);
+                    all = h == std::string::npos ? std::string() : all.substr(h);
+                }
+                dstream_ = all;
+                dstream_header_ = body;
+                dstream_head_ = body + "\n\n# Activity log (every step so far, oldest first)\n" + log_ +
+                                "\n# Recent steps in full (oldest first; the list continues below as you work)";
+                dstream_toks_ = eng.tokenize(eng.chat().user_open() + eng.chat().user_text(dstream_head_ + dstream_));
+                log_restarted = true;
+                res_.digest_restarts++;
+            } else {
+                dstream_ += chunk;
+                const std::vector<Token> more = eng.tokenize(eng.chat().user_text(chunk));
+                dstream_toks_.insert(dstream_toks_.end(), more.begin(), more.end());
+            }
+            stable = dstream_head_ + dstream_;
+        } else {
+            body += "\n\n# Activity log (every step so far, oldest first)\n" + log_;
+            stable = body;
+        }
         body.clear();
     }
     if (cfg_.memory_tools && requests_.size() > 1) {
@@ -2880,7 +2917,7 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     size_t budget = (size_t) cfg_.keep_recent * 3;
     std::vector<std::string> recent;
     Addr digest_first = 0;
-    for (size_t i = turns_.size(); i > 0 && budget > 200; --i) {
+    for (size_t i = turns_.size(); i > 0 && budget > 200 && !lay_append && !lay_external; --i) {
         std::string d = digest(turns_[i - 1], budget);
         if (d.empty()) continue;
         if (d.size() > budget) break;
@@ -2892,6 +2929,9 @@ void Agent::compact(const std::string & task, const std::string & notice) {
         body += "\n\n# Most recent activity (oldest first)";
         for (size_t i = recent.size(); i > 0; --i) body += "\n" + recent[i - 1];
     }
+    // Digest layout "external": no step is shown in full; the log above names every step with its #address.
+    if (lay_external) body += "\n\n# Recent steps\nNot shown here. Every step of the activity log is archived whole under its #address: mem_read brings back "
+                              "any result you need again (exact text) - fetch it instead of running the step again.";
     body += "\n\nContinue the current request from here. Do not redo what the activity above shows as done.";
     rt_.sched().release(ctx_);                                   // first: the new context can then take the same place
     ctx_ = rt_.sched().create();
@@ -2905,7 +2945,7 @@ void Agent::compact(const std::string & task, const std::string & notice) {
     int n_stable = 0;
     if (cfg_.stable_prefix) {
         // tokenized apart, so that the stable part's tokens do not depend on what follows it
-        rest = eng.tokenize(fmt.user_open() + fmt.user_text(stable));
+        rest = lay_append ? dstream_toks_ : eng.tokenize(fmt.user_open() + fmt.user_text(stable));
         n_stable = (int) rest.size();
         const std::vector<Token> vol = eng.tokenize(fmt.user_text(body) + fmt.user_close());
         rest.insert(rest.end(), vol.begin(), vol.end());
@@ -2940,7 +2980,10 @@ void Agent::compact(const std::string & task, const std::string & notice) {
                ",\"n_sys\":" + std::to_string(n_sys) + ",\"n_stable\":" + std::to_string(n_stable) + ",\"n_volatile\":" + std::to_string((int) rest.size() - n_stable) +
                ",\"stable_chars\":" + std::to_string(stable.size()) + ",\"state_chars\":" + std::to_string(state_chars) +
                ",\"notice_chars\":" + std::to_string(notice.size()) + ",\"memory_chars\":" + std::to_string(wm_chars - state_chars) +
-               ",\"digest_chars\":" + std::to_string(body.size() - wm_chars) + ",\"log_restarted\":" + (log_restarted ? "true" : "false"));
+               ",\"digest_chars\":" + std::to_string(body.size() - wm_chars) + ",\"log_restarted\":" + (log_restarted ? "true" : "false") +
+               (cfg_.digest_layout.empty() ? std::string() : ",\"layout\":\"" + cfg_.digest_layout + "\",\"stream_chars\":" + std::to_string(dstream_.size()) +
+                                                              ",\"appended_chars\":" + std::to_string(digest_appended) + ",\"mem_calls\":" + std::to_string(res_.mem_calls) +
+                                                              ",\"mem_chars\":" + std::to_string(res_.mem_chars)));
     ev_len_ = n_sys + (int) rest.size();
     ev_len_max_ = std::max(ev_len_max_, ev_len_);
     pc_tool_ = pc_mem_ = pc_fork_ = pc_init_ = 0;                // what was pending is part of the rebuilt context now
@@ -3805,7 +3848,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 }
             }
             const double dt = since(tt);
-            if (is_mem) { res_.mem_s += dt; res_.mem_calls++; } else if (!blocks) { res_.tool_s += dt; }
+            if (is_mem) { res_.mem_s += dt; res_.mem_calls++; res_.mem_chars += (long) out.size(); } else if (!blocks) { res_.tool_s += dt; }
             const bool failed = out.rfind("error:", 0) == 0;
             {   // for the next turn's thinking tier: a failure asks for cause analysis; a routine success for little
                 const bool bad_exit = c.name == "run" && out.rfind("exit status ", 0) == 0 && out.rfind("exit status 0", 0) != 0;
@@ -4029,6 +4072,7 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 if (w > 0) pc.window = w;
                 if (cfg_.progress_points > 0) pc.min_points = cfg_.progress_points;
                 pc.diminish = cfg_.progress_diminish;
+                pc.latch_points = cfg_.progress_latch;
                 prog_ = ProgressDetector(pc);
                 prog_set_ = true;
             }

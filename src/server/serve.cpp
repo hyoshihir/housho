@@ -167,7 +167,7 @@ json result_json(Server & S, Session & s) {
         {"lead_prompt_tokens", r.prompt_tokens}, {"lead_cached_tokens", r.cached_tokens}, {"worker_prefill_tokens", m.worker_prefill},
         {"fork_inherited_tokens", m.fork_inherited_tokens}, {"forks", m.forks}, {"spawns", m.spawns}, {"tasks", m.tasks}, {"tasks_done", m.tasks_done},
         {"tasks_failed", m.tasks_failed}, {"workers_peak", m.workers_peak}, {"compactions", r.compactions}, {"rereads", r.rereads},
-        {"budget_grows", r.budget_grows}, {"stalls", r.stalls}, {"stall_appends", r.stall_appends}, {"pages_used", r.pages_used}, {"pages_unused", r.pages_unused},
+        {"budget_grows", r.budget_grows}, {"stalls", r.stalls}, {"stall_appends", r.stall_appends}, {"mem_chars", r.mem_chars}, {"digest_restarts", r.digest_restarts}, {"pages_used", r.pages_used}, {"pages_unused", r.pages_unused},
         {"files_kept", r.files_kept}, {"avoided_read_chars", r.avoided_read_chars}, {"out_refs", r.out_refs}, {"out_ref_hidden_chars", r.out_ref_hidden_chars}, {"out_ref_reads", r.out_ref_reads}, {"page_build_s", r.page_build_s}, {"rebuild_s", r.rebuild_s},
         {"stall_cost", {{"stalls", r.stalls}, {"appends", r.stall_appends}, {"rebuilds_stall", r.compactions_stall}, {"turns", r.stall_turns_sum}, {"gpu_s", r.stall_gpu_s}, {"generated", r.stall_generated}, {"prompt", r.stall_prompt},
                         {"recovered", r.stall_recovered}, {"not_recovered", r.stall_not_recovered}, {"open", r.stall_open}, {"recover_turns", r.stall_recover_turns},
@@ -489,6 +489,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.progress_window = o.value("progress_window", 0);
     ac.progress_points = o.value("progress_points", 0.0);
     ac.progress_diminish = o.value("progress_diminish", false);
+    ac.progress_latch = o.value("progress_latch", 0.0);
     ac.thought_branches = o.value("thought_branches", 0);
     ac.branch_share_state = o.value("branch_share_state", true);
     ac.verifier_search = o.value("verifier_search", false);
@@ -552,6 +553,7 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.branch_adopt_state = o.value("branch_adopt_state", false);
     ac.compact_target = o.value("compact_target", 1.0f);
     ac.stable_prefix = o.value("stable_prefix", false);
+    ac.digest_layout = o.value("digest_layout", std::string());
     ac.strip_thinking = o.value("strip_thinking", false);
     ac.think_budget_max = o.value("think_budget_max", 16000);
     ac.answer_budget_max = o.value("answer_budget_max", 12000);

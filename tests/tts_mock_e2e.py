@@ -165,11 +165,18 @@ try:
     rec, res, name = trial(dict(arm="H", k=4, groups=2, select="verify", retry=1, attempt_share=0.5, verify_share=0.2, retry_share=0.2))
     ss = {s["role"] + str(s["n"]): s for s in rec["sessions"]}
     cw = [ss[f"attempt{n}"]["cached_tokens"] for n in (1, 2, 3, 4)]
-    g1, g2 = cw[1] - cw[0], cw[3] - cw[2]
+    # The two groups run side by side. The first worker of a group starts from the root level's snapshot - or, when the
+    # other group's level has been evaluated by then, from the beginning the two group levels have in common (the
+    # scheduler shares undeclared common beginnings of declared prefixes; which group comes second is timing). So: at
+    # least one first worker starts at the root level exactly, the other at the root level or at ONE common beginning
+    # that is shorter than either group level; each sibling starts from its own group's full level.
+    root = c0 + r_lvl
+    g1, g2 = cw[1] - root, cw[3] - root                          # the two group levels, in tokens behind the root level
+    head = max(cw[0], cw[2]) - root                              # 0, or the common beginning of the two group levels
     check(rec["fallback"] is None and [g["plan"] for g in rec["tree"]["groups"]] == [True, True] and ss["lead1"]["cached_tokens"] == ss["lead2"]["cached_tokens"] == c0 + r_lvl,
           "H: both leads start from the root level (parked since the F trial: same task, same report)", (ss["lead1"]["cached_tokens"], c0 + r_lvl))
-    check(cw[0] == cw[2] == c0 + r_lvl and g1 > 5 and g2 > 5 and g1 != g2,
-          "H: a fork of a fork on the real scheduler - the first worker of each group starts from the root's snapshot and makes the group's; its sibling starts from the group's (the two groups' levels differ)", (c0, r_lvl, cw))
+    check(min(cw[0], cw[2]) == root and 0 <= head < min(g1, g2) and g1 > 5 and g2 > 5 and g1 != g2,
+          "H: a fork of a fork on the real scheduler - the first worker of a group starts from the root's snapshot (the later group's at most from the beginning both group levels share) and makes the group's; its sibling starts from the group's (the two groups' levels differ)", (c0, r_lvl, cw, head))
     cands = {x["n"]: x for x in rec["selection"]["candidates"]}
     check(cands[1]["signature"] == cands[2]["signature"] != cands[3]["signature"] == cands[4]["signature"] and (cands[1].get("verdict") or cands[2].get("verdict")) == "PASS"
           and rec["selection"]["chosen"] in (1, 2) and cat(name) == "beta" and rec["selection"]["retries"] == [] and rec["totals"]["retries"] == 0,

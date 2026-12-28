@@ -198,6 +198,9 @@ target_link_libraries(agent_prompt_golden housho_rt_mock)
 # Output by reference (AgentConfig::output_ref, default off): stub, out_read / out_grep, refusals, on the scripted engine.
 add_executable(output_ref_test tests/output_ref_test.cpp)
 target_link_libraries(output_ref_test housho_rt_mock)
+# Planted facts across compactions: what stays in view, what the digest cuts, exact restore with mem_read. CPU only.
+add_executable(digest_recall_test tests/digest_recall_test.cpp)
+target_link_libraries(digest_recall_test housho_rt_mock)
 # Row selection of the scheduler (HOUSHO_DECODE_BATCH, HOUSHO_STEP_BUDGET_MS, HOUSHO_SCHED_AGING) on the scripted engine:
 # the same output under every policy, the waiting bound, no starvation. CPU only; the model file for its tokenizer.
 # trace replay on the scripted engine (CPU): scheduler logic only, for switches whose effect is on admission and rows

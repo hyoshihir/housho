@@ -1,3 +1,4 @@
+#include "housho/native/cuda/device_info.h"
 #include "housho/native/cuda/glimmer_gpu.h"
 #include "housho/native/cuda/glimmer_i4.h"
 
@@ -8,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -70,13 +73,13 @@ __device__ __forceinline__ void load_row(const float * row, float4 (&v)[4], floa
     }
 }
 
-__device__ __forceinline__ float4 load_w4(const bf16 * w, int idx4) {
+__device__ __forceinline__ float4 load_w4(const bf16 * w, size_t idx4) {
     const uint2 u = ((const uint2 *) w)[idx4];
     const __nv_bfloat162 a = *(const __nv_bfloat162 *) &u.x, b = *(const __nv_bfloat162 *) &u.y;
     return make_float4(__low2float(a), __high2float(a), __low2float(b), __high2float(b));
 }
 
-__device__ __forceinline__ void store_bf16x4(bf16 * out, int idx4, float a, float b, float c, float d) {
+__device__ __forceinline__ void store_bf16x4(bf16 * out, size_t idx4, float a, float b, float c, float d) {
     __nv_bfloat162 lo = __floats2bfloat162_rn(a, b), hi = __floats2bfloat162_rn(c, d);
     ((uint2 *) out)[idx4] = make_uint2(*(uint32_t *) &lo, *(uint32_t *) &hi);
 }
@@ -181,19 +184,19 @@ __global__ void k_attn(const float * q, const int * pos, const int * seq, const 
     const int S = gridDim.z;
     for (int j = j0 + blockIdx.z * 4 + w; j <= p; j += 4 * S) {
         const int slot = full ? j : j % slots;
-        const size_t at = ((size_t) s * slots + slot) * KD + kvh * HD + lane * 4;
-        float kf[4], vf[4];
-        for (int i = 0; i < 4; ++i) {
-            kf[i] = __bfloat162float(kc[at + i]);
-            vf[i] = __bfloat162float(vc[at + i]);
-        }
-        float dot = qv[0] * kf[0] + qv[1] * kf[1] + qv[2] * kf[2] + qv[3] * kf[3];
+        const size_t at4 = (((size_t) s * slots + slot) * KD + kvh * HD) / 4 + lane;
+        const float4 kf = load_w4(kc, at4);
+        const float4 vf = load_w4(vc, at4);
+        float dot = qv[0] * kf.x + qv[1] * kf.y + qv[2] * kf.z + qv[3] * kf.w;
         for (int o = 16; o > 0; o >>= 1) dot += __shfl_xor_sync(0xffffffffu, dot, o);
         const float sc = dot * scale;
         const float mn = fmaxf(m, sc);
         const float a = __expf(m - mn), e = __expf(sc - mn);
         l = l * a + e;
-        for (int i = 0; i < 4; ++i) acc[i] = acc[i] * a + e * vf[i];
+        acc[0] = acc[0] * a + e * vf.x;
+        acc[1] = acc[1] * a + e * vf.y;
+        acc[2] = acc[2] * a + e * vf.z;
+        acc[3] = acc[3] * a + e * vf.w;
         m = mn;
     }
     if (lane == 0) sm[w] = m, sl[w] = l;
@@ -258,11 +261,17 @@ __global__ void k_softcap(float * z, size_t n) {
 __global__ void k_argmax(const float * z, int * out) {
     __shared__ float bv[256];
     __shared__ int bi[256];
-    const float * row = z + (size_t) blockIdx.x * V;
+    const float4 * row4 = (const float4 *) (z + (size_t) blockIdx.x * V);
     float v = -INFINITY;
     int idx = 0;
-    for (int i = threadIdx.x; i < V; i += blockDim.x)
-        if (row[i] > v) v = row[i], idx = i;
+    for (int i4 = threadIdx.x; i4 < V / 4; i4 += blockDim.x) {
+        const float4 f = row4[i4];
+        const int base = i4 * 4;
+        if (f.x > v) v = f.x, idx = base;
+        if (f.y > v) v = f.y, idx = base + 1;
+        if (f.z > v) v = f.z, idx = base + 2;
+        if (f.w > v) v = f.w, idx = base + 3;
+    }
     bv[threadIdx.x] = v;
     bi[threadIdx.x] = idx;
     __syncthreads();
@@ -284,6 +293,9 @@ __global__ void k_argmax(const float * z, int * out) {
 struct GlimmerGpu::Impl {
     Options opt;
     int slots_swa = 0;            // ring length of the sliding layers
+    int num_sms = 108;
+    int attn_split_override = 0;
+    int i4_dequant_threshold = I4_MAX_TOKENS;
     cublasHandle_t cublas = nullptr;
     cudaStream_t stream = nullptr;
     cudaEvent_t ev0 = nullptr, ev1 = nullptr;
@@ -317,6 +329,7 @@ struct GlimmerGpu::Impl {
     float *pacc = nullptr, *pml = nullptr;
     bf16 *hb = nullptr, *attb = nullptr, *actb = nullptr, *hfin = nullptr;
     int *d_tok = nullptr, *d_pos = nullptr, *d_seq = nullptr, *d_rows = nullptr, *d_arg = nullptr;
+    int *h_tok = nullptr, *h_pos = nullptr, *h_seq = nullptr, *h_rows = nullptr, *h_arg = nullptr;
 
     std::vector<float> logits_h;
     std::vector<int> argmax_h;
@@ -393,7 +406,7 @@ struct GlimmerGpu::Impl {
         }
         if (n <= I4_MAX_TOKENS) {
             i4_gemm(l.q, X, n, Y, stream);
-        } else if ((size_t) l.out * l.in <= scratch_elems) {
+        } else if (n > i4_dequant_threshold && (size_t) l.out * l.in <= scratch_elems) {
             // many tokens: the step is compute bound, so expand the weights once and let cuBLAS do the product
             i4_dequant(l.q, scratch, stream);
             const float alpha = 1.f, beta = 0.f;
@@ -412,6 +425,17 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     m.opt = opt;
     if (opt.max_tokens < 1 || opt.n_seq < 1 || opt.ctx_max < 1) throw std::runtime_error("glimmer: bad options");
     ck(cudaSetDevice(opt.device), "cudaSetDevice");
+    const auto & dev = device_info(opt.device);
+    m.num_sms = dev.num_sms;
+    if (const char * e = getenv("HOUSHO_GLIMMER_ATTN_SPLIT")) m.attn_split_override = std::max(0, atoi(e));
+    // On bandwidth-limited unified LPDDR5X (GX10/GB10), dequantising 572 MB wgu scratch for n=65..512
+    // wastes more bandwidth than chunked fused INT4 GEMM (~91.7 ms per 64-tok chunk; 668.8 ms vs 723.3 ms at n=512);
+    // keep 64 on discrete HBM GPUs (A100).
+    if (const char * e = getenv("HOUSHO_I4_DEQUANT_THRESHOLD")) {
+        m.i4_dequant_threshold = std::max(I4_MAX_TOKENS, atoi(e));
+    } else {
+        m.i4_dequant_threshold = dev.is_gx10() ? 512 : I4_MAX_TOKENS;
+    }
     ck(cudaStreamCreate(&m.stream), "stream");
     ck(cudaEventCreate(&m.ev0), "event");
     ck(cudaEventCreate(&m.ev1), "event");
@@ -419,7 +443,7 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     ckb(cublasSetStream(m.cublas, m.stream), "setstream");
     m.cublas_ws = m.alloc<char>(64u << 20);
     ckb(cublasSetWorkspace(m.cublas, m.cublas_ws, 64u << 20), "workspace");
-    m.slots_swa = C::window + opt.max_tokens;
+    m.slots_swa = C::window + std::max(opt.max_tokens, opt.swa_slack);
 
     const std::string L = "model.language_model.";
     m.emb = m.upload(m.tensor(st, L + "embed_tokens.weight", (size_t) V * H), (size_t) V * H);
@@ -470,6 +494,12 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     m.d_seq = m.alloc<int>(T);
     m.d_rows = m.alloc<int>(T);
     m.d_arg = m.alloc<int>(T);
+    const unsigned int pflags = dev.pinned_alloc_flags();
+    ck(cudaHostAlloc(&m.h_tok, T * sizeof(int), pflags), "pinned tok");
+    ck(cudaHostAlloc(&m.h_pos, T * sizeof(int), pflags), "pinned pos");
+    ck(cudaHostAlloc(&m.h_seq, T * sizeof(int), pflags), "pinned seq");
+    ck(cudaHostAlloc(&m.h_rows, T * sizeof(int), pflags), "pinned rows");
+    ck(cudaHostAlloc(&m.h_arg, T * sizeof(int), pflags), "pinned arg");
 }
 
 GlimmerGpu::~GlimmerGpu() {
@@ -479,6 +509,11 @@ GlimmerGpu::~GlimmerGpu() {
     for (auto & g : m.graphs) cudaGraphExecDestroy(g.second);
     for (void * q : m.owned) cudaFree(q);
     for (I4Matrix & q : m.i4_owned) i4_free(q);
+    if (m.h_tok) cudaFreeHost(m.h_tok);
+    if (m.h_pos) cudaFreeHost(m.h_pos);
+    if (m.h_seq) cudaFreeHost(m.h_seq);
+    if (m.h_rows) cudaFreeHost(m.h_rows);
+    if (m.h_arg) cudaFreeHost(m.h_arg);
     if (m.cublas) cublasDestroy(m.cublas);
     if (m.ev0) cudaEventDestroy(m.ev0);
     if (m.ev1) cudaEventDestroy(m.ev1);
@@ -489,23 +524,22 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
     Impl & m = *p_;
     const int n = (int) items.size();
     if (n < 1 || n > m.opt.max_tokens) throw std::runtime_error("glimmer: step size out of range");
-    std::vector<int> tok(n), pos(n), seq(n), rows;
+    int nw = 0;
     for (int i = 0; i < n; ++i) {
         const GlimmerItem & it = items[i];
         if (it.token < 0 || it.token >= V) throw std::runtime_error("glimmer: token id out of range");
         if (it.seq < 0 || it.seq >= m.opt.n_seq) throw std::runtime_error("glimmer: sequence slot out of range");
         if (it.pos < 0 || it.pos >= m.opt.ctx_max) throw std::runtime_error("glimmer: position beyond ctx_max");
-        tok[i] = it.token, pos[i] = it.pos, seq[i] = it.seq;
-        if (it.want_logits) rows.push_back(i);
+        m.h_tok[i] = it.token, m.h_pos[i] = it.pos, m.h_seq[i] = it.seq;
+        if (it.want_logits) m.h_rows[nw++] = i;
     }
-    ck(cudaMemcpyAsync(m.d_tok, tok.data(), n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
-    ck(cudaMemcpyAsync(m.d_pos, pos.data(), n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
-    ck(cudaMemcpyAsync(m.d_seq, seq.data(), n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
+    ck(cudaMemcpyAsync(m.d_tok, m.h_tok, (size_t) n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
+    ck(cudaMemcpyAsync(m.d_pos, m.h_pos, (size_t) n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
+    ck(cudaMemcpyAsync(m.d_seq, m.h_seq, (size_t) n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
     ck(cudaEventRecord(m.ev0, m.stream), "event");
 
-    const int nw = (int) rows.size();
     m.n_wanted = nw;
-    if (nw > 0) ck(cudaMemcpyAsync(m.d_rows, rows.data(), nw * 4, cudaMemcpyHostToDevice, m.stream), "copy");
+    if (nw > 0) ck(cudaMemcpyAsync(m.d_rows, m.h_rows, (size_t) nw * 4, cudaMemcpyHostToDevice, m.stream), "copy");
 
     auto launch_all = [&]() {
     k_embed<<<n, 256, 0, m.stream>>>(m.emb, m.d_tok, m.x);
@@ -524,7 +558,9 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
 
         m.gemm(y.wqkvg, m.hb, n, m.qkvg);
         k_qkprep<<<dim3(n, NH + 2 * NKV), HD, 0, m.stream>>>(m.qkvg, m.d_pos, m.d_seq, !full, full, slots, m.q, y.kc, y.vc);
-        const int S = n >= 16 ? 4 : n >= 4 ? 8 : 16;
+        const int S = m.attn_split_override > 0
+                          ? m.attn_split_override
+                          : (m.num_sms <= 64 ? (n >= 16 ? 2 : n >= 4 ? 4 : 8) : (n >= 16 ? 4 : n >= 4 ? 8 : 16));
         k_attn<<<dim3(n, NH, S), 128, 0, m.stream>>>(m.q, m.d_pos, m.d_seq, y.kc, y.vc, full, slots, m.pacc, m.pml);
         k_attn_merge<<<dim3(n, NH), 128, 0, m.stream>>>(m.qkvg, m.pacc, m.pml, S, m.attb);
         m.gemm(y.wo, m.attb, n, m.tmp);
@@ -587,8 +623,10 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
     m.logits_h.resize((size_t) nw * V);
     m.argmax_h.resize(nw);
     if (nw > 0) {
-        ck(cudaMemcpy(m.logits_h.data(), m.logits_d, (size_t) nw * V * 4, cudaMemcpyDeviceToHost), "logits copy");
-        ck(cudaMemcpy(m.argmax_h.data(), m.d_arg, nw * 4, cudaMemcpyDeviceToHost), "argmax copy");
+        ck(cudaMemcpyAsync(m.h_arg, m.d_arg, (size_t) nw * 4, cudaMemcpyDeviceToHost, m.stream), "argmax copy");
+        ck(cudaMemcpyAsync(m.logits_h.data(), m.logits_d, (size_t) nw * V * 4, cudaMemcpyDeviceToHost, m.stream), "logits copy");
+        ck(cudaStreamSynchronize(m.stream), "readback");
+        memcpy(m.argmax_h.data(), m.h_arg, (size_t) nw * 4);
     }
 }
 

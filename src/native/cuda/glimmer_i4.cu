@@ -1,3 +1,4 @@
+#include "housho/native/cuda/device_info.h"
 #include "housho/native/cuda/glimmer_i4.h"
 
 #include <cstdio>
@@ -153,12 +154,12 @@ __global__ void __launch_bounds__(32 * R * KP) k_gemm(const uint4 * __restrict__
     auto fetch = [&](int it, int u) {
         Stage s;
         const int kb = it * KQ + kp * U + u;
-        s.w = wq[vec_index(rs, kb, KB, lane)];
+        s.w = __ldg(&wq[vec_index(rs, kb, KB, lane)]);
         const size_t at = ((size_t) rs * NG + (kb * 64) / group) * 16;
-        s.s0 = __half2float(scale[at + g]);
-        s.s8 = __half2float(scale[at + g + 8]);
-        s.z0 = (0x4300u | zero[at + g]) * 0x00010001u;
-        s.z8 = (0x4300u | zero[at + g + 8]) * 0x00010001u;
+        s.s0 = __half2float(__ldg(&scale[at + g]));
+        s.s8 = __half2float(__ldg(&scale[at + g + 8]));
+        s.z0 = (0x4300u | __ldg(&zero[at + g])) * 0x00010001u;
+        s.z8 = (0x4300u | __ldg(&zero[at + g + 8])) * 0x00010001u;
         return s;
     };
 
@@ -235,18 +236,22 @@ __global__ void __launch_bounds__(32 * R * KP) k_gemm(const uint4 * __restrict__
     }
 
     // add the KP partial sums of each slab in a fixed order, then write
-    if (kp > 0) {
-        float * dst = red + (((size_t) sl * (KP - 1) + (kp - 1)) * NT * 4) * 32;
-        for (int j = 0; j < NT; ++j)
-            for (int i = 0; i < 4; ++i) dst[(j * 4 + i) * 32 + lane] = tot[j][i];
-    }
-    __syncthreads();
-    if (kp == 0) {
-        for (int p = 0; p < KP - 1; ++p) {
-            const float * src = red + (((size_t) sl * (KP - 1) + p) * NT * 4) * 32;
+    if constexpr (KP > 1) {
+        if (kp > 0) {
+            float * dst = red + (((size_t) sl * (KP - 1) + (kp - 1)) * NT * 4) * 32;
             for (int j = 0; j < NT; ++j)
-                for (int i = 0; i < 4; ++i) tot[j][i] += src[(j * 4 + i) * 32 + lane];
+                for (int i = 0; i < 4; ++i) dst[(j * 4 + i) * 32 + lane] = tot[j][i];
         }
+        __syncthreads();
+        if (kp == 0) {
+            for (int p = 0; p < KP - 1; ++p) {
+                const float * src = red + (((size_t) sl * (KP - 1) + p) * NT * 4) * 32;
+                for (int j = 0; j < NT; ++j)
+                    for (int i = 0; i < 4; ++i) tot[j][i] += src[(j * 4 + i) * 32 + lane];
+            }
+        }
+    }
+    if (kp == 0) {
         for (int j = 0; j < NT; ++j) {
             const int tok0 = j * 8 + 2 * t, r0 = rs * 16 + g;
             if (tok0 < n) y[(size_t) tok0 * out + r0] = tot[j][0], y[(size_t) tok0 * out + r0 + 8] = tot[j][2];
@@ -258,12 +263,15 @@ __global__ void __launch_bounds__(32 * R * KP) k_gemm(const uint4 * __restrict__
 template <int R, int NT, int KP, int U, int DEPTH> void launch(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
     if ((m.in / 64) % (KP * U)) throw std::runtime_error("i4: in is not a multiple of 64 * KP * U");
     const size_t xs_bytes = (size_t) 2 * KP * U * NT * 8 * XS_STRIDE * 2;
-    const size_t red_bytes = (size_t) R * (KP - 1) * NT * 4 * 32 * 4;
+    const size_t red_bytes = KP > 1 ? (size_t) R * (KP - 1) * NT * 4 * 32 * 4 : 0;
     const size_t smem = xs_bytes > red_bytes ? xs_bytes : red_bytes;
-    static bool configured = false;
-    if (!configured) {
+    int dev_id = 0;
+    cudaGetDevice(&dev_id);
+    if (dev_id < 0 || dev_id >= 16) dev_id = 0;
+    static bool configured[16] = {};
+    if (!configured[dev_id]) {
         ck(cudaFuncSetAttribute(k_gemm<R, NT, KP, U, DEPTH>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) smem), "smem attribute");
-        configured = true;
+        configured[dev_id] = true;
     }
     k_gemm<R, NT, KP, U, DEPTH><<<m.out / 16 / R, 32 * R * KP, smem, s>>>((const uint4 *) m.q, m.scale, m.zero, x, m.in, n, m.out, m.group, y);
 }
@@ -310,11 +318,28 @@ void i4_dequant(const I4Matrix & m, bf16 * w, cudaStream_t s) {
 // activation tiles and registers, so one block per iteration.
 void i4_gemm(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
     if (n < 1 || n > I4_MAX_TOKENS) throw std::runtime_error("i4_gemm: 1..64 tokens");
-    // more slabs per block read each activation tile fewer times, fewer blocks stream the weights with less parallelism
-    const bool wide = m.out / 16 / 4 >= 216;
+    const auto & dev = device_info();
+    if (dev.is_gx10()) {
+        // Tuned on real GB10 silicon (sm_121, 48 SMs, 100 KiB SMEM/SM, 273 GB/s unified LPDDR5X):
+        // KP=1 eliminates smem reduction & register spills for n=17..64 (+13% at n=32, +49% at n=64).
+        if (n <= 8) launch<2, 1, 4, 2, 2>(m, x, n, y, s);
+        else if (n <= 16) launch<2, 2, 4, 2, 2>(m, x, n, y, s);
+        else if (n <= 32) {
+            if (m.out % 64 == 0) launch<4, 4, 1, 2, 2>(m, x, n, y, s);
+            else launch<2, 4, 2, 2, 2>(m, x, n, y, s);
+        } else {
+            if (m.out % 128 == 0 && m.out / 16 / 8 >= 2 * dev.num_sms) launch<8, 8, 1, 2, 1>(m, x, n, y, s);
+            else if (m.out % 64 == 0) launch<4, 8, 1, 1, 2>(m, x, n, y, s);
+            else launch<2, 8, 2, 1, 2>(m, x, n, y, s);
+        }
+        ck(cudaGetLastError(), "i4 gemm");
+        return;
+    }
+    const bool wide = m.out / 16 / 4 >= 2 * dev.num_sms;
     if (n <= 8) wide ? launch<4, 1, 4, 2, 2>(m, x, n, y, s) : launch<2, 1, 4, 2, 2>(m, x, n, y, s);
     else if (n <= 16) wide ? launch<4, 2, 2, 4, 2>(m, x, n, y, s) : launch<2, 2, 2, 4, 2>(m, x, n, y, s);
     else if (n <= 32) launch<2, 4, 4, 1, 2>(m, x, n, y, s);
+    else if (dev.max_smem_optin < 147456) launch<2, 8, 2, 1, 2>(m, x, n, y, s);
     else launch<2, 8, 4, 1, 2>(m, x, n, y, s);
     ck(cudaGetLastError(), "i4 gemm");
 }

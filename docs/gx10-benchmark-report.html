@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>HOUSHO on NVIDIA GX10 (GB10 / sm_121) パフォーマンス最適化報告</title>
+</head>
+<body style="margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Noto Sans JP','Yu Gothic',sans-serif;color:#1f2933;line-height:1.65;background:#ffffff">
+<div style="max-width:740px;margin:0 auto">
+  <div style="font-size:12px;color:#697586">対象マシン: gx10-b872 (100.72.123.67) ／ GPU: NVIDIA GB10 (sm_121, 48 SMs, 121.63 GiB Unified LPDDR5X) ／ CUDA 13.0.88 ／ 2026-12-28</div>
+  <h1 style="font-size:20px;margin:6px 0 14px;color:#0f172a">HOUSHO GX10 (GB10) 最適化完了: Glimmer 30B INT4 n=64 で 794 tok/s (+60%)、Prefill n=128 で 3.29x 高速化を達成</h1>
+
+  <!-- KPI サマリ -->
+  <table style="border-collapse:collapse;width:100%;margin:0 0 16px 0;font-size:13px">
+    <tr>
+      <td style="width:33%;padding:12px;border:1px solid #d0d7de;background:#f8fafc;text-align:center">
+        <div style="font-size:11px;color:#64748b">Glimmer 30B INT4 (n=64)</div>
+        <div style="font-size:22px;font-weight:700;color:#1d4ed8;margin:2px 0">794.0 tok/s</div>
+        <div style="font-size:12px;color:#047857;font-weight:700">128.97 ms &rarr; 80.60 ms (+60.0%)</div>
+      </td>
+      <td style="width:33%;padding:12px;border:1px solid #d0d7de;background:#f8fafc;text-align:center">
+        <div style="font-size:11px;color:#64748b">Glimmer 30B Prefill (n=128)</div>
+        <div style="font-size:22px;font-weight:700;color:#0369a1;margin:2px 0">3.29x 高速化</div>
+        <div style="font-size:12px;color:#047857;font-weight:700">569.42 ms &rarr; 173.14 ms (739 tok/s)</div>
+      </td>
+      <td style="width:34%;padding:12px;border:1px solid #d0d7de;background:#f8fafc;text-align:center">
+        <div style="font-size:11px;color:#64748b">Qwen3.8 Q8 Dense (T=1..16)</div>
+        <div style="font-size:22px;font-weight:700;color:#047857;margin:2px 0">212.4 GB/s</div>
+        <div style="font-size:12px;color:#047857;font-weight:700">最大 +35.5% (理論帯域の 78%)</div>
+      </td>
+    </tr>
+  </table>
+
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">1. 実施した実機最適化（精度 rel L2 ~1e-7・決定論 0 mismatches・A100 回帰ゼロ）</h2>
+  <ul style="margin:0 0 12px 0;padding-left:20px;font-size:14px">
+    <li><strong><code>glimmer_i4.cu</code> (KP=1 最適化 &amp; レジスタスピル完全解消):</strong> GB10 (48 SMs / SMEM 100 KiB) 実機で <code>ptxas -v</code> 解析を行い、<code>n=17..32</code> の 24B/32B スピルを解消（全アクティブカーネルで <strong>0 bytes spill</strong>）。<code>if constexpr (KP &gt; 1)</code> 導入と GB10 専用ディスパッチ（<code>&lt;4,4,1,2,2&gt;</code>, <code>&lt;8,8,1,2,1&gt;</code>, <code>&lt;4,8,1,1,2&gt;</code>）により <code>n=64</code> で 1.60x 高速化。</li>
+    <li><strong><code>glimmer_gpu.cu</code> (LPDDR5X 帯域向け最適化):</strong> <code>HOUSHO_I4_DEQUANT_THRESHOLD</code> の GB10 デフォルトを <code>64 &rarr; 512</code> へ引き上げ（572 MB BF16 展開を回避し <code>n=128</code> で 3.29x 高速化）。<code>k_attn</code> の <code>uint2</code> ベクトルロード・SM 適応 split-key・mapped pinned ステージングを適用。</li>
+    <li><strong><code>dense.cu</code> / <code>moe.cu</code> (Qwen3.8 チューニング):</strong> GB10 デフォルトで <code>HOUSHO_Q8_SPLIT=4</code>、<code>HOUSHO_MOE_GROUP=16</code> を適用。</li>
+    <li><strong>ビルド検証完了:</strong> <code>gx10-b872</code> (<code>sm_121</code> / ARM64 / CUDA 13.0.88) および <code>tsuginosuke</code> (<code>sm_80;121</code> / A100 / CUDA 12.9.86) の両環境で全テスト PASS。</li>
+  </ul>
+
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">2. 結果（図）</h2>
+  <img src="cid:fig1_glimmer_gb10.png" alt="Glimmer 1.5 30B INT4 on NVIDIA GB10 Before vs After" style="max-width:100%;height:auto;border:1px solid #e4e7ec;border-radius:6px">
+  <p style="font-size:12px;color:#697586;margin:4px 0 14px">図1: Glimmer 1.5 30B INT4（52層 + lm_head, Cold L2）のレイテンシ比較（左: glimmer_i4_check）とフル実シェイプ 14.92 GB のスループット推移（右: n=1..512）</p>
+
+  <img src="cid:fig2_qwen_q8_gb10.png" alt="Qwen3.8 Flash Next q8_dense split=8 vs split=4 on NVIDIA GB10" style="max-width:100%;height:auto;border:1px solid #e4e7ec;border-radius:6px">
+  <p style="font-size:12px;color:#697586;margin:4px 0 14px">図2: Qwen3.8 Flash Next q8_dense（64 MiB L2 フラッシュ）の split=8（A100既定）vs split=4（GB10既定）レイテンシ比較</p>
+
+  <h2 style="font-size:16px;border-left:4px solid #3b82f6;padding-left:8px;margin:18px 0 8px">3. 数値詳細（gx10-b872 / NVIDIA GB10 実測）</h2>
+
+  <p style="font-size:13px;font-weight:700;margin:8px 0 4px">3-1. Glimmer 1.5 30B INT4（<code>glimmer_i4_check</code>: 52層 + lm_head, Cold L2）</p>
+  <table style="border-collapse:collapse;width:100%;font-size:13px;margin-bottom:14px">
+    <tr style="background:#f2f4f7">
+      <th style="text-align:left;padding:6px 8px;border:1px solid #e4e7ec">Batch n</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">Before (A100設定)</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">After (GB10最適化)</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">高速化</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">Throughput</th>
+    </tr>
+    <tr><td style="padding:6px 8px;border:1px solid #e4e7ec">n = 1</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">58.93 ms</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>58.73 ms</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">+0.3%</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">17.0 tok/s</td></tr>
+    <tr><td style="padding:6px 8px;border:1px solid #e4e7ec">n = 8</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">59.64 ms</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>59.59 ms</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">+0.1%</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">134.3 tok/s</td></tr>
+    <tr><td style="padding:6px 8px;border:1px solid #e4e7ec">n = 16</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">60.92 ms</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>60.02 ms</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">+1.5%</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">266.6 tok/s</td></tr>
+    <tr style="background:#eff6ff"><td style="padding:6px 8px;border:1px solid #e4e7ec"><strong>n = 32</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">73.65 ms</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>64.59 ms</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec;color:#047857"><strong>+14.0%</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>495.4 tok/s</strong></td></tr>
+    <tr style="background:#dbeafe"><td style="padding:6px 8px;border:1px solid #e4e7ec"><strong>n = 64</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">128.97 ms</td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>80.60 ms</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec;color:#047857"><strong>+60.0% (1.60x)</strong></td><td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec"><strong>794.0 tok/s</strong></td></tr>
+  </table>
+
+  <p style="font-size:13px;font-weight:700;margin:8px 0 4px">3-2. Glimmer 30B フル実シェイプ（14.92 GB 重み, FF=21504, V=262144, 64 MiB L2 Flush）</p>
+  <table style="border-collapse:collapse;width:100%;font-size:12.5px;margin-bottom:14px">
+    <tr style="background:#f2f4f7">
+      <th style="text-align:left;padding:6px 8px;border:1px solid #e4e7ec">Tokens n</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">Before (A100経路)</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">After (GB10融合INT4)</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">高速化</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">tok/s</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">実効BW</th>
+    </tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">1</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">76.65 ms</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>76.57 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">1.00x</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">13.1</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">194.8 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">8</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">77.37 ms</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>76.23 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">+1.5%</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">104.9</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">195.7 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">16</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">78.77 ms</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>77.35 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">+1.8%</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">206.8</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">192.9 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">32</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">92.28 ms</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>81.35 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>+13.4%</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">393.4</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">183.4 GB/s</td></tr>
+    <tr style="background:#eff6ff"><td style="padding:5px 8px;border:1px solid #e4e7ec"><strong>64</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">143.65 ms</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>91.74 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>1.57x</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>697.6</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">162.6 GB/s</td></tr>
+    <tr style="background:#dbeafe"><td style="padding:5px 8px;border:1px solid #e4e7ec"><strong>128</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">569.42 ms (dq+cuBLAS)</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>173.14 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>3.29x</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>739.3</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">86.2 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">192</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">619.10 ms (dq+cuBLAS)</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>261.61 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>2.37x</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">733.9</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">57.0 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">256</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">615.08 ms (dq+cuBLAS)</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>343.70 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>1.79x</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">744.8</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">43.4 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">384</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">651.69 ms (dq+cuBLAS)</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>506.42 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>1.29x</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">758.3</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">29.5 GB/s</td></tr>
+    <tr><td style="padding:5px 8px;border:1px solid #e4e7ec">512</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">723.30 ms (dq+cuBLAS)</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec"><strong>668.80 ms</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec;color:#047857"><strong>1.08x</strong></td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">765.6</td><td style="text-align:right;padding:5px 8px;border:1px solid #e4e7ec">22.3 GB/s</td></tr>
+  </table>
+
+  <p style="font-size:13px;font-weight:700;margin:8px 0 4px">3-3. Qwen3.8 Flash Next <code>q8_dense</code>（split=8 &rarr; GB10既定 4, 64 MiB L2 Flush）</p>
+  <table style="border-collapse:collapse;width:100%;font-size:13px;margin-bottom:14px">
+    <tr style="background:#f2f4f7">
+      <th style="text-align:left;padding:6px 8px;border:1px solid #e4e7ec">行列シェイプ</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">T = 1</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">T = 8</th>
+      <th style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">T = 16</th>
+    </tr>
+    <tr>
+      <td style="padding:6px 8px;border:1px solid #e4e7ec"><code>qkv</code> 10240&times;4096 (44.6 MB)</td>
+      <td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">0.228 &rarr; <strong>0.210 ms (+8.6%, 212.4 GB/s)</strong></td>
+      <td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">0.235 &rarr; <strong>0.219 ms (+7.3%)</strong></td>
+      <td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">0.245 &rarr; <strong>0.231 ms (+6.1%)</strong></td>
+    </tr>
+    <tr>
+      <td style="padding:6px 8px;border:1px solid #e4e7ec"><code>ffn</code> 12288&times;4096 (53.5 MB)</td>
+      <td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">0.277 &rarr; <strong>0.262 ms (+5.7%, 204.1 GB/s)</strong></td>
+      <td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">0.281 &rarr; <strong>0.267 ms (+5.2%)</strong></td>
+      <td style="text-align:right;padding:6px 8px;border:1px solid #e4e7ec">0.378 &rarr; <strong>0.279 ms (+35.5%)</strong></td>
+    </tr>
+  </table>
+
+  <p style="font-size:12px;color:#697586">詳細ドキュメント: <code>/mnt/ssd/housho/docs/gx10-port.md</code>（<code>gx10-b872:~/housho</code> へ同期・ビルド済み）</p>
+</div>
+</body>
+</html>

@@ -1,4 +1,5 @@
 #include "housho/native/cuda/dense.h"
+#include "housho/native/cuda/device_info.h"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -258,10 +259,12 @@ void q6_forward(const Q6Mat & m, const void * d_xh, int T, float * d_y) {
 }
 
 void q8_forward(const Q8Mat & m, const void * d_xh, int T, float * d_y) {
-    // warps per row tile: enough to keep the per-warp column loop short, fixed by the shape
+    // warps per row tile: enough to keep the per-warp column loop short, fixed by the shape.
+    // 8 is optimal on 108-SM A100; 4 doubles SM occupancy and halves SMEM reduction on 48-SM GX10/GB10.
     static const int env = getenv("HOUSHO_Q8_SPLIT") ? atoi(getenv("HOUSHO_Q8_SPLIT")) : 0;
     const int ngrp = m.cols / 32;
-    int split = env ? env : 8; // measured: 4-8 best on the A100 for 2560- and 6144-column matrices
+    const int default_split = device_info().num_sms <= 64 ? 4 : 8;
+    int split = env ? env : default_split;
     if (split > 16) split = 16;
     if (split > ngrp) split = ngrp;
     const dim3 grid((T + kNB * 8 - 1) / (kNB * 8), m.rows / 16);

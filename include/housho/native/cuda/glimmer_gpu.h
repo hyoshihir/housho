@@ -23,6 +23,7 @@ public:
         int n_seq      = 8;        // sequence slots
         int ctx_max    = 8192;     // positions a sequence may reach (the 13 full-attention layers keep all of them)
         int max_tokens = 512;      // most items in one step (also the slack of the sliding-window ring)
+        int  swa_slack = 0;        // extra ring length of the sliding layers: a sequence may be rolled back this far (at least max_tokens)
         bool int4      = false;    // quantise the projections to INT4 at load time (glimmer_i4.h); embeddings stay bf16
         int  group     = 128;      // INT4 group size, 64 or 128
         bool lm_head_int4 = true;  // with int4: also the output projection

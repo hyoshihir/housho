@@ -1,3 +1,4 @@
+#include "housho/native/cuda/device_info.h"
 #include "housho/native/cuda/moe.h"
 
 #include "housho/native/layout.h"
@@ -627,13 +628,14 @@ struct Tick {
 };
 } // namespace
 
-// Tokens of one expert per block: 8 (default, one mma column set) or 16 (HOUSHO_MOE_GROUP=16 or set_moe_group):
-// the decoded weights of a block then serve two column sets, so an expert's weights are read half as often.
+// Tokens of one expert per block: 8 (default on discrete HBM GPUs) or 16 (default on bandwidth-bound
+// unified LPDDR5X GX10/GB10, or HOUSHO_MOE_GROUP=16): decoded weights serve two column sets (2x less weight traffic).
 static int g_moe_group = 0;
 static int moe_group_max() {
     if (!g_moe_group) {
         const char * e = getenv("HOUSHO_MOE_GROUP");
-        g_moe_group = e && atoi(e) == 16 ? 16 : 8;
+        if (e) g_moe_group = atoi(e) == 16 ? 16 : 8;
+        else g_moe_group = device_info().is_gx10() ? 16 : 8;
     }
     return g_moe_group;
 }

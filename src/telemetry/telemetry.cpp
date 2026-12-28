@@ -6,8 +6,45 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 
 namespace housho {
+
+namespace {
+// Unified-memory fallback (e.g. NVIDIA GX10 / GB10 where nvmlDeviceGetMemoryInfo returns NOT_SUPPORTED).
+void read_proc_meminfo(uint64_t & total_bytes, uint64_t & used_bytes) {
+    FILE * f = fopen("/proc/meminfo", "r");
+    if (!f) return;
+    uint64_t mem_total_kb = 0, mem_avail_kb = 0;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long v = 0;
+        if (sscanf(line, "MemTotal: %llu kB", &v) == 1) mem_total_kb = v;
+        else if (sscanf(line, "MemAvailable: %llu kB", &v) == 1) mem_avail_kb = v;
+    }
+    fclose(f);
+    if (mem_total_kb > 0) {
+        total_bytes = mem_total_kb * 1024ull;
+        used_bytes = (mem_total_kb > mem_avail_kb ? mem_total_kb - mem_avail_kb : 0) * 1024ull;
+    }
+}
+
+uint64_t read_proc_self_rss() {
+    FILE * f = fopen("/proc/self/status", "r");
+    if (!f) return 0;
+    char line[256];
+    uint64_t rss_kb = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long v = 0;
+        if (sscanf(line, "VmRSS: %llu kB", &v) == 1) {
+            rss_kb = v;
+            break;
+        }
+    }
+    fclose(f);
+    return rss_kb * 1024ull;
+}
+}  // namespace
 
 GpuMonitor::GpuMonitor(int device) {
     if (nvmlInit_v2() != NVML_SUCCESS) return;
@@ -26,12 +63,19 @@ GpuMonitor::~GpuMonitor() {
 
 GpuMemory GpuMonitor::read() const {
     GpuMemory m;
-    if (!ok_) return m;
+    if (!ok_) {
+        read_proc_meminfo(m.total, m.used);
+        m.process_used = read_proc_self_rss();
+        return m;
+    }
     nvmlDevice_t d = (nvmlDevice_t) dev_;
     nvmlMemory_t mem;
-    if (nvmlDeviceGetMemoryInfo(d, &mem) == NVML_SUCCESS) {
+    if (nvmlDeviceGetMemoryInfo(d, &mem) == NVML_SUCCESS && mem.total > 0) {
         m.total = mem.total;
         m.used = mem.used;
+    } else {
+        // Unified-memory GPUs (GB10 / GX10) report NVML_ERROR_NOT_SUPPORTED for discrete VRAM.
+        read_proc_meminfo(m.total, m.used);
     }
     nvmlUtilization_t u;
     if (nvmlDeviceGetUtilizationRates(d, &u) == NVML_SUCCESS) {
@@ -55,6 +99,9 @@ GpuMemory GpuMonitor::read() const {
         for (unsigned i = 0; i < n; ++i) {
             if (procs[i].pid == pid) m.process_used = procs[i].usedGpuMemory;
         }
+    }
+    if (m.process_used == 0) {
+        m.process_used = read_proc_self_rss();
     }
     return m;
 }

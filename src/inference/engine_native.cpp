@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdlib>
 
+#include "housho/native/cuda/device_info.h"
 #include "housho/native/cuda/model.h"
 #include "housho/native/tokenizer.h"
 
@@ -57,15 +58,21 @@ Engine::Engine(const EngineConfig & cfg) : cfg_(cfg) {
     const int per_seq = cfg.kv_unified ? cfg.n_ctx : cfg.n_ctx / std::max(1, cfg.n_seq_max);
     o.max_positions = per_seq;
     // Positional rows come from one pool of pages shared by all sequences (27 KiB per
-    // position). It is sized by a VRAM budget, HOUSHO_NATIVE_KV_GIB (default 8), not by
-    // n_seq_max times the longest context: decode() reports "no room" (1) when it is full.
+    // position). It is sized by a VRAM budget, HOUSHO_NATIVE_KV_GIB (default 8 on discrete
+    // GPUs, 16 on 128 GiB unified-memory GX10/GB10), not by n_seq_max times the longest context.
     // One spare page per sequence: a fork that continues inside a shared page copies it.
+    const auto & dev = native::cuda::device_info();
+    const double default_kv_gib = (dev.integrated && dev.total_global_mem >= (100ull << 30)) ? 16.0 : 8.0;
     const double page_mib = 27.0 * n.page_len / 1024.0;
     const char * gib = getenv("HOUSHO_NATIVE_KV_GIB");
-    const long budget_pages = (long) ((gib ? atof(gib) : 8.0) * 1024.0 / page_mib);
+    const long budget_pages = (long) ((gib ? atof(gib) : default_kv_gib) * 1024.0 / page_mib);
     o.kv_pages = (int) std::min<long>(((long) cfg.n_ctx + n.page_len - 1) / n.page_len + cfg.n_seq_max, budget_pages);
-    // host tier for positional pages: HOUSHO_KV_HOST_GIB of pinned host memory (0: off, the default)
-    o.kv_host_pages = (int) ((double) env_int("HOUSHO_KV_HOST_GIB", 0) * 1073741824.0 / ((double) n.page_len * 12 * 2304));
+    // host tier for positional pages: HOUSHO_KV_HOST_GIB of pinned host memory (0: off, the default).
+    // On unified memory (GX10/GB10), host and GPU share the same physical RAM, so keep host tier off unless forced.
+    const int host_gib = env_int("HOUSHO_KV_HOST_GIB", 0);
+    o.kv_host_pages = (dev.integrated && !getenv("HOUSHO_KV_HOST_GIB"))
+                          ? 0
+                          : (int) ((double) host_gib * 1073741824.0 / ((double) n.page_len * 12 * 2304));
     n.gpu.reset(new QwenGpu(n.gguf, o));
     n.kv_check = env_int("HOUSHO_KV_CHECK", 0) != 0;
     cfg_.n_batch = n.max_tokens;

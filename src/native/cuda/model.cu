@@ -1,3 +1,4 @@
+#include "housho/native/cuda/device_info.h"
 #include "housho/native/cuda/model.h"
 
 #include <cuda_fp16.h>
@@ -6,6 +7,7 @@
 #include "housho/native/layout.h"
 
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -293,11 +295,12 @@ void QwenGpu::init(const EngineOptions & o) {
         emb_mode_ = o.emb_mode >= 0 ? o.emb_mode : env ? atoi(env) : 1;
         cache_rows_ = (size_t) 1 << o.ple_cache_log2;
         const size_t refs = T * (size_t) std::max(ple_heads_, 1);
+        const unsigned int pflags = device_info().pinned_alloc_flags();
         void * p = nullptr;
-        ck(cudaHostAlloc(&p, T * embd_row_, cudaHostAllocDefault), "pinned"), h_embd_ = (uint8_t *) p;
-        ck(cudaHostAlloc(&p, refs * std::max<size_t>(ple_row_, 1), cudaHostAllocDefault), "pinned"), h_rows_ = (uint8_t *) p;
-        ck(cudaHostAlloc(&p, refs * 4, cudaHostAllocDefault), "pinned"), h_idx_ = (int *) p;
-        ck(cudaHostAlloc(&p, refs * 8, cudaHostAllocDefault), "pinned"), h_inst_ = (int *) p;
+        ck(cudaHostAlloc(&p, T * embd_row_, pflags), "pinned"), h_embd_ = (uint8_t *) p;
+        ck(cudaHostAlloc(&p, refs * std::max<size_t>(ple_row_, 1), pflags), "pinned"), h_rows_ = (uint8_t *) p;
+        ck(cudaHostAlloc(&p, refs * 4, pflags), "pinned"), h_idx_ = (int *) p;
+        ck(cudaHostAlloc(&p, refs * 8, pflags), "pinned"), h_inst_ = (int *) p;
         d_embd_raw_ = dalloc<uint8_t>(T * embd_row_, io_bytes_);
         d_rows_ = dalloc<uint8_t>(refs * std::max<size_t>(ple_row_, 1), io_bytes_);
         d_idx_ = dalloc<int>(refs, io_bytes_);
@@ -311,7 +314,8 @@ void QwenGpu::init(const EngineOptions & o) {
         cache_step_.assign(cache_rows_, -1);
         if (any_ple) {
             const GTensor & pt = g_.get("per_layer_token_embd.weight");
-            madvise((void *) ((uintptr_t) pt.data & ~(uintptr_t) 4095), pt.nbytes, MADV_RANDOM);
+            const size_t pgsz = (size_t) std::max<long>(4096, sysconf(_SC_PAGESIZE));
+            madvise((void *) ((uintptr_t) pt.data & ~(uintptr_t) (pgsz - 1)), pt.nbytes, MADV_RANDOM);
         }
     }
     load_seconds = now() - t0;
@@ -427,8 +431,9 @@ void QwenGpu::set_emb_mode(int m) {
 double QwenGpu::ple_table_in_ram() const {
     const GTensor * pt = g_.find("per_layer_token_embd.weight");
     if (!pt) return 0;
-    const uintptr_t a = (uintptr_t) pt->data & ~(uintptr_t) 4095;
-    const size_t len = (uintptr_t) pt->data + pt->nbytes - a, pages = (len + 4095) / 4096;
+    const size_t pgsz = (size_t) std::max<long>(4096, sysconf(_SC_PAGESIZE));
+    const uintptr_t a = (uintptr_t) pt->data & ~(uintptr_t) (pgsz - 1);
+    const size_t len = (uintptr_t) pt->data + pt->nbytes - a, pages = (len + pgsz - 1) / pgsz;
     std::vector<unsigned char> v(pages);
     if (mincore((void *) a, len, v.data()) != 0) return -1;
     size_t in = 0;

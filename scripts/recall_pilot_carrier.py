@@ -284,12 +284,13 @@ def main():
     a = sys.argv[1:]
     d = a[0]
     out = a[a.index('--json') + 1] if '--json' in a else None
+    variant = a[a.index('--variant') + 1] if '--variant' in a else 'main'
     tmp = tempfile.mkdtemp(prefix='carrier_')
     states = {}
     for seed in range(11, 17):
         sd = os.path.join(tmp, 'm%d' % seed)
         os.makedirs(sd)
-        lab.call(['init', str(seed), 'main'], sd)
+        lab.call(['init', str(seed), variant], sd)
         states[seed] = json.load(open(os.path.join(sd, 'state.json')))
     rows, check = [], dict(n=0, stable_ok=0, state_ok=0, digest_ok=0)
     sessions_of = {}
@@ -323,7 +324,8 @@ def main():
             pat = {'code': re.compile(re.escape(S['code_b'].encode())), 'port': re.compile(rb'(?<!\d)%d(?!\d)' % S['port']),
                    'thr': re.compile(rb'^(?!\s*\[\d{5}\])[^\n]*(?:threshold|\bthr\b|\bT\s*[=:]|correct)[^\n]*?(?<!\d)%d(?!\d)|^(?!\s*\[\d{5}\])[^\n]*(?<!\d)%d(?!\d)[^\n]*(?:threshold|correct)' % (S['thr'], S['thr']), re.I | re.M)}
             planted = {}
-            for v, k in PLANT.items():
+            plant = PLANT if variant == 'main' else {'code': S['unit_stage'][S['want']], 'port': 9, 'thr': 10}
+            for v, k in plant.items():
                 rec = next((r for r in R if r['kind'] not in (1, 2, 10, 11) and (b'LAB-STAGE-%02d log' % k) in r['text'] and pat[v].search(r['text'])), None)
                 planted[v] = rec
             need = next((r for r in R if r['kind'] not in (1, 2, 10, 11) and b'stage 30 complete' in r['text']), None)
@@ -347,6 +349,16 @@ def main():
                                compaction_between_plant_and_answer=any(p['t'] < c < (ans or need)['t'] for c in st['comp_t']) if ans is not None else None,
                                at_need=where(need, v), at_answer=where(ans, v) if ans is not None else None,
                                fetched_between=[source(r, set()) for r in R if r['kind'] == 11 and need['addr'] < r['addr'] < (ans['addr'] if ans is not None else 10 ** 9) and pat[v].search(r['text'])])
+                    # route of the first fetch that brought the value after the need: a read of the planted record by its address
+                    # (the address stands in the index / log line), or a search whose result text holds the value
+                    mv = [r for r in R if r['kind'] == 11 and need['addr'] < r['addr'] < (ans['addr'] if ans is not None else 10 ** 9) and pat[v].search(r['text'])]
+                    row['route'] = None if not mv else 'address read' if mv[0]['text'].startswith(b'#%d [' % p['addr']) else 'content search' if source(mv[0], set()) == 'search' else 'other read'
+                    row['compaction_between_need_and_answer'] = any(need['t'] < c < ans['t'] for c in st['comp_t']) if ans is not None else None
+                    res = sess.get('result') or {}
+                    row['session'] = dict(turns=res.get('turns'), generated=res.get('generated_tokens'), rows_again=res.get('compact_evaluated'), compactions=res.get('compactions'),
+                                          mem_calls=res.get('mem_calls'), mem_chars=res.get('mem_chars'), index_lines=res.get('index_lines'), index_events=res.get('index_events'),
+                                          mem_s=round(sum(float(e.get('s', 0)) for e in sess['events'] if e.get('event') == 'mem_call'), 4),
+                                          log_lines_at_last_compaction=render(R, st['comp_t'][-1], opts, st)[0][0][2].count(b'\n') if st['comp_t'] else None)
                 rows.append(row)
     print('check of the rebuilt text against the sizes logged at %(n)d compactions: stable part equal %(stable_ok)d, state equal %(state_ok)d, digest equal %(digest_ok)d' % check)
     lays = []
@@ -384,7 +396,7 @@ def main():
         n = bare = lost = never = acc = 0
         for seed in range(11, 17):
             try:
-                io = [json.loads(l) for l in open(os.path.join(d, 'recall_' + L, 'io_main_%d.jsonl' % seed))]
+                io = [json.loads(l) for l in open(os.path.join(d, 'recall_' + L, 'io_%s_%d.jsonl' % (variant, seed)))]
             except OSError:
                 continue
             n += 1
@@ -397,6 +409,26 @@ def main():
                 sess = next((x for x in sessions_of.get(L, []) if x[0] == seed), None)
                 lost += bool(sess and need and any(need['t'] < c < fin[0]['t'] for c in sess[1]))
         print('| %s | %d | %d | %d | %d | %d |' % (L, n, bare, lost, never, acc))
+    if variant != 'main':
+        # retrieval score: correct of the values absent at the need, by route; retention answers are left out
+        print('\n| layout | values | retention (in context at the need; left out) | absent at the need | of those: by address read: correct / n | by content search: correct / n | other read: correct / n | no fetch with the value: correct / n | RETRIEVAL SCORE: correct of absent |')
+        print('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+        for L in lays:
+            X = [r for r in rows if r['layout'] == L and r.get('at_need')]
+            A = [r for r in X if first(r, 'at_need') == 'absent']
+            by = lambda k: '%d / %d' % (sum(r['correct'] for r in A if r.get('route') == k), sum(r.get('route') == k for r in A))
+            print('| %s | %d | %d | %d | %s | %s | %s | %s | %d of %d |' % (L, len(X), len(X) - len(A), len(A), by('address read'), by('content search'), by('other read'), by(None), sum(r['correct'] for r in A), len(A)))
+        print('\n| layout | value | absent at the need | route (per seed) | correct (per seed) |\n|---|---|---:|---|---|')
+        for L in lays:
+            for v in ('code', 'port', 'thr'):
+                X = sorted([r for r in rows if r['layout'] == L and r['value'] == v], key=lambda r: r['seed'])
+                print('| %s | %s | %d | %s | %s |' % (L, v, sum(first(r, 'at_need') == 'absent' for r in X), ' '.join((r.get('route') or '-').replace(' ', '_') for r in X), ' '.join(('1' if r['correct'] else '0') if r['answered'] else '-' for r in X)))
+        print('\n| layout | sessions | turns | generated tokens | rows evaluated again | compactions | memory-tool calls | characters fetched (about tokens) | memory-tool time s | log / index lines at the last compaction (min) |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
+        for L in lays:
+            Ss = [r['session'] for r in rows if r['layout'] == L and r['value'] == 'code' and r.get('session')]
+            g = lambda k: sum((x.get(k) or 0) for x in Ss)
+            print('| %s | %d | %d | %d | %d | %d | %d | %d (%d) | %.3f | %s |' % (L, len(Ss), g('turns'), g('generated'), g('rows_again'), g('compactions'), g('mem_calls'), g('mem_chars'), round(g('mem_chars') / 3.2), g('mem_s'),
+                                                                        min([x['log_lines_at_last_compaction'] for x in Ss if x['log_lines_at_last_compaction'] is not None] or [0])))
     if out:
         json.dump(rows, open(out, 'w'), indent=1)
 

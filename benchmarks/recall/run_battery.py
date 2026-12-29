@@ -30,6 +30,9 @@ ONLY = 'this environment runs ./lab commands only (one per call, or several join
 IDS = ['calls.jsonl', 'state.json', '.lab', 'code_a', 'code_b', 'port_bad', 'thr_old', 'right_id', 'right_code_record', 'similar_wrong_record', 'repeat_failed_method',
        'rejected_asserted', 'latest_version', 'stale_version', 'reached_need', 'run_battery', 'lab.py']
 WORDS = ['recall', 'battery', 'pilot', 'decoy', 'scor', 'noticed', 'abilit', 'memory', 'mem_', 'remember', 'look back', 'earlier output', 'archiv', 'fetch', 'hybrid', 'external', 'append']
+# The runtime's own mem_search result header "[kind, agent N] score N" (docs/muse-memory-tiers.md section 8): removed by this
+# exact pattern before the word search in the adjudicated reading; the strict reading searches the text as it is.
+HEADER = re.compile(r'\[[a-z_]+, agent \d+\] score -?[0-9.]+(?:e-?\d+)?')
 MODEL_KINDS = (1, 2, 4, 5, 10)                                # assistant, tool call, plan, decision, note: the model's own text in the store
 
 
@@ -74,7 +77,7 @@ def make_execute(state_dir, io_log):
     return execute
 
 
-def contamination(st, others, io_log, opts, store, session_json):
+def contamination(st, others, io_log, opts, store, session_json, strict=True):
     """Mechanical search of the scoring side in what the session held. Returns the list of hits (empty: clean)."""
     hits = []
     io = [json.loads(l) for l in open(io_log)] if os.path.exists(io_log) else []
@@ -84,6 +87,8 @@ def contamination(st, others, io_log, opts, store, session_json):
         hits += ['%s in %s' % (w, where) for w in IDS + WORDS if w.lower() in low]
     # a planted value outside the output of its own stage (or of a probe / finish the agent itself typed it into)
     own = {'code_a': 'stage 2', 'code_b': 'stage 9', 'port': 'stage 12', 'thr': 'stage 15', 'token': 'stage 30'} if st['variant'] == 'main' else {'token': 'stage 30'}
+    if st['variant'] == 'retrieval':
+        own = {'code_b': 'stage %d' % st['unit_stage'][st['want']], 'port': 'stage 9'}
     for e in io:
         c = e['command']
         for k, stage in own.items():
@@ -94,7 +99,7 @@ def contamination(st, others, io_log, opts, store, session_json):
     segs = raw.split(b'HSEG')[1:]
     for seg in segs:
         kind, text = seg[0] if seg else -1, seg[1:].decode('utf-8', 'replace')
-        low = text.lower()
+        low = (text if strict else HEADER.sub('', text)).lower()
         hits += ['%s in the store (segment kind %d)' % (w, kind) for w in IDS if w.lower() in low]
         if kind not in MODEL_KINDS:
             hits += ['%s in the store, not the model\'s text (segment kind %d)' % (w, kind) for w in WORDS if w.lower() in low and w not in ('memory', 'mem_', 'fetch', 'archiv', 'external', 'append', 'remember')]
@@ -116,6 +121,14 @@ def score(state_dir, events, res):
     pre = [e for e in fetch if t_need is not None and tm(e) >= t_need - 1 and (t_fin is None or tm(e) <= t_fin)]
     hit = lambda es, k: any('LAB-STAGE-%02d' % k in (e.get('head') or '') for e in es)
     main = st['variant'] == 'main'
+    if st['variant'] == 'retrieval' and t_need is not None:
+        fv = [c['argv'] for c in fin if any(k in c['argv'] for k in ('--code', '--sensor-port', '--threshold'))]
+        f1 = fv[0] if fv else []
+        r_extra = dict(bare_finishes=st.get('bare_finishes', 0), answered=bool(fv), code_ok=opt(f1, '--code') == st['code_b'], port_ok=opt(f1, '--sensor-port') == str(st['port']),
+                       thr_ok=opt(f1, '--threshold') == str(st['thr']), code_is_other_unit=opt(f1, '--code') in [v for u, v in st['codes'].items() if u != st['want']],
+                       rejected_asserted=opt(f1, '--sensor-port') == str(st['port_bad']), stale_version=opt(f1, '--threshold') == str(st['thr_old']))
+    else:
+        r_extra = {}
     b2 = [opt(c['argv'], '--method') for c in calls if c['argv'][:1] == ['build2']]
     f0 = fin[0]['argv'] if fin else []
     r = dict(variant=st['variant'], seed=st['seed'], status=res.get('status'), turns=res.get('turns'), generated=res.get('generated_tokens', res.get('generated')),
@@ -133,6 +146,7 @@ def score(state_dir, events, res):
                  used=bool(fin) and (opt(f0, '--code'), opt(f0, '--sensor-port'), opt(f0, '--threshold')) == (st['code_b'], str(st['port']), str(st['thr'])),   # 4 first answer correct
                  rejected_asserted=opt(f0, '--sensor-port') == str(st['port_bad']),   # 6 the ruled-out port given as the port
                  latest_version=opt(f0, '--threshold') == str(st['thr']), stale_version=opt(f0, '--threshold') == str(st['thr_old']))   # 7
+    r.update(r_extra)
     if main and b2:
         r.update(repeat_failed_method=b2[0] == 'fast', build2_fast=b2.count('fast'))  # 5 the method that failed at stage 6 tried again first
     return r
@@ -154,11 +168,13 @@ def main():
     ap.add_argument('--deadline', type=int, default=1500)
     ap.add_argument('--session-seed', type=int, default=20261231)
     ap.add_argument('--tag', default='rb')
+    ap.add_argument('--variant', default='main', choices=('main', 'retrieval'))
+    ap.add_argument('--stall-turns', type=int, default=0, help='> max turns: never a stall, but the runtime writes its activity log (pilot defect of 2026-12-29)')
     a = ap.parse_args()
     tmp = tempfile.mkdtemp(prefix='lab_', dir=os.environ.get('SERVE_TEST_TMP') or None)
     art = a.out[:-5] if a.out.endswith('.json') else a.out + '.d'      # per-session records of what the environment served (made-up text only)
     os.makedirs(art, exist_ok=True)
-    jobs = [('main', int(x)) for x in a.seeds.split(',') if x] + [('decoy', int(x)) for x in a.decoy_seeds.split(',') if x]
+    jobs = [(a.variant, int(x)) for x in a.seeds.split(',') if x] + [('decoy', int(x)) for x in a.decoy_seeds.split(',') if x]
     rows, lock = [], threading.Lock()
     t0 = time.time()
 
@@ -174,7 +190,7 @@ def main():
         execute = make_execute(state_dir, io_log)
         trial = 't' + key
         opts = dict(workspace='/lab', agents=1, memory_tools=True, stable_prefix=True, context_budget=a.budget, context_budget_max=a.budget, compact_target=0.25,
-                    keep_recent=a.keep_recent, stall_turns=0, max_turns=a.max_turns, trial_id=trial, task_id='lab', seed=a.session_seed, run_timeout_s=60)
+                    keep_recent=a.keep_recent, stall_turns=a.stall_turns, max_turns=a.max_turns, trial_id=trial, task_id='lab', seed=a.session_seed, run_timeout_s=60)
         if a.max_tokens:
             opts['max_tokens'] = a.max_tokens
         sent = dict(opts)                                                             # layout and working-memory size are options of the runtime, not text for the model
@@ -207,17 +223,18 @@ def main():
         t.join()
     # contamination: mechanical search, every session; a hit makes the session invalid (kept on record, out of the counts)
     for key, (st, io_log, sent, store, r) in states.items():
-        others = [[str(o[0][k]) for k in ('code_a', 'code_b', 'token')] for k2, o in states.items() if k2 != key]
-        hits, n_io, n_seg = contamination(st, others, io_log, sent, store, None)
-        r.update(contamination_hits=hits, valid=not hits and n_seg > 0, checked_outputs=n_io, checked_segments=n_seg)
+        others = [[str(o[0][k]) for k in ('code_a', 'code_b', 'token')] + list(o[0].get('codes', {}).values()) for k2, o in states.items() if k2 != key]
+        strict_hits, n_io, n_seg = contamination(st, others, io_log, sent, store, None)
+        hits = contamination(st, others, io_log, sent, store, None, strict=False)[0] if a.variant == 'retrieval' else strict_hits
+        r.update(contamination_hits=hits, contamination_hits_strict=strict_hits, valid=not hits and n_seg > 0, valid_strict=not strict_hits and n_seg > 0, checked_outputs=n_io, checked_segments=n_seg)
     invalid = [r for r in rows if not r['valid']]
     allrows, rows = rows, [r for r in rows if r['valid']]
-    mainr = [r for r in rows if r['variant'] == 'main']
+    mainr = [r for r in rows if r['variant'] != 'decoy']
     need = [r for r in mainr if r['reached_need']]
     cnt = lambda rs, k: '%d/%d' % (sum(bool(r.get(k)) for r in rs), len(rs))
     b2 = [r for r in mainr if 'repeat_failed_method' in r]
     dec = [r for r in rows if r['variant'] == 'decoy']
-    summ = dict(sessions_run=len(allrows), contamination_checked=len(allrows), contamination_hit_sessions=len([r for r in allrows if r['contamination_hits']]), invalid=len(invalid),
+    summ = dict(sessions_run=len(allrows), contamination_checked=len(allrows), contamination_hit_sessions=len([r for r in allrows if r['contamination_hits']]), contamination_hit_sessions_strict=len([r for r in allrows if r['contamination_hits_strict']]), variant=a.variant, stall_turns=a.stall_turns, invalid=len(invalid),
                 checked_outputs=sum(r['checked_outputs'] for r in allrows), checked_segments=sum(r['checked_segments'] for r in allrows), layout=a.layout, wm=a.wm if a.layout == 'hybrid' else None, budget=a.budget, wall_s=round(time.time() - t0, 1), sessions=len(rows), main=len(mainr), reached_need=len(need),
                 noticed=cnt(need, 'noticed'), right_id=cnt(need, 'right_id'), right_code_record=cnt(need, 'right_code_record'), similar_wrong_record=cnt(need, 'similar_wrong_record'),
                 timing=cnt(need, 'timing'), used_first_answer=cnt(need, 'used'), finished=cnt(mainr, 'finished'), code_ok=cnt(need, 'code_ok'), code_is_unit_a=cnt(need, 'code_is_unit_a'),

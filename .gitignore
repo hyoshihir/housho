@@ -51,3 +51,5 @@ results/muse-int/digest_layout/*
 !results/muse-int/digest_layout/*.md
 results/muse-int/recall_pilot/*
 !results/muse-int/recall_pilot/*.md
+results/muse-int/recall_retrieval/*
+!results/muse-int/recall_retrieval/*.md

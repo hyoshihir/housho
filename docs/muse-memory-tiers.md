@@ -371,3 +371,52 @@ line's address - there were no index lines.
 * **GPU cost if ordered (ESTIMATE from the pilot's slots: 315-712 s of GPU work per layout, 8 sessions):** a new
   frozen server with the index fix, then A, B, external, D 1,024 and D 4,096 with 6 + 2 sessions each: 5 slots of
   at most 15 minutes, about 1 GPU-hour with cooling; D 2,048 can be added for 12 minutes. Selection use only.
+
+## 10. Retrieval variant: registration (2026-12-29, written before queuing; coordinator's conditions)
+
+The withdrawals of section 9 stand. This run is for SELECTION of what to test on real agents only; no capability
+statement rests on it. Its sessions are NOT compared with the first pilot's (other lab variant, other harness
+mode, other server binary).
+
+1. **Layouts and count.** A (present), B (append), C (external), D 1,024, D 2,048: five slots `3zzl1`-`3zzl5`,
+   placed after the seven queued slots. Per layout 6 retrieval sessions (seeds 11-16) + 2 decoy sessions (seeds
+   21, 22), the count of the first pilot: 40 sessions, 18 planted values per layout. **What 6 sessions can show:**
+   whether a route works at all (a layout whose absent values are almost never recovered, or one route that is
+   never used), and where the values were. **What they cannot show:** a ranking of layouts that differ by a few
+   values - one session moves 3 of 18. Differences of 3 values or fewer between two layouts are reported as "not
+   separated".
+2. **Harness mode.** As the first pilot (context budget 12,000, `keep_recent` 3,000, 90 turns, 1,500 s, official
+   sampling, session seed 20261231, 8 concurrent) except: lab variant `retrieval` (section 9.6) and `stall_turns`
+   1,000 (more than the turn limit: no stall rebuild can happen, and the runtime writes its activity log in every
+   layout). Options are the same for the five layouts apart from `digest_layout` / `wm_budget`.
+3. **Pre-flight, on the CPU, before any model run** (`tests/recall_retrieval_mock.py`, run through the same
+   harness in the same mode on the scripted server; result recorded beside the frozen binary and printed by every
+   slot): per layout - the activity log / index lines are written (22 lines at the last compaction before the
+   need; 35-39 index lines counted by the runtime in the hybrid), the port stage's line carries its #address
+   (hybrid: also its subject) and not the value; the rebuilt context, which contains the request, has the logged
+   sizes at every compaction, so the instruction is in the context after a compaction, and the lab repeats the
+   last step's text on `status` and on a finish without values; all three values are absent at the need with a
+   compaction in between; `mem_read` of the line's address returns the value. **Word list against the runtime's
+   own texts:** scripted sessions that call every memory tool (search, read, next, prev, trace, write, pin,
+   release, event, notes) are put through the contamination search: 0 hits in the adjudicated reading; in the
+   strict reading the only hit is the `mem_search` header ("scor", segment kind 11) - no other text a tool emits
+   matches the list. RESULT: ALL PASS (40 checks).
+4. **Scoring, fixed here** (`scripts/recall_pilot_carrier.py --variant retrieval`): per value the carrier at the
+   need from the rebuilt context (the rebuild must equal the logged sizes; a session where it does not is
+   reported and left out). A value in context at the need = RETENTION, left out of the score. A session without a
+   compaction between planting and need is void. **Retrieval score of a layout = correct of absent-at-need**
+   (first finish WITH values; a finish without values is free), reported per value (code / port / threshold)
+   and per route: read of the planted record by its address (the address stands in the log / index line), content
+   search (a `mem_search` result holding the value), other read, no fetch with the value. Agent-kept values (notes,
+   `mem_event`) are their own class. Also reported: wrong unit's code given, ruled-out port given, stale threshold
+   given, bare finishes, unfinished sessions, decoy fetches.
+5. **Cost per layout:** turns, generated tokens, rows evaluated again, compactions, memory-tool calls, characters
+   fetched and their approximate tokens (characters / 3.2), memory-tool time, GPU busy seconds, temperature.
+6. **Contamination, two readings, both reported in every table:** adjudicated (the `mem_search` header removed by
+   its exact pattern before the word search; criterion of section 8) and strict (text as it is; a session with any
+   hit invalid). The strict reading is expected to remove the sessions that searched, as before; that is stated,
+   not repaired. Any hit other than the header is adjudicated by the written criterion and listed.
+7. **Server binary: new and frozen** - `bin_serve21`, built from the commit that carries this section (the index
+   fix of section 9.2; commit and sha256 recorded below after the freeze and printed by every slot).
+8. **GPU time (ESTIMATE):** 5 slots of at most 15 minutes each, about 1 GPU-hour with cooling (68 C threshold,
+   start temperature printed). A failed slot stays on record as failed; none is repeated without an order.

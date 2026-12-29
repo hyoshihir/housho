@@ -330,6 +330,33 @@ Locked a strict FP32-intermediate SwiGLU reference first, then verified P2 (`i4_
 | **Llama3-70B** (`8192 / 28672`, `57344×8192`) | `128 / 64` | **Yes** (`3.42e-3 / 3.43e-3`, `0/0`) | **No gain at `g=128`** (`9.48→9.48 ms`, **`+0.0%`**) / `+5.5%` (`9.67→9.17`) at `g=64` | `+10.8%` (`g=128`) / `+0.2%` (`g=64`) | **Direct** (`HD=128`, GQA-agnostic) | Needs 2-tok M-pack (`GQA=8:1`) |
 
 - **Takeaway (Applicable ≠ Faster):** P2's BF16-intermediate path is **applicable and numerically sound** across all 8 `(architecture × group)` cases (`0` NaN, `0` determinism diff, `Rel L2 ~ 3.4e-3`), but **only speeds up layers where intermediate activation traffic is a substantial share of DRAM bytes** (idle GX10: Gemma2 `+37.5%`, Mistral `+11.4%`, DeepSeek-V3 `+7.6%`; **no speedup `+0.0%` on weight-dominated `Llama3-70B g=128`** where 235 MB weights dwarf L2, and mostly flat on compute-bound A100 fused `i4_gemm`).
-- **Automated doc verification:** `scripts/check_doc_claims.py` mechanically verifies throughput-sign arithmetic, P2 prefill-only attribution, absence of unconditional greedy-match claims, and gate-scope caveats across `README.md` and `docs/gx10-port.md`. *(Independent-day thermal soak reproduction is deferred to a future calendar day.)*
+- **Automated doc verification:** `scripts/check_doc_claims.py` mechanically verifies throughput-sign arithmetic, P2 prefill-only attribution, absence of unconditional greedy-match claims, and gate-scope caveats across `README.md` and `docs/gx10-port.md`.
 
 ![P2 BF16 Precision Distribution & Cross-Architecture Generality](fig_p2_logit_dist.png)
+
+### 18. Teacher-Forced 4,096-Position Flip Decomposition & 52-Layer Residual Drift
+
+To separate genuine per-step flips from autoregressive downstream cascade in Section 16's `2,721 / 4,096 (66.4%)` full-stack result, we re-ran all 8 diverse real prompts (`4,096` next-token predictions) **teacher-forced** on Baseline's exact token trajectory on the real `Muse-Glimmer-1.5-30B` INT4 checkpoint (A100 GPU 6) and captured all 52 residual layers on `05_md_tables` (`pos=1151`, SWA-1024 active):
+
+| Teacher-Forced Comparison (4,096 Independent Positions) | Total Flips (`/ 4,096`) | Exact Agree | `top1↔top2` Swaps | Position Buckets (`0..127 / 128..255 / 256..383 / 384..511`) | Flip Margin (`med / p90 / max`) | Non-Tie Flips (`m > 0.2` / `> 0.5`) |
+|---|---:|---:|---:|---|---|---:|
+| `P0+P1 (1,1,0)` vs `Baseline` | **`11 / 4,096` (`0.27%`)** | `99.73%` | `11 / 11` | `1 / 1 / 3 / 6` | `0.0288 / 0.0858 / 0.1106` | **`0 / 0`** |
+| **`P0+P1+P2 (1,1,1)` vs `Baseline`** | **`11 / 4,096` (`0.27%`)** | `99.73%` | `10 / 11` | `3 / 0 / 3 / 5` | `0.0288 / 0.0661 / 0.1106` | **`0 / 0`** |
+| `P0+P1+P2` vs `P0+P1` (P2 isolated) | **`7 / 4,096` (`0.17%`)** | `99.83%` | `6 / 7` | `2 / 1 / 3 / 1` | `0.0240 / 0.0691 / 0.0917` | **`0 / 0`** |
+
+- **Zero non-tie flips across all 4,096 positions:** Every single flip had `margin <= 0.1106` (vs typical median margin `3.58–12.67`). Autoregressive `P0+P1+P2` dropped to `66.4%` (`2,721/4,096`) solely because one early tie flip on `05_md_tables` (step 19, `margin=0.0293`) cascaded across 483 trailing tokens, even though per-step teacher-forced accuracy (`99.73%`) is identical to `P0+P1`.
+- **52-layer residual stream drift (`05_md_tables`, `pos=1151`):** Smooth sub-linear (`~√L`) growth with no spike at Full-Attn (`L03, L07, ..., L51`) or SWA-1024 layers: `L00` (`4.83e-4` P0+P1 / `1.43e-3` P0+P1+P2 / `1.38e-3` P2-only) → `L15` (`3.00e-3` / `3.85e-3` / `3.80e-3`) → `L31` (`4.02e-3` / `4.56e-3` / `4.97e-3`) → `L51` (`5.58e-3` / `7.78e-3` / `7.04e-3`, right at 1 BF16 ULP `7.81e-3`).
+
+### 19. A100 Gate Sensitivity Across 3 Co-Resident Contention Profiles & Next-JST-Day (+7.5h) Thermal Repeatability
+
+- **Gate sensitivity (11-rep median `[IQR]` across 3 real A100 contention profiles):**
+  - `GPU 4 idle (1% util, 1410 MHz)`: **P0 `0/9` losses** (`64/0: 1.09x`, `16/448: 1.19x`, `32/192: 1.35x`); **P1 `0/9` losses** (`1/1024: 1.09x`, `4/384: 1.21x`, `16/100: 1.17x`).
+  - `GPU 6 housho-serve + kc_probe (100% util, 1410 MHz)`: **P0 `1/9` loss** (`rlen=64 pos=0` flipped `1.09x → 0.82x` [`1.88 vs 2.29 ms`]; all other 8 gate-on points won `1.03x–1.62x`); **P1 `0/9` losses** (`1/1024` rose to `1.19x`, `4/384: 1.14x`, `16/100: 1.18x`).
+  - `GPU 5 VLLM::EngineCore (100% util, 1080 MHz)`: **P0 `1/9` loss** (`rlen=64 pos=0` flipped to `0.82x` [`2.09 vs 2.54 ms`]; all other 8 points won `1.05x–1.65x`); **P1 `0/9` losses** (`1/1024: 1.20x`, `4/384: 1.15x`, `16/100: 1.18x`).
+- **Next-JST-day repeatability (`2026-12-30 04:27–04:37 JST` / `2026-12-29 19:27–19:37 UTC`, +7.5h from Run #1):**
+  - **104-pt gate test:** `P0 52/52 PASS, P1 52/52 PASS` (`0 fail`) on both A100 GPU 4 and GX10.
+  - **GX10 / GB10 (idle 0%, cold `27 °C` start → `38 °C` at `T=0s`, 624 cycles):** Temperature ramped `38 → 68–70 °C` plateau (`T~390s`), SM clock locked at `2528 MHz` (zero throttling), power `58.3 → 67.0–68.0 W`. Steady-state (`last60`): prefill `827.5 →` **`823.7 tok/s`** (`-0.46%`; within `0.27%` of Run #1 `825.9 tok/s`), decode `378.3 →` **`378.2 tok/s`** (`-0.03%`; within `0.60%` of Run #1 `380.5 tok/s`).
+  - **A100 GPU 4 (invalid as idle repeatability due to co-resident load):** Started at `1%` util, but co-resident `llama-server` workloads became active during the 10-min window (`74%` util / `179 W` remained right after soak exit at `T=600s`), yielding shared throughput `1,711.8 → 1,682.1 tok/s (-1.74%)` / `627.7 → 612.4 tok/s (-2.44%)` at `69–70 °C` / `1410 MHz` (zero throttling). Not comparable to idle Run #1 (`3,024 / 1,123 tok/s`); idle A100 independent-day repeatability remains pending an uninterrupted 0%-idle A100 window.
+- **P1 `GQA=4:1 / 8:1` M-packing extension design & correctness-first verification plan:** See [p1-gqa-mpack-design.md](p1-gqa-mpack-design.md).
+
+![4,096-Pos Flip Decomposition, Contention Sensitivity & GX10 Repeatability](fig_followup_deepdive.png)

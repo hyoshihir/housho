@@ -55,3 +55,4 @@ results/muse-int/recall_retrieval/*
 !results/muse-int/recall_retrieval/*.md
 results/muse-int/replay/lcp_gpu/
 results/muse-int/replay/lcp_gpu_bound/
+results/muse-int/recall_pin/

@@ -158,6 +158,11 @@ try:
     req = urllib.request.Request(f"http://127.0.0.1:{GW}/ui")
     with urllib.request.urlopen(req, timeout=10) as r:
         page = r.read().decode()
+    with urllib.request.urlopen(f"http://127.0.0.1:{GW}/", timeout=10) as r:
+        page = r.read().decode()
+    check("/ serves the chat page", "fetch('v1/chat/completions'" in page and "session_id:cur.id" in page)
+    with urllib.request.urlopen(req, timeout=10) as r:
+        page = r.read().decode()
     check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "fetch('v1/live'" in page and "llama.cpp" in page)
 finally:
     gw.terminate(); srv.shutdown()

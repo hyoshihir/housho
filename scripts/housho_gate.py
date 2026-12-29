@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I leaves the script's directory out
 from housho_gate_agent import Sessions                             # noqa: E402
-from housho_gate_live import Live, ui_page                          # noqa: E402
+from housho_gate_live import Live, ui_page, chat_page                         # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="127.0.0.1")
@@ -157,8 +157,8 @@ class H(BaseHTTPRequestHandler):
                 wait = int(urllib.parse.parse_qs(u.query).get("wait", ["30"])[0])
                 return self.reply(200, s.next_event(wait))
             return self.reply(200, s.info())
-        if u.path in ("/", "/ui"):
-            b = UI_PAGE.encode()
+        if u.path in ("/", "/chat", "/ui"):
+            b = (UI_PAGE if u.path == "/ui" else CHAT_PAGE).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -448,7 +448,7 @@ class H(BaseHTTPRequestHandler):
         return kind
 
 
-UI_PAGE = ui_page()
+UI_PAGE, CHAT_PAGE = ui_page(), chat_page()
 load_state()
 srv = ThreadingHTTPServer((args.host, args.port), H)
 srv.daemon_threads = True

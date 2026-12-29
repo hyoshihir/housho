@@ -127,6 +127,15 @@ start with (the text the next request starts with) with `/completion`, `n_predic
 tokens warmed in 2.25 s; the next turn evaluated 9 tokens, reused 8,005, first token 0.03 s. The same warm request
 again answers `{"warm": "already"}` at once.
 
+## Chat page
+
+`/` (and `/chat`) is a chat page (`scripts/housho_gate_chat.html`, no dependencies): one HOUSHO session per
+conversation, so a follow-up continues in the slot; streamed answer with the reasoning folded; reasoning strength;
+stop (`/v1/chat/cancel`); the `housho` block under each answer (new / continued, tokens evaluated and reused, time
+to first token, tok/s). Conversations are kept in the browser (localStorage). With
+`WEB_PORT=20560 scripts/serve_llamacpp_rtx4090.sh 20561` the workspace's web preview opens it; all its requests
+are relative, so it works under a path prefix.
+
 ## Relation to Strata (OSDI '26)
 
 Strata ([paper](https://arxiv.org/abs/2508.18572)) caches long contexts in GPU, host and SSD tiers and finds that

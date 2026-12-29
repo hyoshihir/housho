@@ -119,3 +119,15 @@ directly by a stall did not double. **The rule is met by this pair.** As registe
 ranks nothing: a second B run confirming it is required first, and the earlier comparison at 48,000 that failed the
 same kind of rule is not pooled with this one. The same solved count in both arms is not an equivalence statement.
 No error line in either server log.
+
+**Readings (coordinator's ruling of 2026-12-29, after the result was seen; docs/muse-reprefill-study.md 6.6).** One
+session of B (install-windows-3.11, reward 0) listed the trial's empty `/logs/verifier` directory and is invalid in
+the primary reading: B 5 of 7, generated tokens 91,798, rows evaluated again 37,614, stalls 8 (1.14 per session),
+stall directly after a stall 2 of 8 (25 %); A unchanged (5 of 8). No session of either arm ran more than 5 s past
+its time limit, so the budget-strict reading equals as run. Clause by clause in the primary reading: re-prefill
+share - a job-level time that cannot be split by session; removing a session can only lower B's part of it, so it
+stays at or below 3.89 % (ARITHMETIC) and below A's; solved per GPU-hour unchanged (9.95 against 9.39); stall
+clauses not triggered; **generated tokens per second of wall: 50.7 for B's 7 valid sessions against A's 54.7 - below
+A's**. (With the same task removed from A as well, A is 44.3; that matched comparison is not what the ruling
+defines.) **Outcome of the rule: met as run, not met in the primary reading - "depends on the reading".** No
+default changes either way.

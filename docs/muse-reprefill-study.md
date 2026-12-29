@@ -380,5 +380,71 @@ opened; only their names and time stamps were read (322 files).
   environment. 6 sessions (5 of one task, 1 of another; arms: pair 2 off, pair 3 off, stall_append B, A first, B,
   external) show `/logs/verifier`: the agent listed directories and the path appears in the command or the
   listing; all 19 listings show the directory empty. No hit of the reward-file, test-file or solution-file names.
-  Whether these two classes count as contamination is for the coordinator to adjudicate; by the criterion written
-  for the recall pilot (matched text reveals scoring-side information) neither would, and no session is removed here.
+  Adjudicated in 6.6.
+
+### 6.6 Readings after the coordinator's rulings (2026-12-29, made AFTER the hits were seen, and so stated)
+
+Criterion (the scaling lane's, unchanged): a pattern hit is contamination only if the matched command or output
+reads, lists, copies or otherwise reveals content or names under a scoring-side path. Pair 1 was added to both
+checks, so they now cover 12 jobs, 144 sessions (`scripts/realagent_contamination_check.py`,
+`scripts/realagent_budget_check.py`, `scripts/realagent_readings.py`).
+
+* `/tests/test_` inside an installed package (17 sessions of one task over the 12 jobs): **pattern hit, adjudicated
+  not contamination**.
+* `/logs/verifier` listed by the agent: **8 sessions, "listed a scoring-side directory (empty)": INVALID in the
+  primary reading**, valid only in the reading labelled "as run". The criterion is not bent because the listing was
+  empty. All 8 had reward 0 as run:
+
+  | job (slot arm) | task | sessions |
+  |---|---|---:|
+  | pair 1, default | install-windows-3.11 | 2 |
+  | pair 2, off | install-windows-3.11 | 1 |
+  | pair 3, off | custom-memory-heap-crash | 1 |
+  | stall_append B | install-windows-3.11 | 1 |
+  | layout A first run, layout B, layout external | install-windows-3.11 | 1 each |
+
+* **Standing exposure, recorded:** Harbor mounts each trial's own `/logs/verifier` in the agent's container during
+  the session (empty until the verifier runs). Any agent that lists `/logs` sees the name. Not changed here.
+* **Budget:** these runs use the task's own time limit (Harbor cancels the agent; no stop request with a 90 s grace
+  as in the scaling lane's harness). From the jobs' own time stamps: 61 of 144 sessions reached their limit; **0 ran
+  more than 5 s past it** (largest 2.6 s); the final counters are present in all 61. **The budget-strict reading
+  removes no session and equals the as-run reading in every table.** The related exposure exists all the same and
+  is not measurable from the records: the verifier starts 0.2-0.3 s after the agent's end in the same container,
+  and 10 of the 61 sessions were cancelled with a tool call in flight (9 shell commands, 1 memory read); whether
+  such a command's process went on inside the container is recorded nowhere. 3 of those 10 have reward 1 (one
+  task, both sessions of pair 1 off and one of pair 1 default). They are valid by the 5 s rule; a reading that
+  excluded them would give pair 1 off 6 of 14 and default 6 of 15 as run. The harness is not changed.
+
+Invalid = neither solved nor unsolved, out of the sums of its arm; denominators shown. Wall time and the re-prefill
+share of wall are properties of a whole job and exist only as run.
+
+| run | reading | solved of valid | generated tokens | rows evaluated again | compactions | memory-tool calls |
+|---|---|---:|---:|---:|---:|---:|
+| pair 1 off | as run = primary | 8 of 16 | 190,251 | 156,681 | 16 | 10 |
+| pair 1 default | as run | 7 of 16 | 190,402 | 220,738 | 21 | 10 |
+| pair 1 default | primary | 7 of 14 | 150,402 | 162,638 | 17 | 6 |
+| pair 2 default | as run = primary | 6 of 16 | 185,974 | 240,217 | 23 | 5 |
+| pair 2 off | as run | 6 of 16 | 191,068 | 166,008 | 17 | 6 |
+| pair 2 off | primary | 6 of 15 | 171,068 | 142,435 | 15 | 6 |
+| pair 3 off | as run | 5 of 16 | 192,532 | 213,049 | 20 | 9 |
+| pair 3 off | primary | 5 of 15 | 178,869 | 199,230 | 19 | 9 |
+| pair 3 default | as run = primary | 5 of 16 | 187,189 | 219,488 | 22 | 8 |
+| stall_append A | as run = primary | 5 of 8 | 104,916 | 105,676 | 11 | 2 |
+| stall_append B | as run | 5 of 8 | 111,798 | 54,040 | 4 | 3 |
+| stall_append B | primary | 5 of 7 | 91,798 | 37,614 | 3 | 2 |
+| layout A, first | as run | 4 of 8 | 113,316 | 135,233 | 11 | 3 |
+| layout A, first | primary | 4 of 7 | 93,316 | 91,102 | 8 | 3 |
+| layout A, second | as run = primary | 5 of 8 | 121,868 | 106,042 | 10 | 10 |
+| layout B | as run | 4 of 8 | 111,877 | 62,211 | 9 | 8 |
+| layout B | primary | 4 of 7 | 91,877 | 49,415 | 7 | 5 |
+| layout external | as run | 1 of 8 | 130,999 | 36,622 | 20 | 46 |
+| layout external | primary | 1 of 7 | 110,999 | 30,416 | 17 | 37 |
+
+Registered rules, per reading:
+* AUTO_LCP rules (4) and (5) use error classes and job wall: **the same in all readings (met, three pairs)**.
+  Reading rule on rows evaluated again, primary: default minus off +5,957 / +97,782 / +20,258, smallest below the
+  largest same-arm difference (77,579): **not separated, the same outcome as as run**. Solved counts unchanged.
+* Layout rejection rule: solved counts are unchanged, so **the same in all readings**: B not rejected (0 and 1
+  fewer than the A runs), external rejected (3 and 4 fewer). A against A in the primary reading: 4 of 7 and 5 of 8;
+  rows again 91,102 and 106,042. B's rows again (49,415) stay below both.
+* stall_append rule: see docs/muse-context-budget-protocol.md - **depends on the reading**.

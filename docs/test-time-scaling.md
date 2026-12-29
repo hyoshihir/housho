@@ -483,9 +483,18 @@ both strict: K1 18/27, K3 21/28, K4 22/30, K4L 17/29). K1's stage rate (0.67) is
 is not a finding of no difference**: the rule passes identical arms in 4.2-7.5 % of cases per comparison (about
 12 % for at least one of three) and a real lift in only 27-81 %. K4L's 4 of 10 at seed 8303 is one run (three
 sessions of one slot ran to the budget unsolved; no infrastructure fault found by the automatic checks; cause
-not established). MEASURED, secondary, no rule: the appended notice roughly halves the GPU share spent on
-rebuilds (11.6 % -> 6.3 %) and cuts the rows evaluated again from 33 % to 21-22 % of prompt rows; the solved
-count does not show that this buys successes. Descriptive, no rule (table in summary.md): in the three K4L sessions of seed 8303 slot a that ran to the
+not established).
+
+**K3 (appended notice) against K1 (rebuild): two separate statements** (wording corrected 2026-12-29 by the
+owner's ruling; this comparison is not to be summarised as "no difference"). (i) *Success rule:* the registered
+rule (+5 of 30) was NOT MET: K3 solved 3 more (23 against 20), not below K1 at any seed (8, 8, 7 against
+7, 7, 6), solved per attributed GPU hour not below (10.42 against 9.09). With the rule's power of 27-81 % this
+neither shows nor excludes a gain in successes. (ii) *Cost (MEASURED, no rule):* the appended notice roughly
+halves the GPU share of rebuilds (11.6 % -> 6.3 %) and cuts the prompt rows evaluated again (33.3 % -> 21.7 %),
+with solved counts not below at any seed. This is recorded as the COST-SIDE GROUND for adopting the appended
+notice - an owner decision, not a verdict of the rule. No default is changed by this document.
+
+Descriptive, no rule (table in summary.md): in the three K4L sessions of seed 8303 slot a that ran to the
 budget unsolved, the arm intervened little or not at all - custom-memory-heap-crash and mailman had 0 stall
 verdicts and 0 notices, fix-ocaml-gc 2 and 2 (K3 and K4 had 3 and 3 on it and solved it) - and the detector was
 still giving the verdict "progress" one turn before the end in all three (40-47 progress verdicts each). The
@@ -493,6 +502,25 @@ same tasks finished in 861-1,641 s in the other arms, except mailman, which K1 s
 and K4 at 1,700 s. Nothing in the counters shows the arm's handling to differ; it reads as ordinary variation
 between single runs; **cause not established**. Two tasks (path-tracing, protein-assembly) were solved by no arm
 at any seed, three by every arm at every seed: 5 of 10 tasks carry all the contrast.
+
+**Re-tabulation, not a new verdict** (owner's ruling on the live-state class: tasks whose verification may need a
+running service are kept out of comparison sets under the sealed harness and reported apart; list by tag,
+[results/tts/seal/live_state_by_tag.md](../results/tts/seal/live_state_by_tag.md), untuned). The same K-Ia
+sessions, primary reading, 10 comparison tasks -> 9 without mailman; the registered rule belongs to the 10-task
+set and is not applied:
+
+| Arm | 10 tasks: solved of 30 (by seed) | 9 tasks without mailman: solved of 27 (by seed) | mailman alone (by seed) |
+|---|---|---|---|
+| K1 | 20 (7, 7, 6) | 18 (6, 7, 5) | 2 of 3 (1, 0, 1) |
+| K3 | 23 (8, 8, 7) | 20 (7, 7, 6) | 3 of 3 |
+| K4 | 22 (7, 8, 7) | 19 (6, 7, 6) | 3 of 3 |
+| K4L | 18 (7, 7, 4) | 17 (6, 7, 4) | 1 of 3 (1, 0, 0) |
+
+Without mailman the set is slightly easier for K1 and K4L and harder for K3 and K4 relative to before (rates
+0.67 / 0.74 / 0.70 / 0.63 against 0.67 / 0.77 / 0.73 / 0.60): mailman carried contrast. Stated for
+completeness: the tag list as recorded also names bn-fit-modify (its known false positive, by "network" in
+"bayesian-network"); it was solved in 3 of 3 by every arm, so removing it too gives 15 / 17 / 16 / 14 of 24
+(ARITHMETIC) and changes no difference between arms.
 
 Validity notes (all in [results/tts/k/summary.md](../results/tts/k/summary.md)): contamination check on 180
 sessions (144 of the stage, 36 of the screen; 60.0 MB of agent-visible records): 2 pattern hits (one ruled not

@@ -79,6 +79,27 @@ Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = 
 | K4L | 8202 | 68 / 48 COLD | 7 of 10; budget-strict 6 of 9; both strict 6 of 9 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 1 | 0 / 0 |
 | K4L | 8303 | 68 / 68 | 4 of 10 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 / 0 |
 
+RE-TABULATION, NOT A NEW VERDICT (live-state class by tag, results/tts/seal/live_state_by_tag.md: tasks of the comparison set before 10, after 9; excluded: mailman; of the probe tasks install-windows-3.11 is in the class too and was in no rate anyway). Same sessions, same primary reading; the registered rule was fixed for the 10-task set and is not applied here. Low power as stated above; no arm is ranked by this table.
+
+| Arm | Seed | Solved of the 10 | Solved of the 9 without mailman | mailman alone |
+|---|---|---|---|---|
+| K1 | 8101 | 7 of 10 | 6 of 9 | 1 of 1 |
+| K1 | 8202 | 7 of 10 | 7 of 9 | 0 of 1 |
+| K1 | 8303 | 6 of 10 | 5 of 9 | 1 of 1 |
+| K1 | all | 20 of 30 (0.67) | 18 of 27 (0.67) | 2 of 3 |
+| K3 | 8101 | 8 of 10 | 7 of 9 | 1 of 1 |
+| K3 | 8202 | 8 of 10 | 7 of 9 | 1 of 1 |
+| K3 | 8303 | 7 of 10 | 6 of 9 | 1 of 1 |
+| K3 | all | 23 of 30 (0.77) | 20 of 27 (0.74) | 3 of 3 |
+| K4 | 8101 | 7 of 10 | 6 of 9 | 1 of 1 |
+| K4 | 8202 | 8 of 10 | 7 of 9 | 1 of 1 |
+| K4 | 8303 | 7 of 10 | 6 of 9 | 1 of 1 |
+| K4 | all | 22 of 30 (0.73) | 19 of 27 (0.70) | 3 of 3 |
+| K4L | 8101 | 7 of 10 | 6 of 9 | 1 of 1 |
+| K4L | 8202 | 7 of 10 | 7 of 9 | 0 of 1 |
+| K4L | 8303 | 4 of 10 | 4 of 9 | 0 of 1 |
+| K4L | all | 18 of 30 (0.60) | 17 of 27 (0.63) | 1 of 3 |
+
 Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit (no tool call, mid-session) / other (an ANOMALY if not 0):
 
 | Arm | Seed | Sessions (with ledger end) | Turns generated | Turns with a verdict | Gap | cut final generation | final answer | cut at output limit | other |

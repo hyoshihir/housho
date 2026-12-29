@@ -4804,6 +4804,72 @@
   "K3 seed 8303 slot b (56 C)",
   "K4L seed 8202 slot b (48 C)"
  ],
+ "retabulation_without_live_state": {
+  "excluded": [
+   "mailman"
+  ],
+  "tasks_before": 10,
+  "tasks_after": 9,
+  "arms": {
+   "K1": {
+    "with": [
+     20,
+     30
+    ],
+    "without_live_state": [
+     18,
+     27
+    ],
+    "live_state_alone": [
+     2,
+     3
+    ]
+   },
+   "K3": {
+    "with": [
+     23,
+     30
+    ],
+    "without_live_state": [
+     20,
+     27
+    ],
+    "live_state_alone": [
+     3,
+     3
+    ]
+   },
+   "K4": {
+    "with": [
+     22,
+     30
+    ],
+    "without_live_state": [
+     19,
+     27
+    ],
+    "live_state_alone": [
+     3,
+     3
+    ]
+   },
+   "K4L": {
+    "with": [
+     18,
+     30
+    ],
+    "without_live_state": [
+     17,
+     27
+    ],
+    "live_state_alone": [
+     1,
+     3
+    ]
+   }
+  },
+  "note": "re-tabulation, not a new verdict"
+ },
  "turn_account": {
   "K1:8101": {
    "turns_generated": 422,

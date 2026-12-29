@@ -362,6 +362,26 @@ def main():
                 if (sum(sgot), len(sgot)) != (sum(got), len(got)): alt.append(f"{rk} {sum(sgot)} of {len(sgot)}")
             md.append(f"| {arm} | {sd} | {start(arm, sd)} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run, invalid or missing)") +
                       ("" if not alt else "; " + "; ".join(alt)) + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
+    # Re-tabulation only (owner's ruling of 2026-12-29 on the live-state class; NOT a new verdict, the registered rule is not applied to it)
+    LIVE = [k for k in ("mailman",) if k in tasks]
+    if LIVE:
+        rest = [k for k in tasks if k not in LIVE]
+        md += ["", f"RE-TABULATION, NOT A NEW VERDICT (live-state class by tag, results/tts/seal/live_state_by_tag.md: tasks of the comparison set before {len(tasks)}, after {len(rest)}; "
+               f"excluded: {', '.join(LIVE)}; of the probe tasks install-windows-3.11 is in the class too and was in no rate anyway). Same sessions, same primary reading; the registered rule was fixed "
+               "for the 10-task set and is not applied here. Low power as stated above; no arm is ranked by this table.", "",
+               "| Arm | Seed | Solved of the " + str(len(tasks)) + " | Solved of the " + str(len(rest)) + " without " + ", ".join(LIVE) + " | " + ", ".join(LIVE) + " alone |", "|---|---|---|---|---|"]
+        retab = {}
+        for arm in tab:
+            tot = [0, 0, 0, 0, 0, 0]
+            for sd in tab[arm]["seeds"]:
+                tt = {t["task"]: t for t in trials if t["arm"] == arm and t["seed"] == sd and t["solved"] is not None}
+                x = [sum(tt[k]["solved"] for k in tasks if k in tt), sum(1 for k in tasks if k in tt), sum(tt[k]["solved"] for k in rest if k in tt), sum(1 for k in rest if k in tt),
+                     sum(tt[k]["solved"] for k in LIVE if k in tt), sum(1 for k in LIVE if k in tt)]
+                tot = [a_ + b_ for a_, b_ in zip(tot, x)]
+                md.append(f"| {arm} | {sd} | {x[0]} of {x[1]} | {x[2]} of {x[3]} | {x[4]} of {x[5]} |")
+            md.append(f"| {arm} | all | {tot[0]} of {tot[1]} ({tot[0] / max(1, tot[1]):.2f}) | {tot[2]} of {tot[3]} ({tot[2] / max(1, tot[3]):.2f}) | {tot[4]} of {tot[5]} |")
+            retab[arm] = {"with": tot[:2], "without_live_state": tot[2:4], "live_state_alone": tot[4:]}
+        summary["retabulation_without_live_state"] = {"excluded": LIVE, "tasks_before": len(tasks), "tasks_after": len(rest), "arms": retab, "note": "re-tabulation, not a new verdict"}
     md += ["", "Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's "
            "count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit "
            "(no tool call, mid-session) / other (an ANOMALY if not 0):", "",

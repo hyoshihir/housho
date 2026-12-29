@@ -70,6 +70,23 @@ Verified from a **fresh `git clone --branch glimmer-native-port`** built for dua
 - **E2E prefill + decode consistency (clean checkout):** Greedy `argmax` token IDs match **identically (6/6)** between fused default (`HOUSHO_I4_DEQUANT_THRESHOLD=160`) and dequant+cuBLAS reference (`HOUSHO_I4_DEQUANT_THRESHOLD=64`) at `n=64` (`tok=272`), `n=128` (`tok=220`), `n=160` (`tok=91`), `n=192` (`tok=617`), `n=256` (`tok=27422`), `n=512` (`tok=198`), and decode `B=1, 16, 32, 64` (`tok=198`), with `0` determinism mismatches.
 - **E2E speed (shared GPU 6):** Prefill `n=256` reached **`150.68 ms` (`1,698.9 tok/s`)**, decode `B=32` (`ctx=100`) reached **`32.80 [32.67–33.03] ms` (`975.7 tok/s`)** (vs idle baseline `35.7 ms / 898 tok/s` in [docs/glimmer-port.md](docs/glimmer-port.md)); shared-GPU contention caused variance on `B=16/64` (`24.2–44.7 ms` / `77.9–93.5 ms`), so idle-GPU E2E decode numbers should be re-recorded when an A100 frees up.
 
+### 5. Follow-up Verification (2026-12-29): Cross-Arch Generality, 90s Thermal Stability, 2nd GPU Unit, `yata` Parallel Run & Non-GEMM Roofline
+
+- **Cross-architecture & quantization generality (`group=128` & `group=64`) + bug fix:** Testing **Llama3-70B** (`10240×8192`, `8192×28672`), **DeepSeek-V3/4** (`1536×7168`, `576×7168`, `4096×7168`), **Mistral-24B** (`14336×5120`), and **Gemma2-odd** (`3088×2304`, `6192×4096`) exposed a dispatch guard bug in `glimmer_i4.cu` when `in % 256 == 0 && in % 512 != 0` or `out % 32 != 0` (Gemma2 `3088×2304`). Fixed via `in512`/`out32`/`out64` guards with `KP*U=4`/`R=1` fallbacks; **all 16 `(architecture × group)` cases now pass on both A100 and GX10** (`k_dequant` 0 mismatches, determinism 0 mismatches, `rel L2 = 8.3e-8..4.0e-7`; Llama3-70B `8192×28672` reaches `1,411 GB/s` dequant and `+42.4%` `g128` vs `g64` speedup on A100).
+- **90-second sustained thermal stability (full 14.92 GB `n=64` loop):**
+  - **GX10 / GB10** (idle start, `12,047` iters, Driver `580.159.03` / CUDA `13.0.88`): `29→53 °C`, `2.59→2.57 GHz`, `53.9 W`, `706.8 → 705.6 tok/s` (**drift `+0.17%`**, zero thermal throttling).
+  - **A100 GPU 4** (shared load, `6,725` iters, Driver `580.178.04` / CUDA `12.9.86`): `70–71 °C`, `1.26–1.41 GHz`, `171–309 W`, `1,590.6 → 1,606.2 tok/s` (**drift `-0.97%`**, within 0.7% of short 11-rep median `1,601.9 tok/s`).
+- **2nd physical A100 spot-check (`GPU 4` PCI `0000:AB:00.0` vs `GPU 6` `0000:CF:00.0`, 7-rep median `[IQR]`):** Identical `n=64` cuBLAS beat (`40.07 [39.90–41.12]` vs `45.15 ms`, +12.7%), identical `160→192` crossover (`n=160`: `110.33 vs 120.85 ms`; `n=192`: `123.76 vs 121.76 ms`), and `n=512` `deq+cuBLAS` `178.77 ms` (`2,864 tok/s`).
+- **`yata` parallel integration check:** Acquired resource leases (`gpu:a100:4`, `gpu:gx10:0`) and ran `glimmer_i4_check` concurrently across both nodes via `yata` (`4.56 s` wall-clock, `RC=0`, 0 mismatches on both nodes, GX10 `n=64 = 79.39 ms / 806.1 tok/s`, automatic OSC 133 `CommandBlock` + Tantivy artifact capture & search verified).
+- **Non-GEMM E2E bottleneck breakdown (52 layers, 11-rep median) & next optimization priority:**
+  1. **P0 (CRITICAL) — Tiled FlashAttention-2 prefill kernel (`k_attn`):** At `prefill n=512, ctx=2560→3072`, scalar per-query `k_attn` consumes **`621.6 ms` (`77.6%` of `800.6 ms` total) on A100** and **`442.5 ms` (`39.0%` of `1,134.4 ms`) on GX10**. Tiled Tensor Core prefill cuts attention ~10–20×.
+  2. **P1 (HIGH) — GQA 16:1 KV-group sharing in decode `k_attn`:** Currently 16 Q-heads re-read identical KV cache vectors separately; at `decode B=32, ctx=3000`, `k_attn` is **`23.3 ms` (`44.2%` of `52.7 ms`) on A100** and **`47.2 ms` (`36.5%` of `129.3 ms`) on GX10**.
+  3. **P2 (MEDIUM) — Vectorized `k_swiglu` + reduced-pass `k_post_add_norm` on GX10:** At `prefill n=512` on 273 GB/s LPDDR5X, `norms+swiglu` take **`41.0 ms`** (vs `9.0 ms` on A100). (`k_qkprep` and `tail` are `<1%`.)
+
+![90-Second Sustained Thermal Stability: A100 vs GX10](docs/fig_sustained_90s.png)
+
+![GEMM vs Non-GEMM Bottleneck Breakdown (52 Layers)](docs/fig_nongemm_bottlenecks.png)
+
 ![Verified 11-rep Median + IQR: A100 vs GX10](docs/fig_verified_median_iqr.png)
 
 ![Qwen3.8 q8_dense on NVIDIA GB10](docs/fig2_qwen_q8_gb10.png)

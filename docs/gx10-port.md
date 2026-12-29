@@ -33,6 +33,7 @@ This document summarizes the portability fixes and Blackwell (`sm_121`) + Unifie
   - Added `ldmatrix.sync.aligned.m8n8.x4.shared.b16` inside `k_gemm` (4x fewer SMEM load instructions for even `NT`) and a dedicated `group == 128` fused kernel `k_gemm_g128` (halving scale/zero loads, `acc` FMAs, and `__syncthreads()` barriers), accelerating A100 `n=64` to **`39.95 ms [39.90–40.01]` (1,601.9 tok/s — +11.8% faster than `cuBLAS` BF16 alone `44.66 ms [42.56–44.75]` in the same interleaved run)** and boosting GX10 `glimmer_i4_check` `n=64` to **`76.40 ms` (837.7 tok/s)**.
   - Guarded the shared-memory `KP` reduction with `if constexpr (KP > 1)` and added dedicated GB10 (`sm_121`, 48 SMs, 100 KiB SMEM) kernel dispatch (0 register spills on all active kernels verified via `ptxas -v`).
   - Added `__ldg` read-only cache loads for INT4 weights, scales, and zero points, and per-device `cudaFuncSetAttribute` caching.
+  - Added `in % 512 == 0` (`in512`), `out % 32 == 0` (`out32`), and `out % 64 == 0` (`out64`) dispatch guards with `KP*U=4` and `R=1` fallbacks so every matrix accepted by `i4_alloc` (`out % 16 == 0 && in % 256 == 0`, including odd-dimension architectures like Gemma2 `3088×2304`) executes without shape exceptions across both `group=128` and `group=64`.
 - **[glimmer_gpu.cu](file:///mnt/ssd/housho/src/native/cuda/glimmer_gpu.cu)**:
   - Vectorized `k_attn` KV cache reads using 64-bit `uint2` (`load_w4`) loads (4x fewer LDG instructions) and vectorized `k_argmax` using 128-bit `float4` loads across `V=262,144`.
   - SM-aware split-key count `S` in `k_attn` (`2/4/8` on <=64 SMs vs `4/8/16` on 108 SMs, overridable via `HOUSHO_GLIMMER_ATTN_SPLIT`), halving `pacc`/`pml` DRAM traffic on GB10.
@@ -121,3 +122,69 @@ All 6 non-Glimmer shapes (`10240×4096`, `4096×4096`, `12288×4096`, `4096×614
 |---|---|---|---|
 | `qkv` `10240×4096` (44.6 MB) | 0.228 ms → **0.210 ms (+8.6%, 212.4 GB/s)** | 0.235 ms → **0.219 ms (+7.3%)** | 0.245 ms → **0.231 ms (+6.1%)** |
 | `ffn` `12288×4096` (53.5 MB) | 0.277 ms → **0.262 ms (+5.7%, 204.1 GB/s)** | 0.281 ms → **0.267 ms (+5.2%)** | 0.378 ms → **0.279 ms (+35.5%)** |
+
+## Follow-up Verification (2026-12-29): Generality, Thermal Stability, Multi-Unit, `yata` Integration & Non-GEMM Roofline
+
+### 5. Cross-Architecture & Quantization Generality (`group=128` & `group=64`)
+
+Testing non-Glimmer/non-Qwen shapes across both `group=128` and `group=64` caught a real dispatch bug in `glimmer_i4.cu`: `i4_alloc` allowed `in % 256 == 0` and `out % 16 == 0`, while `i4_gemm` previously launched `KP*U=8` (requiring `in % 512 == 0`) and `R>=2` (requiring `out % 32 == 0`), throwing an exception on `Gemma2-odd (3088×2304)`. After adding `in512`/`out32`/`out64` guards with `KP*U=4` and `R=1` fallbacks, **all 16 `(architecture × group)` cases passed on both A100 (`sm_80`) and GX10 (`sm_121`)**:
+
+- Architectures verified: **Llama3-70B** (`10240×8192`, `8192×28672`), **DeepSeek-V3/4** (`1536×7168`, `576×7168`, `4096×7168`), **Mistral-24B** (`14336×5120`), **Gemma2-odd** (`3088×2304`, `6192×4096`), each at both `group=128` and `group=64`.
+- Numerical integrity: `k_dequant` **0 mismatches**, determinism **0 mismatches**, `rel L2 = 8.3e-8..4.0e-7` across all 16 cases on both GPUs.
+- Highlight (A100 `Llama3-70B ffn_down 8192×28672`): `k_dequant` reaches **`1,411 GB/s`**, `n=64` runs in `0.408 ms` (`group=128`) vs `0.581 ms` (`group=64`, **+42.4%** from `k_gemm_g128`).
+
+### 6. 90-Second Sustained Thermal Stability (Full 14.92 GB `n=64` Continuous Loop)
+
+| Platform & Condition | Iterations (90s) | Temp (`T=0→90s`) | SM Clock | Power | First 15s Med | Last 15s Med | Drift |
+|---|---:|---|---|---|---:|---:|---:|
+| **GX10 / GB10** (idle start, Driver `580.159.03`, CUDA `13.0.88`) | 12,047 | `29 → 53 °C` | `2.59 → 2.57 GHz` | `51.9–54.5 W` | `90.55 ms` (706.8 tok/s) | `90.70 ms` (705.6 tok/s) | **`+0.17%`** |
+| **A100 GPU 4** (shared load, Driver `580.178.04`, CUDA `12.9.86`) | 6,725 | `70 → 71 °C` | `1.26–1.41 GHz` | `171–309 W` | `40.24 ms` (1,590.6 tok/s) | `39.84 ms` (1,606.2 tok/s) | **`-0.97%`** |
+
+Neither GPU showed thermal throttling; both sustained within `<1%` of short 11-rep cold-L2 medians (`710.3` and `1,601.9 tok/s`).
+
+![90-Second Sustained Thermal Stability](fig_sustained_90s.png)
+
+### 7. Second Physical GPU Unit Spot-Check (`A100 GPU 4` PCI `0000:AB:00.0` vs `GPU 6` `0000:CF:00.0`)
+
+7-rep interleaved median `[p25–p75]` on A100 GPU 4 (`66 °C`, `155 W`, Driver `580.178.04`, full 14.92 GB shapes):
+
+| Tokens `n` | GPU 4 `i4_gemm` | GPU 4 `deq+cuBLAS` | GPU 4 `cuBLAS` BF16 only | Winner |
+|---:|---:|---:|---:|---|
+| 64 | **`40.07 [39.90–41.12] ms`** (1,597) | — | `45.15 ms` (1,417) | Fused (`+12.7%` vs cuBLAS BF16) |
+| 128 | **`81.86 [81.17–83.60] ms`** (1,564) | `102.55 [101.92–103.52] ms` | — | Fused (`+25.3%`) |
+| 160 | **`110.33 [109.30–114.29] ms`** (1,450) | `120.85 [120.36–121.99] ms` | — | Fused (`+9.5%`) |
+| **192** | `123.76 [122.61–125.78] ms` (1,551) | **`121.76 [121.20–122.37] ms`** (1,577) | — | **`deq+cuBLAS` (exact `160→192` crossover)** |
+| 256 | `165.63 ms` | **`125.19 [124.77–127.10] ms`** (2,045) | — | `deq+cuBLAS` |
+| 512 | `470.71 ms` | **`178.77 [177.78–183.50] ms`** (2,864) | — | `deq+cuBLAS` |
+
+### 8. `yata` Distributed Harness Parallel Integration Verification
+
+Using live `yatad` (`tsuginosuke:8090`), acquired resource leases (`gpu:a100:4`, `gpu:gx10:0`), spawned parallel panes (`tsuginosuke:bench-a100:0`, `tsuginosuke:bench-gx10:0`), and ran `glimmer_i4_check` concurrently across both nodes:
+- Wall-clock completion: **`4.56 s`** (`RC=0` on both panes), **0 mismatches** (`rel L2 9.7e-8` on A100, `1.8e-7` on GX10).
+- GX10 `n=64` inside `yata`: `79.39 ms` (`806.1 tok/s`, +3.9% vs standalone `76.40 ms`); A100 GPU 4 (shared 78% util) `n=64`: `78.27 ms`.
+- Verified automatic OSC 133 `CommandBlock` + Tantivy artifact capture, `yata record` persistence, instant `yata search` retrieval, and clean lease release.
+
+### 9. Non-GEMM E2E Bottleneck Breakdown (All 52 Layers, 11-rep Median) & Optimization Priority
+
+Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-1024`) + `tail` (`k_softcap + k_argmax`) on both A100 GPU 4 and GX10 GB10:
+
+| Regime | Platform | INT4 GEMM | `k_attn` (52L) | `norms` (52L) | `swiglu` (52L) | `qkprep`+`tail` | Total Step | `k_attn` Share |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `prefill_n512_c0` | A100 | 167.47 ms | 42.97 ms | 3.73 ms | 5.27 ms | 2.14 ms | 221.58 ms | 19.4% |
+| `prefill_n512_c0` | GX10 | 649.34 ms | 54.35 ms | 19.33 ms | 21.68 ms | 2.21 ms | 746.91 ms | 7.3% |
+| **`prefill_n512_c2560`** | **A100** | 167.47 ms | **621.58 ms** | 3.73 ms | 5.64 ms | 2.14 ms | **800.56 ms** | **77.6%** |
+| **`prefill_n512_c2560`** | **GX10** | 649.34 ms | **442.45 ms** | 19.36 ms | 21.10 ms | 2.17 ms | **1,134.42 ms** | **39.0%** |
+| `decode_B32_c100` | A100 | 26.74 ms | 2.02 ms | 1.17 ms | 0.69 ms | 0.62 ms | 31.24 ms | 6.5% |
+| `decode_B32_c100` | GX10 | 80.69 ms | 2.13 ms | 0.67 ms | 0.44 ms | 0.53 ms | 84.46 ms | 2.5% |
+| `decode_B16_c3000` | A100 | 20.03 ms | **14.92 ms** | 1.17 ms | 0.53 ms | 0.52 ms | 37.17 ms | **40.1%** |
+| `decode_B16_c3000` | GX10 | 76.67 ms | **22.09 ms** | 0.74 ms | 0.39 ms | 0.36 ms | 100.25 ms | **22.0%** |
+| **`decode_B32_c3000`** | **A100** | 26.74 ms | **23.31 ms** | 1.28 ms | 0.75 ms | 0.63 ms | **52.71 ms** | **44.2%** |
+| **`decode_B32_c3000`** | **GX10** | 80.69 ms | **47.23 ms** | 0.50 ms | 0.45 ms | 0.43 ms | **129.30 ms** | **36.5%** |
+
+**Roofline-based Next Optimization Priority:**
+1. **P0 (CRITICAL) — FlashAttention-2 style tiled prefill attention:** `k_attn` currently runs the scalar warp-dot decode kernel independently per query token with zero K/V tile reuse across `512` queries and no Tensor Core MMA. Tiling `64×64` Q×KV blocks on Tensor Cores reduces `prefill_n512_c2560` attention by ~10–20× (A100 `800 ms → ~210 ms`, >3.8× E2E speedup).
+2. **P1 (HIGH) — GQA 16:1 KV-group sharing in decode `k_attn`:** Glimmer uses `NH=32, NKV=2` (16 query heads share 1 KV head), yet `k_attn` currently reads the same KV cache vector 16× from DRAM/L2. Grouping 16 Q-heads per KV-head block cuts decode KV traffic up to 16× (`decode_B32_c3000`: +55% E2E on A100, +45% on GX10).
+3. **P2 (MEDIUM) — Vectorized `k_swiglu` (`float4`/`uint2`) & reduced-pass `k_post_add_norm` on GX10:** On 273 GB/s LPDDR5X, `norms+swiglu` consume `41.0 ms` per `n=512` prefill step (vs `9.0 ms` on A100); vectorizing and avoiding extra FP32 round-trips saves ~15–20 ms on GX10 prefill.
+4. **P3 (LOW):** `k_qkprep` (`0.3–2.2 ms`) and `tail` (`0.02–0.19 ms`) are `<1%` of total latency.
+
+![GEMM vs Non-GEMM Bottleneck Breakdown](fig_nongemm_bottlenecks.png)

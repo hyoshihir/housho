@@ -518,31 +518,54 @@ void i4_dequant(const I4Matrix & m, bf16 * w, cudaStream_t s) {
 void i4_gemm(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
     if (n < 1 || n > I4_MAX_TOKENS) throw std::runtime_error("i4_gemm: 1..64 tokens");
     const auto & dev = device_info();
+    const bool in512 = (m.in % 512) == 0;
+    const bool out32 = (m.out % 32) == 0;
+    const bool out64 = (m.out % 64) == 0;
+    if (!out32) {
+        // Fallback for odd-slab matrices (out % 16 == 0, out % 32 != 0) accepted by i4_alloc.
+        if (n <= 8) launch<1, 1, 4, 1, 2>(m, x, n, y, s);
+        else if (n <= 16) launch<1, 2, 2, 2, 2>(m, x, n, y, s);
+        else if (n <= 32) launch<1, 4, 2, 2, 2>(m, x, n, y, s);
+        else launch<1, 8, 2, 1, 2>(m, x, n, y, s);
+        ck(cudaGetLastError(), "i4 gemm");
+        return;
+    }
     if (dev.is_gx10()) {
         // Tuned on real GB10 silicon (sm_121, 48 SMs, 100 KiB SMEM/SM, 273 GB/s unified LPDDR5X):
         // KP=1 eliminates smem reduction & register spills for n=17..64 (+13% at n=32, +49% at n=64).
-        if (n <= 8) launch<2, 1, 4, 2, 2>(m, x, n, y, s);
-        else if (n <= 16) launch<2, 2, 4, 2, 2>(m, x, n, y, s);
+        if (n <= 8) in512 ? launch<2, 1, 4, 2, 2>(m, x, n, y, s) : launch<2, 1, 4, 1, 2>(m, x, n, y, s);
+        else if (n <= 16) in512 ? launch<2, 2, 4, 2, 2>(m, x, n, y, s) : launch<2, 2, 2, 2, 2>(m, x, n, y, s);
         else if (n <= 32) {
-            if (m.out % 64 == 0) launch<4, 4, 1, 2, 2>(m, x, n, y, s);
+            if (out64) launch<4, 4, 1, 2, 2>(m, x, n, y, s);
             else launch<2, 4, 2, 2, 2>(m, x, n, y, s);
         } else {
             if (m.out % 128 == 0 && m.out / 16 / 8 >= 2 * dev.num_sms) launch<8, 8, 1, 2, 1>(m, x, n, y, s);
-            else if (m.out % 64 == 0) launch<4, 8, 1, 1, 2>(m, x, n, y, s);
+            else if (out64) launch<4, 8, 1, 1, 2>(m, x, n, y, s);
             else launch<2, 8, 2, 1, 2>(m, x, n, y, s);
         }
         ck(cudaGetLastError(), "i4 gemm");
         return;
     }
-    const bool wide = m.out / 16 / 4 >= 2 * dev.num_sms;
-    const bool g128 = m.group == 128 && (m.out % 64 == 0);
-    if (n <= 8) wide ? launch<4, 1, 4, 2, 2>(m, x, n, y, s) : launch<2, 1, 4, 2, 2>(m, x, n, y, s);
-    else if (n <= 16) g128 ? launch_g128<4, 2, 2, 2>(m, x, n, y, s) : (wide ? launch<4, 2, 2, 4, 2>(m, x, n, y, s) : launch<2, 2, 2, 4, 2>(m, x, n, y, s));
-    else if (n <= 32) g128 ? launch_g128<4, 4, 2, 2>(m, x, n, y, s) : launch<2, 4, 4, 1, 2>(m, x, n, y, s);
-    else if (g128 && dev.max_smem_optin >= 73728) launch_g128<4, 8, 2, 2>(m, x, n, y, s);
-    else if (m.out % 64 == 0) launch<4, 8, 2, 1, 2>(m, x, n, y, s);
-    else if (dev.max_smem_optin < 147456) launch<2, 8, 2, 1, 2>(m, x, n, y, s);
-    else launch<2, 8, 4, 1, 2>(m, x, n, y, s);
+    const bool wide = out64 && (m.out / 16 / 4 >= 2 * dev.num_sms);
+    const bool g128 = m.group == 128 && out64;
+    if (n <= 8) {
+        if (in512) wide ? launch<4, 1, 4, 2, 2>(m, x, n, y, s) : launch<2, 1, 4, 2, 2>(m, x, n, y, s);
+        else wide ? launch<4, 1, 4, 1, 2>(m, x, n, y, s) : launch<2, 1, 4, 1, 2>(m, x, n, y, s);
+    } else if (n <= 16) {
+        if (g128) launch_g128<4, 2, 2, 2>(m, x, n, y, s);
+        else if (in512) wide ? launch<4, 2, 2, 4, 2>(m, x, n, y, s) : launch<2, 2, 2, 4, 2>(m, x, n, y, s);
+        else launch<2, 2, 2, 2, 2>(m, x, n, y, s);
+    } else if (n <= 32) {
+        g128 ? launch_g128<4, 4, 2, 2>(m, x, n, y, s) : launch<2, 4, 4, 1, 2>(m, x, n, y, s);
+    } else if (g128 && dev.max_smem_optin >= 73728) {
+        launch_g128<4, 8, 2, 2>(m, x, n, y, s);
+    } else if (out64) {
+        launch<4, 8, 2, 1, 2>(m, x, n, y, s);
+    } else if (dev.max_smem_optin < 147456) {
+        launch<2, 8, 2, 1, 2>(m, x, n, y, s);
+    } else {
+        launch<2, 8, 4, 1, 2>(m, x, n, y, s);
+    }
     ck(cudaGetLastError(), "i4 gemm");
 }
 

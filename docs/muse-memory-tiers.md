@@ -594,7 +594,7 @@ What this does NOT show: a difference between D 2,048 and A; any effect on real 
   (B seed 13 threshold: correct; B 9 of 18, not 8) and nothing in the first pilot (0 of 108 values).
 * **Why B (9) is below A (15) here - description from the records, not a verdict:** B's three failed sessions
   (seeds 11, 12, 14) ran to the 90-turn limit without ever calling a finish after fetching; they had 12 / 8 / 10
-  compactions against 2-4 in B's successful sessions, and 7-10 compactions between the first fetch and the end.
+  compactions (B's successful sessions: 8 / 4 / 2), and 10 / 7 / 9 of them between the first fetch and the end.
   Just after the first compaction following a fetch the value was still in the context for 3 of 17 values in B
   against 10 of 17 in A: in the append layout the newest steps join the stream that restarts from its newer half,
   and with fetch results of 1,000-2,000 characters the stream turns over quickly. B spent 534 memory-tool calls

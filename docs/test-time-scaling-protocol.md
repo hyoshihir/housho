@@ -1363,8 +1363,9 @@ command started at 1,509 s and took 255 s) and K4L (70 s; started at 1,679 s, to
 install-windows-3.11 seed 8101 K4L (38 s, probe task, not solved); mteb-leaderboard screen pass 2 (90 s, counters
 missing, not solved, not in the comparison set). All other sessions ended within 3 s. The three solved sessions
 had up to 90 s more container time than the budget, and their reward may depend on a command that finished
-after the budget; fix-ocaml-gc was also solved inside the budget in the other 5 of 8 K-Ia sessions run so far
-that did not overrun, and not solved in one (K4L, seed 8101, stopped at the budget with no command in flight).
+after the budget; of the 8 fix-ocaml-gc sessions of K-Ia run so far, 4 were solved inside the budget (K1, K3, K4 of
+seed 8101; K4 of seed 8202), these 3 were solved with an overrun, and 1 was not solved (K4L, seed 8101, stopped at
+the budget with no command in flight).
 The same mechanism explains the cold starts of note 4's slots: fix-ocaml-gc's verifier takes about 300 s in
 every slot (290-333 s); when that session runs to the budget, the verifier runs after all agents have ended and
 the GPU idles for about five minutes (tails of 312-344 s in the first slots of K1, K3, K4L of seed 8202 against

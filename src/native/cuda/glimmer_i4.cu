@@ -168,12 +168,15 @@ template <int N> __device__ __forceinline__ void cp_async_wait() { asm volatile(
 
 constexpr int XS_STRIDE = 72;  // bf16 per staged activation row (64 + 8: no bank conflicts)
 
+__device__ __forceinline__ void store_out(float * dst, float v) { *dst = v; }
+__device__ __forceinline__ void store_out(bf16 * dst, float v) { *dst = __float2bfloat16(v); }
+
 // Each warp of a slab takes U consecutive 64-column blocks per iteration; one iteration therefore covers KP*U blocks, and
 // the activations of the next iteration are fetched (cp.async) while the current one is computed.
-template <int R, int NT, int KP, int U, int DEPTH>
+template <int R, int NT, int KP, int U, int DEPTH, typename OutT = float>
 __global__ void __launch_bounds__(32 * R * KP) k_gemm(const uint4 * __restrict__ wq, const __half * __restrict__ scale,
                                                       const uint8_t * __restrict__ zero, const bf16 * __restrict__ x, int in, int n, int out,
-                                                      int group, float * __restrict__ y) {
+                                                      int group, OutT * __restrict__ y) {
     extern __shared__ __align__(16) unsigned char smem_raw[];
     bf16 * xs = (bf16 *) smem_raw;                       // [2][KP*U][NT*8][XS_STRIDE]
     float * red = (float *) smem_raw;                    // reused after the loop: [R][KP-1][NT*4][32]
@@ -299,13 +302,14 @@ __global__ void __launch_bounds__(32 * R * KP) k_gemm(const uint4 * __restrict__
     if (kp == 0) {
         for (int j = 0; j < NT; ++j) {
             const int tok0 = j * 8 + 2 * t, r0 = rs * 16 + g;
-            if (tok0 < n) y[(size_t) tok0 * out + r0] = tot[j][0], y[(size_t) tok0 * out + r0 + 8] = tot[j][2];
-            if (tok0 + 1 < n) y[(size_t) (tok0 + 1) * out + r0] = tot[j][1], y[(size_t) (tok0 + 1) * out + r0 + 8] = tot[j][3];
+            if (tok0 < n) store_out(&y[(size_t) tok0 * out + r0], tot[j][0]), store_out(&y[(size_t) tok0 * out + r0 + 8], tot[j][2]);
+            if (tok0 + 1 < n) store_out(&y[(size_t) (tok0 + 1) * out + r0], tot[j][1]), store_out(&y[(size_t) (tok0 + 1) * out + r0 + 8], tot[j][3]);
         }
     }
 }
 
-template <int R, int NT, int KP, int U, int DEPTH> void launch(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
+template <int R, int NT, int KP, int U, int DEPTH, typename OutT>
+void launch(const I4Matrix & m, const bf16 * x, int n, OutT * y, cudaStream_t s) {
     if (m.out <= 0 || m.out % (16 * R)) throw std::runtime_error("i4: out is not a multiple of 16 * R");
     if (m.in <= 0 || (m.in / 64) % (KP * U)) throw std::runtime_error("i4: in is not a multiple of 64 * KP * U");
     const size_t xs_bytes = (size_t) 2 * KP * U * NT * 8 * XS_STRIDE * 2;
@@ -316,10 +320,10 @@ template <int R, int NT, int KP, int U, int DEPTH> void launch(const I4Matrix & 
     if (dev_id < 0 || dev_id >= 16) dev_id = 0;
     static bool configured[16] = {};
     if (!configured[dev_id]) {
-        ck(cudaFuncSetAttribute(k_gemm<R, NT, KP, U, DEPTH>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) smem), "smem attribute");
+        ck(cudaFuncSetAttribute(k_gemm<R, NT, KP, U, DEPTH, OutT>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) smem), "smem attribute");
         configured[dev_id] = true;
     }
-    k_gemm<R, NT, KP, U, DEPTH><<<m.out / 16 / R, 32 * R * KP, smem, s>>>((const uint4 *) m.q, m.scale, m.zero, x, m.in, n, m.out, m.group, y);
+    k_gemm<R, NT, KP, U, DEPTH, OutT><<<m.out / 16 / R, 32 * R * KP, smem, s>>>((const uint4 *) m.q, m.scale, m.zero, x, m.in, n, m.out, m.group, y);
 }
 
 // Group-128 fused GEMM: processes 2 consecutive 64-column blocks (1 full quantization group of 128) per iteration per warp,
@@ -330,10 +334,10 @@ struct Stage128 {
     uint32_t z0, z8;
 };
 
-template <int R, int NT, int KP, int DEPTH>
+template <int R, int NT, int KP, int DEPTH, typename OutT = float>
 __global__ void __launch_bounds__(32 * R * KP)
 k_gemm_g128(const uint4 * __restrict__ wq, const __half * __restrict__ scale, const uint8_t * __restrict__ zero,
-            const bf16 * __restrict__ x, int in, int n, int out, float * __restrict__ y) {
+            const bf16 * __restrict__ x, int in, int n, int out, OutT * __restrict__ y) {
     static_assert(NT % 2 == 0, "NT must be even for ldmatrix.x4");
     constexpr int KQ = KP * 2;
     extern __shared__ __align__(16) unsigned char smem_raw[];
@@ -454,13 +458,14 @@ k_gemm_g128(const uint4 * __restrict__ wq, const __half * __restrict__ scale, co
     if (kp == 0) {
         for (int j = 0; j < NT; ++j) {
             const int tok0 = j * 8 + 2 * t, r0 = rs * 16 + g;
-            if (tok0 < n) y[(size_t) tok0 * out + r0] = tot[j][0], y[(size_t) tok0 * out + r0 + 8] = tot[j][2];
-            if (tok0 + 1 < n) y[(size_t) (tok0 + 1) * out + r0] = tot[j][1], y[(size_t) (tok0 + 1) * out + r0 + 8] = tot[j][3];
+            if (tok0 < n) store_out(&y[(size_t) tok0 * out + r0], tot[j][0]), store_out(&y[(size_t) tok0 * out + r0 + 8], tot[j][2]);
+            if (tok0 + 1 < n) store_out(&y[(size_t) (tok0 + 1) * out + r0], tot[j][1]), store_out(&y[(size_t) (tok0 + 1) * out + r0 + 8], tot[j][3]);
         }
     }
 }
 
-template <int R, int NT, int KP, int DEPTH> void launch_g128(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
+template <int R, int NT, int KP, int DEPTH, typename OutT>
+void launch_g128(const I4Matrix & m, const bf16 * x, int n, OutT * y, cudaStream_t s) {
     if (m.out <= 0 || m.out % (16 * R)) throw std::runtime_error("i4: out is not a multiple of 16 * R");
     if (m.in <= 0 || (m.in / 64) % (KP * 2)) throw std::runtime_error("i4: in is not a multiple of 128 * KP");
     const size_t xs_bytes = (size_t) 2 * KP * 2 * NT * 8 * XS_STRIDE * 2;
@@ -471,10 +476,10 @@ template <int R, int NT, int KP, int DEPTH> void launch_g128(const I4Matrix & m,
     if (dev_id < 0 || dev_id >= 16) dev_id = 0;
     static bool configured[16] = {};
     if (!configured[dev_id]) {
-        ck(cudaFuncSetAttribute(k_gemm_g128<R, NT, KP, DEPTH>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) smem), "smem attribute");
+        ck(cudaFuncSetAttribute(k_gemm_g128<R, NT, KP, DEPTH, OutT>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) smem), "smem attribute");
         configured[dev_id] = true;
     }
-    k_gemm_g128<R, NT, KP, DEPTH><<<m.out / 16 / R, 32 * R * KP, smem, s>>>((const uint4 *) m.q, m.scale, m.zero, x, m.in, n, m.out, y);
+    k_gemm_g128<R, NT, KP, DEPTH, OutT><<<m.out / 16 / R, 32 * R * KP, smem, s>>>((const uint4 *) m.q, m.scale, m.zero, x, m.in, n, m.out, y);
 }
 
 }  // namespace
@@ -517,14 +522,14 @@ void i4_dequant(const I4Matrix & m, bf16 * w, cudaStream_t s) {
 // Configuration per token count, from the sweep in glimmer_i4_check (cold-cache weights, shapes of the model): few tokens are
 // latency bound and want more weight bytes in flight per iteration (blocks per warp U), many tokens are limited by the
 // activation tiles and registers, so one block per iteration.
-void i4_gemm(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
+template <typename OutT>
+void i4_gemm_impl(const I4Matrix & m, const bf16 * x, int n, OutT * y, cudaStream_t s) {
     if (n < 1 || n > I4_MAX_TOKENS) throw std::runtime_error("i4_gemm: 1..64 tokens");
     const auto & dev = device_info();
     const bool in512 = (m.in % 512) == 0;
     const bool out32 = (m.out % 32) == 0;
     const bool out64 = (m.out % 64) == 0;
     if (!out32) {
-        // Fallback for odd-slab matrices (out % 16 == 0, out % 32 != 0) accepted by i4_alloc.
         if (n <= 8) launch<1, 1, 4, 1, 2>(m, x, n, y, s);
         else if (n <= 16) launch<1, 2, 2, 2, 2>(m, x, n, y, s);
         else if (n <= 32) launch<1, 4, 2, 2, 2>(m, x, n, y, s);
@@ -533,8 +538,6 @@ void i4_gemm(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t 
         return;
     }
     if (dev.is_gx10()) {
-        // Tuned on real GB10 silicon (sm_121, 48 SMs, 100 KiB SMEM/SM, 273 GB/s unified LPDDR5X):
-        // KP=1 eliminates smem reduction & register spills for n=17..64 (+13% at n=32, +49% at n=64).
         if (n <= 8) in512 ? launch<2, 1, 4, 2, 2>(m, x, n, y, s) : launch<2, 1, 4, 1, 2>(m, x, n, y, s);
         else if (n <= 16) in512 ? launch<2, 2, 4, 2, 2>(m, x, n, y, s) : launch<2, 2, 2, 2, 2>(m, x, n, y, s);
         else if (n <= 32) {
@@ -570,5 +573,8 @@ void i4_gemm(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t 
     }
     ck(cudaGetLastError(), "i4 gemm");
 }
+
+void i4_gemm(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) { i4_gemm_impl<float>(m, x, n, y, s); }
+void i4_gemm_bf16(const I4Matrix & m, const bf16 * x, int n, bf16 * y, cudaStream_t s) { i4_gemm_impl<bf16>(m, x, n, y, s); }
 
 }  // namespace housho::native::cuda

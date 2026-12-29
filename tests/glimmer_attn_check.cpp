@@ -411,6 +411,55 @@ int main(int argc, char ** argv) {
         printf("Decode Summary: worst FULL rel_L2 = %.3e, worst SWA rel_L2 = %.3e (limit %.1e) -> %s\n",
                worst_dec_full, worst_dec_swa, dec_rel_l2_limit, bad ? "FAIL" : "ALL PASS");
 
+        // --- P2 SwiGLU Vectorized Bitwise Identity Check ---
+        printf("\n=== P2 SwiGLU Vectorized Bitwise Identity Check ===\n");
+        {
+            constexpr int FF = C::ffn;
+            const int max_sw_n = 512;
+            float * d_gu = nullptr;
+            bf16 * d_a1 = nullptr, * d_a2 = nullptr;
+            ck(cudaMalloc(&d_gu, (size_t) max_sw_n * 2 * FF * 4), "sw gu");
+            ck(cudaMalloc(&d_a1, (size_t) max_sw_n * FF * 2), "sw a1");
+            ck(cudaMalloc(&d_a2, (size_t) max_sw_n * FF * 2), "sw a2");
+            std::normal_distribution<float> nd(0.f, 4.f);
+            std::vector<float> h_gu((size_t) max_sw_n * 2 * FF);
+            for (size_t i = 0; i < h_gu.size(); ++i) h_gu[i] = nd(rng);
+            // Edge values: +/-50, +/-0, small values
+            h_gu[0] = 50.f; h_gu[1] = -50.f; h_gu[2] = 0.f; h_gu[3] = -0.f;
+            ck(cudaMemcpy(d_gu, h_gu.data(), h_gu.size() * 4, cudaMemcpyHostToDevice), "sw copy");
+            size_t total_diff = 0;
+            for (int sn : {1, 17, 64, 129, 512}) {
+                glimmer_swiglu_scalar(d_gu, d_a1, sn, 0);
+                glimmer_swiglu_vec(d_gu, d_a2, sn, 0);
+                ck(cudaDeviceSynchronize(), "sw sync");
+                std::vector<uint16_t> b1((size_t) sn * FF), b2((size_t) sn * FF);
+                ck(cudaMemcpy(b1.data(), d_a1, b1.size() * 2, cudaMemcpyDeviceToHost), "sw b1");
+                ck(cudaMemcpy(b2.data(), d_a2, b2.size() * 2, cudaMemcpyDeviceToHost), "sw b2");
+                size_t d = 0;
+                for (size_t i = 0; i < b1.size(); ++i) d += (b1[i] != b2[i]);
+                total_diff += d;
+                printf("  SwiGLU n=%3d | bitwise mismatches = %zu | %s\n", sn, d, d == 0 ? "ok" : "FAIL");
+            }
+            if (total_diff > 0) bad++;
+            if (do_bench && total_diff == 0) {
+                cudaEvent_t a, b; ck(cudaEventCreate(&a), "ev"); ck(cudaEventCreate(&b), "ev");
+                for (int sn : {64, 512}) {
+                    for (int w = 0; w < 3; ++w) { glimmer_swiglu_scalar(d_gu, d_a1, sn, 0); glimmer_swiglu_vec(d_gu, d_a2, sn, 0); }
+                    ck(cudaDeviceSynchronize(), "sw w");
+                    std::vector<double> t_sc, t_vc;
+                    for (int r = 0; r < 11; ++r) {
+                        float ms;
+                        cudaEventRecord(a); glimmer_swiglu_scalar(d_gu, d_a1, sn, 0); cudaEventRecord(b); cudaEventSynchronize(b); cudaEventElapsedTime(&ms, a, b); t_sc.push_back(ms * 52.0);
+                        cudaEventRecord(a); glimmer_swiglu_vec(d_gu, d_a2, sn, 0); cudaEventRecord(b); cudaEventSynchronize(b); cudaEventElapsedTime(&ms, a, b); t_vc.push_back(ms * 52.0);
+                    }
+                    printf("  SwiGLU 52L n=%3d (warm): Scalar %5.2f -> Vec %5.2f [%5.2f-%5.2f] ms (%4.2fx)\n",
+                           sn, bench_median(t_sc), bench_median(t_vc), bench_q(t_vc, 0.25), bench_q(t_vc, 0.75), bench_median(t_sc) / bench_median(t_vc));
+                }
+                cudaEventDestroy(a); cudaEventDestroy(b);
+            }
+            cudaFree(d_gu); cudaFree(d_a1); cudaFree(d_a2);
+        }
+
         if (do_bench && bad == 0) {
             printf("\n=== 11-rep Interleaved Benchmark (per-layer & 52-layer = 13*FULL + 39*SWA) ===\n");
             const int S_def = (prop.multiProcessorCount <= 64) ? 2 : 4;

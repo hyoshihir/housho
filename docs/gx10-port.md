@@ -206,11 +206,11 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
 | `prefill_n128_c2560` (`ctx 2560→2688`) | `79.5` → **`6.44 [6.40–6.44] ms` (12.3x)** | `110.8` → **`5.61 [5.53–5.62] ms` (19.7x)** |
 | `prefill_n64_c2560` (`ctx 2560→2624`) | `40.5` → **`6.34 [6.30–6.35] ms` (6.4x)** | `55.4` → **`3.99 [3.98–3.99] ms` (13.9x)** |
 
-- **Empirically calibrated small-`n` crossover (`n=16..64`, `ctx=0..2560`, 11-rep median on idle A100 GPU 7 & idle GX10):**
-  - At `ctx=0`: scalar beats FA2 for `n=16..48` on A100 (`0.69→1.60 ms` at `n=16`, `1.40→1.64 ms` at `n=48`) and `n=16..32` on GX10 (`0.58→0.99 ms` at `n=16`); FA2 wins from `n=64` (`1.82→1.65 ms` A100, `1.63→1.06 ms` GX10).
-  - At `ctx=64`: scalar beats FA2 for `n=16..32` on A100 (`1.09→1.76`, `1.61→1.76 ms`); FA2 wins from `n=48` (`2.26→1.80 ms`).
-  - At `ctx >= 512`: FA2 wins at every `n >= 16` (`ctx=512 n=16`: `3.46→2.81 ms` A100 / `4.19→1.73 ms` GX10; `ctx=2560 n=16`: `12.01→6.71 ms` A100 / `16.25→4.16 ms` GX10).
-  - **Dispatch rule:** `rlen >= 64 || (rlen >= 16 && pos >= 128)` (zero slowdown in small-`ctx`/small-`n` regimes).
+- **Empirically calibrated small-`n` crossover (`n=16..64`, `ctx=0, 64, 128, 192, 256, 384, 512, 2560`, 11-rep median `[IQR]` on idle A100 GPU 7 & idle GX10):**
+  - At `ctx=0..64`: scalar beats FA2 for `n=16..32` on A100 (`0.43x–0.91x`) and `n=16` on GX10 (`0.58x–0.89x`); FA2 wins from `n=64` (`1.10x` A100, `1.53x` GX10).
+  - At `ctx=128..256`: A100 `n=16` still loses at `ctx=128/192` (`1.45→1.90 ms [0.76x]`, `1.76→2.04 ms [0.86x]`) and ties at `ctx=256` (`2.13→2.18 ms [0.98x]`), whereas `n=32` wins from `ctx=128` (`2.24→1.93 ms [1.16x]` A100; `2.31→1.21 ms [1.92x]` GX10).
+  - At `ctx >= 384`: FA2 wins unconditionally at every `n >= 16` (`ctx=384 n=16`: `2.77→2.49 ms [1.11x]` A100; `3.31→1.60 ms [2.07x]` GX10).
+  - **Dispatch rule:** **`rlen >= 64 || (rlen >= 32 && pos >= 128) || (rlen >= 16 && pos >= 384)`** (zero losses at any measured point on either A100 or GX10).
 - **Real `Muse-Glimmer-1.5-30B` INT4 E2E A/B on IDLE A100 GPU 7 (`0% util`, `FA2=0` vs `FA2=1`):**
   - Multi-turn `n=512` prefill: `ctx=0→512` `216.97 → 177.33 ms (2,887.3 tok/s, 1.22x)` through **`ctx=2560→3072` `511.60 ms (1,000.8 tok/s)` → `187.42 ms (2,731.8 tok/s)` (`2.73x` idle E2E)**; total 3,072-token prefill: `2,335.7 ms → 1,100.3 ms` (`2.12x`, `2,792 tok/s`).
   - Logit fidelity across all 6 chunks (`ctx=0→3072`): `max_logit_diff = 0.0379–0.0671`, `rel L2 = 1.46e-3–4.48e-3`, **`top5 = 5/5`, `top10 = 10/10` on all 6 chunks**, and **`256 / 256` autoregressive greedy tokens match identically (`first_div = -1`)** from `ctx=3072`.
@@ -235,10 +235,25 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
 | **`decode_B32_c3000` (`B=32, ctx=3000`)** | `23.68` → **`3.05 [3.05–3.10] ms` (7.8x)** | `48.58` → **`14.48 [14.43–14.54] ms` (3.4x)** |
 | `decode_B64_c3000` (`B=64, ctx=3000`) | `45.19` → **`6.18 [6.16–6.22] ms` (7.3x)** | `103.96` → **`31.90 [31.82–31.99] ms` (3.3x)** |
 
-- **Real `Muse-Glimmer-1.5-30B` INT4 E2E Decode on IDLE A100 GPU 7 (CUDA Graphs, 11-rep median, P0+P1 vs Scalar Baseline):**
-  - `B=1, ctx=100`: `15.73 → 16.00 ms` (`0.98x`, `-0.27 ms` noise); `B=1, ctx=3000`: `17.16 → 16.24 ms` (`1.06x`).
+- **Real `Muse-Glimmer-1.5-30B` INT4 E2E Single-Step Decode on IDLE A100 GPU 7 (CUDA Graphs, 11-rep median — attribution: P1 alone, FA2 does not run during decode):**
+  - **Empirically calibrated short-`ctx`/small-`B` gate (`B=1,2,4,8 × ctx=32..3000`, 11-rep median `[IQR]`):** Confirmed non-overlapping fixed-cost overhead on A100 at `B=1 ctx=100` (`0.69 [0.68–0.69] → 0.97 [0.96–0.97] ms`, `0.71x`) and `B=4 ctx=100` (`0.79 → 1.00 ms`, `0.79x`); gated to **`n >= 16 || (n >= 4 && max_pos >= 256) || max_pos >= 512`** (separate CUDA graph key bit).
+  - `B=1, ctx=100` (gated to scalar): `15.85 [15.72–15.86] ms` (zero regression); `B=1, ctx=3000`: `17.16 → 16.24 ms` (`1.06x`).
   - `B=16, ctx=100`: `20.29 → 20.16 ms` (`1.01x`); `B=16, ctx=3000`: **`32.73 ms (488.9 tok/s)` → `21.45 ms (746.0 tok/s)` (`1.53x` E2E)**.
   - `B=32, ctx=100`: `27.06 ms (1,182.5 tok/s)` → **`26.36 ms (1,214.1 tok/s)` (`1.03x`)**; **`B=32, ctx=3000`: `48.28 ms (662.8 tok/s)` → `28.70 [28.43–28.71] ms (1,115.0 tok/s)` (`1.68x` E2E)**.
-  - Combined **P0+P1** accuracy: **`256 / 256` autoregressive greedy match (`first_div = -1`)** from `ctx=3072..3327`, `ctx=3072` `max_logit_diff = 0.0642`, `top5=5/5, top10=10/10`, `B=32 ctx=3000` `argmax` exact match.
 
 ![P1 Decode GQA 16:1 KV-Shared Tensor Core Speedup](fig_p1_decode_gqa.png)
+
+### 12. P2: Half-Traffic BF16-Intermediate `SwiGLU` / `post_add_norm` + L2-Hot Chunked `wgu` (`HOUSHO_GLIMMER_P2_OPT`, default `1`)
+
+- **Roofline diagnosis:** On GX10 (273 GB/s LPDDR5X), `k_swiglu` (`21.68 ms`) and `k_post_add_norm` (`19.33 ms`) were already hitting 94–97% of peak LPDDR5X bandwidth, so vectorizing FP32 alone saved `<1 ms` at `n=512` cold L2. Cutting intermediate `gu` (`81.8 MB`) and `tmp` (`13.6 MB`) DRAM bytes in half via `i4_gemm_bf16` / `cublasGemmEx(..., CUDA_R_16BF)` + `k_swiglu_bf16` + `k_post_add_norm_bf16` (while keeping residual stream `x` and MMA accumulation strictly FP32) plus L2-hot 64-token chunking for `wgu+SwiGLU` (keeping `wo`/`wdown` unchunked so their weights stay L2-warm) delivered direct DRAM savings:
+  - **GX10 / GB10 (idle, 11-rep median `[IQR]`):**
+    - `SwiGLU 52L n=512 (cold L2)`: `23.15 → 15.05 [14.95–15.11] ms` (**1.54x, -8.10 ms**)
+    - `104× post_add_norm n=512 (cold L2)`: `23.61 → 20.63 ms` (**1.14x, -2.98 ms**)
+    - `52L wgu+SwiGLU`: `n=128` `79.75 → 75.01 ms` (**-4.74 ms**); `n=256` `162.71 → 148.44 ms` (**-14.27 ms**); **`n=512` `313.41 → 294.07 [292.74–294.55] ms` (`-19.34 ms`)**.
+  - **A100 GPU 7 (idle, real 30B E2E):** `prefill n=512 c0` `176.73 [176.56–177.51]` → **`173.12 [172.33–173.18] ms` (`2,957.5 tok/s`, -3.61 ms, non-overlapping IQR)**; `P2_long_1536` (`3×512`) `543.9 → 530.4 ms` (**-13.5 ms**).
+- **3-prompt × 256-token permanent regression (`tests/glimmer_e2e_regression.cpp`, P0+P1+P2 combined vs scalar baseline, idle A100 GPU 7):**
+  - `P0_short_128`: `max_diff = 0.0726`, `rel L2 = 5.05e-3`, `Top5 = 5/5`, `Top10 = 10/10`, **`256/256` (`first_div = -1`)**.
+  - `P1_med_512`: `max_diff = 0.0508`, `rel L2 = 2.44e-3`, `Top5 = 5/5`, `Top10 = 9/10`, **`256/256` (`first_div = -1`)**.
+  - `P2_long_1536 (SWA+ring)`: `max_diff = 0.0550`, `rel L2 = 2.29e-3`, `Top5 = 5/5`, `Top10 = 10/10`, **`256/256` (`first_div = -1`)**.
+
+![P1 Gate Calibration & P2 GX10 Half-Traffic Savings](fig_p2_and_gates.png)

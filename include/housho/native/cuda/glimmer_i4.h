@@ -38,5 +38,7 @@ void i4_dequant(const I4Matrix & m, __nv_bfloat16 * w, cudaStream_t s);
 // y[n][out] (float32) = x[n][in] (bf16) * W^T, 1 <= n <= I4_MAX_TOKENS. The codes are turned into exact integers (code - zero)
 // for the tensor cores and the scale is applied to the float32 accumulators, so only the activation is rounded.
 void i4_gemm(const I4Matrix & m, const __nv_bfloat16 * x, int n, float * y, cudaStream_t s);
+// Same FP32 MMA accumulation, rounding final output to bf16 (halves output DRAM traffic on bandwidth-bound GPUs like GB10).
+void i4_gemm_bf16(const I4Matrix & m, const __nv_bfloat16 * x, int n, __nv_bfloat16 * y, cudaStream_t s);
 
 }  // namespace housho::native::cuda

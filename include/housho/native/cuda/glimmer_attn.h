@@ -30,4 +30,9 @@ void glimmer_attn_decode_gqa(const float * q, const float * qkvg, const int * d_
                              int n, bool full, int slots, int split_s,
                              float * pacc, float * pml, __nv_bfloat16 * out, cudaStream_t stream);
 
+// P2 SwiGLU & post-add-norm kernels (FP32 vs BF16-intermediate half-traffic path).
+void glimmer_swiglu_scalar(const float * gu, __nv_bfloat16 * act, int n, cudaStream_t stream);
+void glimmer_swiglu_vec(const float * gu, __nv_bfloat16 * act, int n, cudaStream_t stream);
+void glimmer_swiglu_bf16(const __nv_bfloat16 * gu, __nv_bfloat16 * act, int n, cudaStream_t stream);
+
 }  // namespace housho::native::cuda

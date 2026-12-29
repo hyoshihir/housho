@@ -132,6 +132,45 @@ __global__ void __launch_bounds__(NB) k_post_add_norm(const float * tmp, const b
     }
 }
 
+// P2: Half-traffic BF16-tmp post_add_norm (reads tmp in bf16 via load_w4 = 2x less tmp DRAM traffic,
+// while keeping the residual stream x strictly in FP32 so residual accumulation never loses precision).
+__global__ void __launch_bounds__(NB) k_post_add_norm_bf16(const bf16 * __restrict__ tmp, const bf16 * __restrict__ w_post, float post_eps,
+                                                           float * __restrict__ x, const bf16 * __restrict__ w_next, float eps, bf16 * __restrict__ out) {
+    __shared__ float sh[32];
+    float4 t[4], xv[4];
+    float ss = 0.f;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const int i4 = threadIdx.x + i * NB;
+        t[i] = load_w4(tmp + (size_t) blockIdx.x * H, i4);
+        ss += t[i].x * t[i].x + t[i].y * t[i].y + t[i].z * t[i].z + t[i].w * t[i].w;
+    }
+    const float r1 = rsqrtf(block_sum(ss, sh) / H + post_eps);
+    float ss2 = 0.f;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const int i4 = threadIdx.x + i * NB;
+        const float4 g = load_w4(w_post, i4);
+        float4 o = ((const float4 *) (x + (size_t) blockIdx.x * H))[i4];
+        o.x += t[i].x * r1 * (1.f + g.x);
+        o.y += t[i].y * r1 * (1.f + g.y);
+        o.z += t[i].z * r1 * (1.f + g.z);
+        o.w += t[i].w * r1 * (1.f + g.w);
+        ((float4 *) (x + (size_t) blockIdx.x * H))[i4] = o;
+        xv[i] = o;
+        ss2 += o.x * o.x + o.y * o.y + o.z * o.z + o.w * o.w;
+    }
+    if (!w_next) return;
+    const float r2 = rsqrtf(block_sum(ss2, sh) / H + eps);
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const int i4 = threadIdx.x + i * NB;
+        const float4 g = load_w4(w_next, i4);
+        store_bf16x4(out + (size_t) blockIdx.x * H, i4, xv[i].x * r2 * (1.f + g.x), xv[i].y * r2 * (1.f + g.y), xv[i].z * r2 * (1.f + g.z),
+                     xv[i].w * r2 * (1.f + g.w));
+    }
+}
+
 // q/k per-head RMS norm, q scale, RoPE (sliding layers), K and V into the cache. grid (n, 36), block 128.
 // Heads 0..31: q, 32..33: k, 34..35: v.
 __global__ void k_qkprep(const float * qkvg, const int * pos, const int * seq, bool rope, bool full, int slots,
@@ -819,6 +858,37 @@ __global__ void k_swiglu(const float * gu, bf16 * act, int n) {
     act[i] = __float2bfloat16(g / (1.0f + __expf(-g)) * u);
 }
 
+// P2: Division-free 128-bit float4 read + 64-bit uint2 bf16x4 coalesced write SwiGLU (bitwise identical to k_swiglu).
+static_assert(FF % 4 == 0, "FF must be a multiple of 4 for k_swiglu_vec");
+__global__ void __launch_bounds__(256) k_swiglu_vec(const float * __restrict__ gu, bf16 * __restrict__ act) {
+    const size_t c4 = (size_t) blockIdx.x * 256 + threadIdx.x;
+    if (c4 >= (size_t) (FF / 4)) return;
+    const size_t t = (size_t) blockIdx.y;
+    const float * row = gu + t * (2 * FF);
+    const float4 g = ((const float4 *) row)[c4];
+    const float4 u = ((const float4 *) (row + FF))[c4];
+    store_bf16x4(act + t * FF, c4,
+                 g.x / (1.0f + __expf(-g.x)) * u.x,
+                 g.y / (1.0f + __expf(-g.y)) * u.y,
+                 g.z / (1.0f + __expf(-g.z)) * u.z,
+                 g.w / (1.0f + __expf(-g.w)) * u.w);
+}
+
+// P2: Half-traffic BF16-intermediate SwiGLU (reads gate & up in bf16x4 = 2x less gu DRAM traffic on GB10/A100).
+__global__ void __launch_bounds__(256) k_swiglu_bf16(const bf16 * __restrict__ gu, bf16 * __restrict__ act) {
+    const size_t c4 = (size_t) blockIdx.x * 256 + threadIdx.x;
+    if (c4 >= (size_t) (FF / 4)) return;
+    const size_t t = (size_t) blockIdx.y;
+    const bf16 * row = gu + t * (2 * FF);
+    const float4 g = load_w4(row, c4);
+    const float4 u = load_w4(row + FF, c4);
+    store_bf16x4(act + t * FF, c4,
+                 g.x / (1.0f + __expf(-g.x)) * u.x,
+                 g.y / (1.0f + __expf(-g.y)) * u.y,
+                 g.z / (1.0f + __expf(-g.z)) * u.z,
+                 g.w / (1.0f + __expf(-g.w)) * u.w);
+}
+
 // final norm of the wanted rows: bf16( x * rsqrt(mean+eps) * w )
 __global__ void k_final_norm(const float * x, const int * rows, const bf16 * w, bf16 * out) {
     __shared__ float sh[32];
@@ -912,6 +982,21 @@ void glimmer_attn_decode_gqa(const float * q, const float * qkvg, const int * d_
     k_attn_merge<<<dim3(n, NH), 128, 0, stream>>>(qkvg, pacc, pml, split_s, out);
 }
 
+void glimmer_swiglu_scalar(const float * gu, __nv_bfloat16 * act, int n, cudaStream_t stream) {
+    if (n <= 0) return;
+    k_swiglu<<<(unsigned) (((size_t) n * FF + 255) / 256), 256, 0, stream>>>(gu, act, n);
+}
+
+void glimmer_swiglu_vec(const float * gu, __nv_bfloat16 * act, int n, cudaStream_t stream) {
+    if (n <= 0) return;
+    k_swiglu_vec<<<dim3((FF / 4 + 255) / 256, (unsigned) n), 256, 0, stream>>>(gu, act);
+}
+
+void glimmer_swiglu_bf16(const __nv_bfloat16 * gu, __nv_bfloat16 * act, int n, cudaStream_t stream) {
+    if (n <= 0) return;
+    k_swiglu_bf16<<<dim3((FF / 4 + 255) / 256, (unsigned) n), 256, 0, stream>>>(gu, act);
+}
+
 // ---- engine ----------------------------------------------------------------------------------------------------
 
 struct GlimmerGpu::Impl {
@@ -921,6 +1006,7 @@ struct GlimmerGpu::Impl {
     int attn_split_override = 0;
     bool prefill_fa2 = true;
     bool decode_gqa = true;
+    bool p2_opt = true;
     int i4_dequant_threshold = I4_MAX_TOKENS;
     cublasHandle_t cublas = nullptr;
     cudaStream_t stream = nullptr;
@@ -1044,6 +1130,29 @@ struct GlimmerGpu::Impl {
                 i4_gemm(l.q, X + (size_t) c * l.in, std::min(I4_MAX_TOKENS, n - c), Y + (size_t) c * l.out, stream);
         }
     }
+
+    // Same FP32 MMA accumulation, writing BF16 output (halves intermediate DRAM traffic for gu and tmp!).
+    void gemm_bf16(const Linear & l, const bf16 * X, int n, bf16 * Y) {
+        if (!l.i4) {
+            const float alpha = 1.f, beta = 0.f;
+            ckb(cublasGemmEx(cublas, CUBLAS_OP_T, CUBLAS_OP_N, l.out, n, l.in, &alpha, l.w, CUDA_R_16BF, l.in, X, CUDA_R_16BF, l.in, &beta, Y,
+                             CUDA_R_16BF, l.out, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP),
+                "GemmEx bf16");
+            return;
+        }
+        if (n <= I4_MAX_TOKENS) {
+            i4_gemm_bf16(l.q, X, n, Y, stream);
+        } else if (n > i4_dequant_threshold && (size_t) l.out * l.in <= scratch_elems) {
+            i4_dequant(l.q, scratch, stream);
+            const float alpha = 1.f, beta = 0.f;
+            ckb(cublasGemmEx(cublas, CUBLAS_OP_T, CUBLAS_OP_N, l.out, n, l.in, &alpha, scratch, CUDA_R_16BF, l.in, X, CUDA_R_16BF, l.in, &beta, Y,
+                             CUDA_R_16BF, l.out, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP),
+                "GemmEx bf16");
+        } else {
+            for (int c = 0; c < n; c += I4_MAX_TOKENS)
+                i4_gemm_bf16(l.q, X + (size_t) c * l.in, std::min(I4_MAX_TOKENS, n - c), Y + (size_t) c * l.out, stream);
+        }
+    }
 };
 
 GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Impl) {
@@ -1056,6 +1165,7 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     if (const char * e = getenv("HOUSHO_GLIMMER_ATTN_SPLIT")) m.attn_split_override = std::max(0, atoi(e));
     if (const char * e = getenv("HOUSHO_GLIMMER_PREFILL_FA2")) m.prefill_fa2 = (atoi(e) != 0);
     if (const char * e = getenv("HOUSHO_GLIMMER_DECODE_GQA")) m.decode_gqa = (atoi(e) != 0);
+    if (const char * e = getenv("HOUSHO_GLIMMER_P2_OPT")) m.p2_opt = (atoi(e) != 0);
     // Bandwidth-aware INT4 dequantization crossover (verified by 11-rep interleaved median+IQR sweep):
     // - GX10/GB10 (273 GB/s LPDDR5X): fused INT4 beats dequant+cuBLAS through n=512 (662 ms vs 719 ms).
     // - A100 (1935 GB/s HBM2e): with g128+ldmatrix.x4 (~40.0 ms/64 tok) vs coalesced dequant (~52.1 ms)+cuBLAS,
@@ -1155,12 +1265,14 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
     const int n = (int) items.size();
     if (n < 1 || n > m.opt.max_tokens) throw std::runtime_error("glimmer: step size out of range");
     int nw = 0;
+    int max_pos = 0;
     for (int i = 0; i < n; ++i) {
         const GlimmerItem & it = items[i];
         if (it.token < 0 || it.token >= V) throw std::runtime_error("glimmer: token id out of range");
         if (it.seq < 0 || it.seq >= m.opt.n_seq) throw std::runtime_error("glimmer: sequence slot out of range");
         if (it.pos < 0 || it.pos >= m.opt.ctx_max) throw std::runtime_error("glimmer: position beyond ctx_max");
         m.h_tok[i] = it.token, m.h_pos[i] = it.pos, m.h_seq[i] = it.seq;
+        if (it.pos > max_pos) max_pos = it.pos;
         if (it.want_logits) m.h_rows[nw++] = i;
     }
     ck(cudaMemcpyAsync(m.d_tok, m.h_tok, (size_t) n * 4, cudaMemcpyHostToDevice, m.stream), "copy");
@@ -1172,9 +1284,10 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
     if (nw > 0) ck(cudaMemcpyAsync(m.d_rows, m.h_rows, (size_t) nw * 4, cudaMemcpyHostToDevice, m.stream), "copy");
 
     // Partition items into maximal contiguous sequence runs (constant seq, pos increasing by +1).
-    // Empirically calibrated FA2 crossover (A100 & GX10 small-n sweep across ctx=0..2560):
+    // Empirically calibrated P0 FA2 crossover (11-rep median [IQR] on idle A100 GPU 7 & idle GX10):
     // - rlen >= 64: FA2 wins at every ctx (including ctx=0: 1.10x A100, 1.53x GX10).
-    // - 16 <= rlen < 64: FA2 wins once ctx >= 128 (at ctx=0..64, fixed BM=64 tile overhead makes scalar/GQA faster).
+    // - 32 <= rlen < 64: FA2 wins once pos >= 128 (A100 1.16x..1.65x, GX10 1.92x..2.76x; loses at ctx=64 on A100).
+    // - 16 <= rlen < 32: FA2 wins unconditionally once pos >= 384 (A100 1.11x..1.46x, GX10 2.07x..2.69x; loses/ties at 128..256 on A100).
     struct SeqRun { int start; int len; bool use_fa2; };
     std::vector<SeqRun> runs;
     bool has_fa2_run = false;
@@ -1184,12 +1297,16 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
             int re = rs + 1;
             while (re < n && items[re].seq == items[rs].seq && items[re].pos == items[re - 1].pos + 1) ++re;
             const int rlen = re - rs;
-            const bool run_fa2 = (rlen >= 64) || (rlen >= 16 && items[rs].pos >= 128);
+            const int p0 = items[rs].pos;
+            const bool run_fa2 = (rlen >= 64) || (rlen >= 32 && p0 >= 128) || (rlen >= 16 && p0 >= 384);
             if (run_fa2) has_fa2_run = true;
             runs.push_back({rs, rlen, run_fa2});
             rs = re;
         }
     }
+    // Empirically calibrated P1 GQA decode gate (eliminates fixed-cost overhead on short-ctx small-B):
+    // B=1..2 ctx=32..256 loses on both A100 (0.68x-0.78x) and GX10 (0.81x-0.98x); B=4..8 ctx=32..100 loses on A100 (0.75x-0.92x).
+    const bool use_gqa = m.decode_gqa && (n >= 16 || (n >= 4 && max_pos >= 256) || max_pos >= 512);
 
     auto choose_split = [&](int count, bool gqa) -> int {
         const int max_s = (int) (std::max<size_t>(4 * (size_t) m.opt.max_tokens, 128) / (size_t) std::max(1, count));
@@ -1224,8 +1341,8 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
         m.gemm(y.wqkvg, m.hb, n, m.qkvg);
         k_qkprep<<<dim3(n, NH + 2 * NKV), HD, 0, m.stream>>>(m.qkvg, m.d_pos, m.d_seq, !full, full, slots, m.q, y.kc, y.vc);
         if (!has_fa2_run) {
-            const int S = choose_split(n, m.decode_gqa);
-            if (m.decode_gqa) {
+            const int S = choose_split(n, use_gqa);
+            if (use_gqa) {
                 glimmer_attn_decode_gqa(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, n, full, slots, S, m.pacc, m.pml, m.attb, m.stream);
             } else {
                 glimmer_attn_scalar(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, n, full, slots, S, m.pacc, m.pml, m.attb, m.stream);
@@ -1235,8 +1352,9 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
                 if (r.use_fa2) {
                     glimmer_attn_prefill_fa2(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, r.start, r.len, full, slots, m.attb, m.stream);
                 } else {
-                    const int Sr = choose_split(r.len, m.decode_gqa);
-                    if (m.decode_gqa) {
+                    const bool r_gqa = m.decode_gqa && (r.len >= 16 || (r.len >= 4 && items[r.start + r.len - 1].pos >= 256) || items[r.start + r.len - 1].pos >= 512);
+                    const int Sr = choose_split(r.len, r_gqa);
+                    if (r_gqa) {
                         glimmer_attn_decode_gqa(m.q + (size_t) r.start * QD, m.qkvg + (size_t) r.start * QKVG,
                                                 m.d_pos + r.start, m.d_seq + r.start, y.kc, y.vc,
                                                 r.len, full, slots, Sr, m.pacc, m.pml, m.attb + (size_t) r.start * QD, m.stream);
@@ -1248,14 +1366,40 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
                 }
             }
         }
-        m.gemm(y.wo, m.attb, n, m.tmp);
-        k_post_add_norm<<<n, NB, 0, m.stream>>>(m.tmp, y.w_pa, C::post_eps, m.x, y.w_pf, C::rms_eps, m.hb);
-
-        m.gemm(y.wgu, m.hb, n, m.gu);
-        k_swiglu<<<(unsigned) (((size_t) n * FF + 255) / 256), 256, 0, m.stream>>>(m.gu, m.actb, n);
-        m.gemm(y.wdown, m.actb, n, m.tmp);
         const bool last = l + 1 == C::n_layer;
-        k_post_add_norm<<<n, NB, 0, m.stream>>>(m.tmp, y.w_po, C::post_eps, m.x, last ? nullptr : m.layers[l + 1].w_in, C::rms_eps, m.hb);
+        const bool chunked_wgu = m.p2_opt && y.wgu.i4 && n > I4_MAX_TOKENS && n <= m.i4_dequant_threshold;
+        if (m.p2_opt && n > I4_MAX_TOKENS) {
+            // P2 half-traffic BF16-intermediate path (keeps residual x strictly in FP32 and MMA in FP32):
+            // - wo / wdown stay unchunked so their weights stay L2-warm while tmp traffic drops 2x (bf16).
+            // - wgu + SwiGLU uses L2-hot 64-token chunking when running i4_gemm (saves 19.34 ms on GX10 n=512!).
+            bf16 * tmp_b = (bf16 *) m.tmp;
+            bf16 * gu_b = (bf16 *) m.gu;
+            m.gemm_bf16(y.wo, m.attb, n, tmp_b);
+            k_post_add_norm_bf16<<<n, NB, 0, m.stream>>>(tmp_b, y.w_pa, C::post_eps, m.x, y.w_pf, C::rms_eps, m.hb);
+
+            if (chunked_wgu) {
+                for (int c = 0; c < n; c += I4_MAX_TOKENS) {
+                    const int nc = std::min(I4_MAX_TOKENS, n - c);
+                    i4_gemm_bf16(y.wgu.q, m.hb + (size_t) c * H, nc, gu_b, m.stream);
+                    glimmer_swiglu_bf16(gu_b, m.actb + (size_t) c * FF, nc, m.stream);
+                }
+            } else {
+                m.gemm_bf16(y.wgu, m.hb, n, gu_b);
+                glimmer_swiglu_bf16(gu_b, m.actb, n, m.stream);
+            }
+
+            m.gemm_bf16(y.wdown, m.actb, n, tmp_b);
+            k_post_add_norm_bf16<<<n, NB, 0, m.stream>>>(tmp_b, y.w_po, C::post_eps, m.x, last ? nullptr : m.layers[l + 1].w_in, C::rms_eps, m.hb);
+        } else {
+            m.gemm(y.wo, m.attb, n, m.tmp);
+            k_post_add_norm<<<n, NB, 0, m.stream>>>(m.tmp, y.w_pa, C::post_eps, m.x, y.w_pf, C::rms_eps, m.hb);
+
+            m.gemm(y.wgu, m.hb, n, m.gu);
+            if (m.p2_opt) glimmer_swiglu_vec(m.gu, m.actb, n, m.stream);
+            else glimmer_swiglu_scalar(m.gu, m.actb, n, m.stream);
+            m.gemm(y.wdown, m.actb, n, m.tmp);
+            k_post_add_norm<<<n, NB, 0, m.stream>>>(m.tmp, y.w_po, C::post_eps, m.x, last ? nullptr : m.layers[l + 1].w_in, C::rms_eps, m.hb);
+        }
 
         if (std::find(m.cap_layers.begin(), m.cap_layers.end(), l) != m.cap_layers.end()) {
             std::vector<float> & dst = m.cap[l];
@@ -1279,7 +1423,7 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
     if (!graphable) {
         launch_all();
     } else {
-        const long key = (long) n * 4096 + nw;
+        const long key = ((long) (use_gqa ? 1 : 0) << 24) | ((long) n * 4096 + nw);
         auto it = m.graphs.find(key);
         if (it == m.graphs.end()) {
             if (m.seen[key]++ == 0) {

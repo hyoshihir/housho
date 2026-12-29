@@ -191,8 +191,8 @@ word list must be checked against the runtime's own tool texts before the run.)
 
 "Right id" counts only a `mem_read` whose record is one of the planted stages; a correct answer taken from
 `mem_search` snippets, from the index line or from the working memory scores "used" without "right id" - which is
-why D 2,048 has 6 correct answers and 2 right-id fetches. Fetching is mostly searching: 61-359 fetches per
-condition, almost all `mem_search`.
+why D 2,048 has 6 correct answers and 2 right-id fetches. Fetches per condition, `mem_search` / `mem_read` / neighbours: A 90 / 34 / 15,
+B 129 / 79 / 28, C 152 / 162 / 43 (+2 traces), D 1,024 44 / 36 / 0, D 2,048 47 / 14 / 0, D 4,096 51 / 35 / 2.
 
 **Cost, all 8 sessions of a condition.**
 
@@ -203,7 +203,7 @@ condition, almost all `mem_search`.
 | rows evaluated again (compactions) | 60,045 (19) | 35,868 (22) | 1,946 (25) | 12,749 (11) | 29,401 (13) | 83,028 (18) |
 | context per generated token | 7,666 | 6,930 | 6,332 | 6,753 | 7,034 | 7,768 |
 | fetches / characters returned (about tokens) | 139 / 170,266 (53,000) | 236 / 310,200 (97,000) | 359 / 386,554 (121,000) | 80 / 91,600 (29,000) | 61 / 80,313 (25,000) | 88 / 106,033 (33,000) |
-| events the agent recorded (`mem_event`) | - | - | - | 5 | 5 | 5 |
+| records the agent wrote (`mem_event` + `mem_write`) | 0 | 0 | 1 | 1 + 4 | 1 + 4 | 1 + 4 |
 | GPU busy, s (wall, s) | 712 (714) | 633 (635) | 631 (634) | 330 (331) | 315 (316) | 438 (439) |
 | refused commands: pipes or shell syntax / other programs | 12 / 2 | 16 / 1 | 24 / 1 | 13 / 0 | 11 / 1 | 9 / 0 |
 

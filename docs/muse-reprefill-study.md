@@ -654,3 +654,44 @@ Local pool is sized per sequence id - 1,648 pages (3.92 GiB reserved for the poo
 pages (2.6 GiB) at 32, about 550 pages (1.3 GiB) at 16; the Global pool is set by the K/V budget and does not
 depend on the sequence count. The real-agent slots already run with 48 sequences. Measured cost of 16 places in
 use (6.8): Local peak +0.12 GiB, Global peak and reserved VRAM unchanged.
+
+### 6.9 Pairs registered in section 7: hybrid D 2,048 against A, and the two B repeats (`3zzk2`-`3zzk7`, 2026-12-29; MEASURED, development)
+
+Terminal-Bench development measurements (8 pilot tasks x 1, 8 concurrent, official limits and sampling, budget
+48,000, AUTO_LCP default on, 4 snapshot places, 48 sequences); not official scores. Every slot started at 60-70 C,
+ended at 56-79 C (agent runs leave the GPU partly idle); 0 error lines in every server log; host load mean 2.2-3.1.
+
+| run (slot, binary) | solved of 8 (primary: of valid) | wall s | rows evaluated again (primary) | re-prefill share of wall | compactions (stalls) | generated tokens | memory-tool calls | K/V in use, peak: Global / Local GiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| D 2,048 (`3zzk2`, serve20) | 3 (3 of 7) | 1,603.8 | 50,495 (46,112) | 3.90 % | 15 (15) | 120,256 | 9 | 2.06 / 0.90 |
+| A (`3zzk3`, serve20) | 3 (3 of 8) | 1,724.8 | 111,996 | 9.12 % | 10 (8) | 111,651 | 1 | 2.51 / 0.88 |
+| B second (`3zzk4`, serve19) | 4 (4 of 8) | 2,198.5 | 84,046 | 5.10 % | 12 (11) | 120,988 | 12 | 1.94 / 0.94 |
+| A third (`3zzk5`, serve19) | 4 (4 of 8) | 1,872.6 | 106,772 | 7.93 % | 10 (9) | 123,620 | 4 | 2.46 / 0.85 |
+| A fourth (`3zzk6`, serve19) | 3 (3 of 8) | 1,779.3 | 106,661 | 8.19 % | 11 (10) | 117,939 | 4 | 2.23 / 0.83 |
+| B third (`3zzk7`, serve19) | 4 (4 of 8) | 2,040.6 | 96,663 | 6.32 % | 13 (13) | 117,223 | 13 | 2.04 / 0.95 |
+
+Reserved VRAM (process) 58,704 MiB peak; Global, Local and reserved are separate quantities.
+Readings: one session is invalid in the primary reading (D 2,048, install-windows-3.11, reward 0: the agent listed
+the scoring-side log directory; the standing exposure of 6.6); no session exceeded its limit by more than 5 s, so
+budget-strict equals as run. One session each in `3zzk6` and `3zzk7` reached the limit with a tool call in flight
+(0.1 s past it; `3zzk7`: reward 1).
+
+**D 2,048 against A (one pair, serve20).** Rejection rule (2 or more fewer solved than the A of its pair, or a new
+error class), primary reading: D 3 of 7, A 3 of 8; as run 3 and 3; no new error class - **not rejected** in either
+reading. Beside it: rows evaluated again 50,495 against 111,996, share 3.90 % against 9.12 %, wall 121 s lower,
+but 15 stalls against 8. One pair ranks nothing; by the registration it has to be repeated twice before any
+statement. **The real-agent mode of `bin_serve20` does write the hybrid's index lines** (evidence from this run's
+session records, `index_lines` per session): 83, 18, 54, 39, 12, 82, 27, 27 (342 in all; one per step);
+`index_events` 0 in every session - the model never called `mem_event`.
+
+**B against A, three pairs (serve19).** Per pair by the rule of section 5: B solved 4 / 4 / 4 against A 4-5 / 4 /
+3: not rejected in any pair, in either reading. Rows evaluated again, B - A: pair 1 62,211 against 135,233 and
+106,042 (primary: 49,415 against 91,102 and 106,042); pair 2 84,046 - 106,772 = -22,726; pair 3 96,663 - 106,661
+= -9,998. Three-pair rule ("all three differences the same sign AND the smallest exceeds the largest difference
+between two A runs"): the sign is the same in all three; the smallest difference is 9,998 rows, the largest
+difference between two A runs is 29,191 as run (15,670 in the primary reading) - **the rule is NOT met in either
+reading: B is not said to lower the rows evaluated again.** The same for the share: B 3.91 / 5.10 / 6.32 %, A
+10.18 and 7.28 / 7.93 / 8.19 %; smallest difference 1.87 points, largest A-A difference 2.90 points. Not asked by
+the rule, on record: B's wall was the longest of its pair each time (1,925.6 / 2,198.5 / 2,040.6 s against
+1,782.5 and 1,917.2 / 1,872.6 / 1,779.3 s), and B's advantage in rows shrank from pair to pair. No default
+changes from this.

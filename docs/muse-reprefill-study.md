@@ -519,3 +519,31 @@ The rejection rule is applied in the primary reading; if its outcome differs in 
   (large-scale-text-editing, fix-ocaml-gc); the other three name none. For the first three a snapshot of the
   filesystem alone would not carry the state under test: the design has to say whether such tasks are verified
   with their services restarted from the snapshot, checkpointed, or kept out of the comparison set.
+
+### 6.8 16 snapshot places on the GPU (`3zzk1`, read 2026-12-29; MEASURED, greedy replay of the recorded default run)
+
+Pre-flight passed (trace, binary, model, 4-place result present). Same binary, trace, settings and reply hash
+(4c4dc05b3dd5f0b7) as `3zzi9b`; 480 of 480 turns, 0 errors in both.
+
+| | 4 places (`3zzi9b`) | 16 places (`3zzk1`) |
+|---|---:|---:|
+| later rebuilds that found their own stable part | 1 of 9 | 9 of 9 |
+| rows missed because the own stable part was gone | 5,789 | 0 |
+| rows evaluated at the 21 rebuilds | 220,738 | 214,949 (-5,789, -2.6 %; the CPU replay's value exactly) |
+| rows taken from snapshots | 52,179 | 57,968 |
+| snapshot hits / evictions | 36 / 16 | 36 / 4 |
+| re-prefill time | 307.1 s | 299.7 s |
+| wall (recorded clock: set by the trace, not a speed measure) | 2,385.2 s | 2,384.4 s |
+| K/V in use at the end: Global / Local | 0.10 / 0.30 GiB (8,320 positions) | 0.19 / 0.55 GiB (15,168 positions) |
+| K/V in use, peak at fit checks: Global / Local | 3.93 / 1.41 GiB | 3.93 / 1.53 GiB |
+| reserved VRAM (process memory, model loaded / end) | 58,424 / 58,704 MiB | 58,424 / 58,704 MiB |
+| `mem_defers` / `mem_waits` / fits refused | 0 / 0 / 0 | 0 / 0 / 0 |
+| temperature start -> end (max), share of samples throttled | 68 -> 83 (86) C, 99.7 % | 56 -> 84 (87) C, 98.7 % |
+
+Capacity impact, stated from the measurement: 12 more places held 6,848 more positions parked at the end (+0.09 GiB
+Global, +0.25 GiB Local K/V in use), raised the Local peak by 0.12 GiB and left the Global peak, the reserved VRAM
+and admission unchanged at 16 sessions. Four different quantities; none of them is a change of total VRAM. The start
+temperatures differ (both under the 68 C threshold); both runs were throttled almost throughout.
+Registered reading (section 2): 9 of 9 own-stable hits, no `mem_defers`, same reply hash - **all three hold, so
+`--snapshots 16` is recommended for 16-session real-agent runs**; the gain is 2.6 % of the rebuild rows, and nothing
+is said for cells where a pool binds (not measured). No default is changed by this.

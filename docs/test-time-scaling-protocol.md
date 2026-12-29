@@ -1407,3 +1407,15 @@ path). Limits, stated plainly: (a) is done on the host from file names and times
 and cannot see a file the verifier later overwrote; (b) sees only what the agent's commands and outputs record,
 not a write made inside a script whose text never names the path. Both facts go into the design note of the
 harness change (after the stage) as the reason why no scoring directory may exist on the agent's side at all.
+
+**Note 8 to addendum 5a (2026-12-29; a correction, after the stage).** Note 2 says the trial's log directories,
+among them `/logs/verifier`, "are bind-mounted in the agent's container". That is wrong for our runs. Read from
+the installed Harbor source and our trial records: host binding of these directories is an option
+(`auto_mounting`) that is off by default and that we never set; `/logs/verifier` is a directory Harbor creates
+INSIDE the container at start (`mkdir -p`, `chmod 777`, as root), and the verifier's output is downloaded from
+it afterwards. Unchanged by the correction: the directory exists on the agent's side for the whole session and
+is reachable and writable there (note 7). Changed: check (a) of note 7 compares host copies, and so depends on
+the download keeping the in-container modification time; the evidence for that is indirect (host modification
+times precede host status-change times by up to 1.2 s) and is to be settled by a CPU test listed in
+`docs/tts-harness-verifier-isolation-design.md`. Until then check (a) is reported as "0 found, with this
+dependence", not as proof.

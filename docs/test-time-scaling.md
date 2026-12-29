@@ -502,7 +502,8 @@ stage sessions ran more than 5 s past the budget (4 solved; budget-strict readin
 11-16 per arm and seed of 409-495, all in the three explained classes, "other" 0. Four slots started cold
 (46-56 C instead of 67-68 C: K1 8202 b, K4L 8202 b, K1 8303 a, K3 8303 b); recorded, not excluded. Known
 structural weaknesses of the present harness, to be removed for later stages only: the scoring directory is
-reachable and writable from the agent's container, and the verifier starts in the same container.
+reachable and writable from the agent's container, and the verifier starts in the same container. Design note for the change (for review, nothing implemented):
+[tts-harness-verifier-isolation-design.md](tts-harness-verifier-isolation-design.md).
 
 **Not run:** the 51 evaluation tasks; stages 0-3 of the original protocol; P2-P4; Q2-Q4 (withdrawn); arms A, B, D
 under T\* and G\*; arm B, C, D at a second seed (E2-E4 replaced by F1-F4, addendum 3c); arm 5/5b on the pilot

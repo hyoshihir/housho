@@ -53,3 +53,5 @@ results/muse-int/recall_pilot/*
 !results/muse-int/recall_pilot/*.md
 results/muse-int/recall_retrieval/*
 !results/muse-int/recall_retrieval/*.md
+results/muse-int/replay/lcp_gpu/
+results/muse-int/replay/lcp_gpu_bound/

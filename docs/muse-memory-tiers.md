@@ -425,3 +425,66 @@ mode, other server binary).
 since 03b6b32, the index fix), sha256 71b64b6a51cd4ff6f6de27981ced2b41d45505347c7b2bdfaafc2cfdb1a2f93b. The CPU
 pre-flight was run again on the scripted server of the same sources after the freeze: 36 checks PASS, 0 FAIL;
 its result line is stored beside the binary and every slot refuses to start without it.
+
+## 11. Scoring additions for the retrieval variant (owner, 2026-12-29; written before `3zzl1` starts)
+
+Scoring is computed from the sessions' records by `scripts/recall_pilot_carrier.py`; nothing in the lab, the
+harness, the session count or the frozen server changes, so **no re-freeze is needed** (harness and lab files are
+unchanged since the pre-flight recorded with `bin_serve21`; the slots call the scoring script after their sessions
+have ended). The answer of a session is its first SERVED finish call with values.
+
+(a) **Outcome of every value absent at the need**, four-way and then by what the answer carried:
+*fetched* = the value's string appeared in a memory-tool result between the need and the answer.
+`fetched: correct` / `fetched: not used` (no value | stale value | confusion | other value) / `not fetched: correct`
+/ `not fetched:` (no value | stale | confusion | other value). For fetched-not-used also: the tool of the first
+result that held the value, the value's character offset in that result and the result's length, whether the value
+was still in the context at the first served finish, whether a compaction lay between the need and that finish,
+and whether the finish syntax was in the context then.
+(b) **Confusion** = the answer carries a value that belongs to another of the similar blocks (another unit's code);
+**stale** = the superseded threshold or the ruled-out port; **no value** = the field is missing or not a value of
+its form; **other value** = anything else. Reported per layout, never merged.
+(c) **If the layouts end near full marks,** "not separated" is reported with its composition: per layout and per
+route (address read / content search / other read / no fetch) the counts of each class, the number of results
+that held the value per value, and memory-tool calls and fetched tokens per correct absent value.
+
+### 11.1 The first pilot re-tabulated this way (MEASURED from the existing records; main sessions; values absent at the need)
+
+| layout | absent | fetched: correct | fetched, not used: no value | fetched, not used: stale / confusion / other | not fetched: correct | not fetched: no value / stale |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 7 | 5 | 2 | 0 / 0 / 0 | 0 | 0 / 0 |
+| B | 17 | 13 | 3 | 0 / 0 / 0 | 0 | 0 / 1 |
+| C | 17 | 1 | 14 | 0 / 0 / 0 | 0 | 1 / 1 |
+| D 1,024 | 13 | 12 | 0 | 1 / 0 / 0 | 0 | 0 / 0 |
+| D 2,048 | 9 | 9 | 0 | 0 / 0 / 0 | 0 | 0 / 0 |
+| D 4,096 | 6 | 6 | 0 | 0 / 0 / 0 | 0 | 0 / 0 |
+
+**C's "15 of 17 fetched, 1 correct": all 14 fetched-but-wrong are "no value" - 0 wrong values, 0 confusion.** They
+lie in the 5 C sessions that never served a finish with values (13 finishes without values in all). In each of
+those sessions the values WERE fetched after the need (first result holding the value: a search in 14 of 14;
+median offset 1,334 in a result of 2,084 characters; 10.7 results holding the value per value) - and then a
+compaction came before the first finish (5 to 13 turns after the need, 1 compaction in between in all 5). **At
+that finish the context held none of the fetched values (14 of 14 no longer in context), not the finish syntax and
+not the last step's text.** The external layout keeps no step in view, so whatever a fetch brings back is gone at
+the next compaction unless the agent writes it into its notes; the sessions fetched again and again (358 memory
+calls and about 120,000 fetched tokens per correct value) and were emptied again.
+So the owner's doubt is confirmed: the missing log and the lab's counting of bare finishes are not the whole
+explanation. The mechanism is a property of the layout at this budget - **fetched results do not survive a
+compaction** - and it is the same loop the real-agent external run shows in aggregate (20 compactions against
+10-11, 46 memory calls, 63 commands redone). What stays withdrawn is the pilot's C score as a retrieval measure;
+what is added is this mechanism, measured. In all 8 sessions of the pilot whose first finish had no values (A 1,
+B 1, C 5, D 1,024 1) the finish syntax was not in the context at that call; in the 28 others it was.
+Cost per correct absent value (memory calls / fetched tokens): A 27.8 / 10,642; B 17.8 / 7,368; C 358 / 120,092;
+D 1,024 6.8 / 2,330; D 2,048 7.3 / 2,792; D 4,096 15.2 / 5,427 (session totals over correct absent values; the
+first pilot, without log or index - not comparable with the variant).
+
+### 11.2 Ceiling risk (judgement, not a result) and a harder variant (PROPOSAL only; not added, not queued)
+
+In the variant every value is absent at the need by design (18 per layout) and the status command repeats the
+last step, so the first pilot's two failure paths are closed; D recovered 27 of 28 absent values there. The risk
+that D and B end at or near 18 of 18 is high; A and C may differ through the mechanism of 11.1 (fetched results
+lost at a compaction), which the variant still exercises and now measures. If all five end near full marks the
+composition of (c) is the result. A harder variant, if wanted: (1) six values instead of three (each unit's
+code needed with its own stage-printed check digit), so that the fetched material exceeds what one context
+interval holds and must be carried across a compaction; (2) one two-step value (the port is printed only as
+"the port listed for the unit named in stage K"), so that one fetch depends on another; same layouts and session
+count, about 1 GPU-hour, needing a new lab variant and its own pre-flight. Not built.

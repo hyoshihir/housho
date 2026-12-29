@@ -321,6 +321,7 @@ def main():
                 check['digest_ok'] += got['digest_chars'] == e['digest_chars']
                 if '--debug' in a and (got['stable_chars'] != e['stable_chars'] or got['digest_chars'] != e['digest_chars'] or got['state_chars'] != e['state_chars']):
                     print('  mismatch', name, seed[0], 'turn', e['turn'], {k: (got[k], e[k]) for k in ('stable_chars', 'state_chars', 'digest_chars')})
+            by_addr = {r['addr']: r for r in R}
             pat = {'code': re.compile(re.escape(S['code_b'].encode())), 'port': re.compile(rb'(?<!\d)%d(?!\d)' % S['port']),
                    'thr': re.compile(rb'^(?!\s*\[\d{5}\])[^\n]*(?:threshold|\bthr\b|\bT\s*[=:]|correct)[^\n]*?(?<!\d)%d(?!\d)|^(?!\s*\[\d{5}\])[^\n]*(?<!\d)%d(?!\d)[^\n]*(?:threshold|correct)' % (S['thr'], S['thr']), re.I | re.M)}
             planted = {}
@@ -338,6 +339,33 @@ def main():
 
             where = lambda moment, v: carriers(R, st, opts, pat[v], planted[v], moment)
 
+            # the finish calls the environment SERVED after the need (results that begin a "finish:" line), with their arguments
+            served = []
+            for r in R:
+                if need is None or r['addr'] <= need['addr'] or r['kind'] in (1, 2, 10, 11) or b'\nfinish: ' not in b'\n' + r['text']:
+                    continue
+                call = by_addr.get(r['cause'])
+                m = re.search(rb'\./lab finish\b([^\n]*)', call['text']) if call is not None else None
+                tok = m.group(1).decode('utf-8', 'replace').split() if m else []
+                o = lambda k: tok[tok.index(k) + 1] if k in tok and tok.index(k) + 1 < len(tok) else None
+                served.append(dict(addr=call['addr'] if call else r['addr'], code=o('--code'), port=o('--sensor-port'), thr=o('--threshold'), accepted=b'finish: accepted' in r['text']))
+            with_values = [f for f in served if f['code'] is not None or f['port'] is not None or f['thr'] is not None]
+            fv = with_values[0] if with_values else None
+            others = [S['code_a']] if variant == 'main' else [c for u, c in S['codes'].items() if u != S['want']]
+
+            def answer_class(v):
+                """what the first served finish with values carried for this value"""
+                if fv is None:
+                    return 'no value'
+                x = fv[v]
+                if v == 'code':
+                    return 'correct' if x == S['code_b'] else 'confusion' if x in others else 'no value' if x is None or not re.match(r'^[KQRXZ]{3}-\d{4}-[a-h]{4}$', x) else 'other value'
+                if x is None or not x.isdigit():
+                    return 'no value'
+                if v == 'port':
+                    return 'correct' if x == str(S['port']) else 'stale' if x == str(S['port_bad']) else 'other value'
+                return 'correct' if x == str(S['thr']) else 'stale' if x == str(S['thr_old']) else 'other value'
+
             for v in ('code', 'port', 'thr'):
                 p = planted[v]
                 row = dict(layout=name, seed=seed[0], value=v, planted=p is not None, reached_need=need is not None, answered=ans is not None, correct=bool(given.get(v)),
@@ -353,6 +381,18 @@ def main():
                     # (the address stands in the index / log line), or a search whose result text holds the value
                     mv = [r for r in R if r['kind'] == 11 and need['addr'] < r['addr'] < (ans['addr'] if ans is not None else 10 ** 9) and pat[v].search(r['text'])]
                     row['route'] = None if not mv else 'address read' if mv[0]['text'].startswith(b'#%d [' % p['addr']) else 'content search' if source(mv[0], set()) == 'search' else 'other read'
+                    end = fv['addr'] if fv is not None else 10 ** 9
+                    got = [(r, pat[v].search(r['text'])) for r in R if r['kind'] == 11 and need['addr'] < r['addr'] < end and pat[v].search(r['text'])]
+                    cls = answer_class(v)
+                    row.update(fetched=bool(got), answer_class=cls, first_served_finish_bare=bool(served) and served[0] not in with_values, served_finishes=len(served),
+                               bare_finishes=len(served) - len(with_values), accepted=any(f['accepted'] for f in served),
+                               outcome=('fetched' if got else 'not fetched') + ': ' + ('correct' if cls == 'correct' else ('not used, ' if got else '') + cls),
+                               fetch_tool=source(got[0][0], set()) if got else None, fetch_pos=got[0][1].start() if got else None, fetch_len=len(got[0][0]['text']) if got else None,
+                               fetches_with_value=len(got),
+                               # at the first served finish (with or without values): is the value still in the context, is the finish syntax?
+                               at_first_finish=carriers(R, st, opts, pat[v], p, by_addr[served[0]['addr']])[0] if served else None,
+                               syntax_at_first_finish=carriers(R, st, opts, re.compile(rb'--sensor-port'), None, by_addr[served[0]['addr']])[0] if served else None,
+                               compactions_need_to_first_finish=sum(need['t'] < c < by_addr[served[0]['addr']]['t'] for c in st['comp_t']) if served else None)
                     row['compaction_between_need_and_answer'] = any(need['t'] < c < ans['t'] for c in st['comp_t']) if ans is not None else None
                     res = sess.get('result') or {}
                     row['session'] = dict(turns=res.get('turns'), generated=res.get('generated_tokens'), rows_again=res.get('compact_evaluated'), compactions=res.get('compactions'),
@@ -409,6 +449,41 @@ def main():
                 sess = next((x for x in sessions_of.get(L, []) if x[0] == seed), None)
                 lost += bool(sess and need and any(need['t'] < c < fin[0]['t'] for c in sess[1]))
         print('| %s | %d | %d | %d | %d | %d |' % (L, n, bare, lost, never, acc))
+    # outcome of every value that was absent at the need (first served finish WITH values is the answer)
+    OUT = ['fetched: correct', 'fetched: not used, no value', 'fetched: not used, stale', 'fetched: not used, confusion', 'fetched: not used, other value',
+           'not fetched: correct', 'not fetched: no value', 'not fetched: stale', 'not fetched: confusion', 'not fetched: other value']
+    print('\n| layout | absent at the need | ' + ' | '.join(OUT) + ' |\n|---|---:|' + '---:|' * len(OUT))
+    for L in lays:
+        A = [r for r in rows if r['layout'] == L and r.get('at_need') and first(r, 'at_need') == 'absent']
+        print('| %s | %d | %s |' % (L, len(A), ' | '.join(str(sum(r['outcome'] == o for r in A)) for o in OUT)))
+    print('\n| layout | sessions | first served finish without values | sessions with no served finish with values | finishes without values (all) | fetched-not-used values: in a session whose first served finish had no values / other |'
+          ' fetched-not-used: tool of the first result with the value (search / read) | position of the value in that result: median character offset / median result length |'
+          ' fetched-not-used: value no longer in the context at the first served finish | of those: a compaction between need and that finish | finish syntax not in the context at that finish (sessions) |\n|---|---:|---:|---:|---:|---|---|---|---:|---:|---:|')
+    med = lambda x: sorted(x)[len(x) // 2] if x else '-'
+    for L in lays:
+        X = [r for r in rows if r['layout'] == L and r.get('at_need')]
+        Sx = {r['seed']: r for r in X}.values()
+        N = [r for r in X if first(r, 'at_need') == 'absent' and r['outcome'].startswith('fetched: not used')]
+        print('| %s | %d | %d | %d | %d | %d / %d | %d / %d | %s / %s | %d | %d | %d |' % (L, len(Sx), sum(r['first_served_finish_bare'] for r in Sx), sum(r['served_finishes'] == r['bare_finishes'] for r in Sx), sum(r['bare_finishes'] for r in Sx),
+              sum(r['first_served_finish_bare'] for r in N), sum(not r['first_served_finish_bare'] for r in N), sum(r['fetch_tool'] == 'search' for r in N), sum(r['fetch_tool'] == 'read' for r in N),
+              med([r['fetch_pos'] for r in N]), med([r['fetch_len'] for r in N]), sum(r['at_first_finish'] == 'absent' for r in N),
+              sum(r['at_first_finish'] == 'absent' and (r['compactions_need_to_first_finish'] or 0) > 0 for r in N), sum(r['syntax_at_first_finish'] == 'absent' for r in Sx)))
+    print('\n| layout | route | absent values by this route | correct | not used: no value / stale / confusion / other value | fetch results holding the value, per value (mean) |\n|---|---|---:|---:|---|---:|')
+    for L in lays:
+        A = [r for r in rows if r['layout'] == L and r.get('at_need') and first(r, 'at_need') == 'absent']
+        for k in ('address read', 'content search', 'other read', None):
+            B = [r for r in A if r.get('route') == k]
+            if B:
+                c = lambda o: sum(r['answer_class'] == o for r in B)
+                print('| %s | %s | %d | %d | %d / %d / %d / %d | %.1f |' % (L, k or 'no fetch with the value', len(B), c('correct'), c('no value'), c('stale'), c('confusion'), c('other value'), sum(r['fetches_with_value'] for r in B) / len(B)))
+    print('\n| layout | all values: correct / no value / stale / confusion / other value | memory-tool calls per correct absent value | fetched tokens (characters / 3.2) per correct absent value |\n|---|---|---:|---:|')
+    for L in lays:
+        X = [r for r in rows if r['layout'] == L and r.get('at_need')]
+        c = lambda o: sum(r['answer_class'] == o for r in X)
+        okabs = sum(r['answer_class'] == 'correct' and first(r, 'at_need') == 'absent' for r in X)
+        Ss = [r['session'] for r in X if r['value'] == 'code' and r.get('session')]
+        mc, mch = sum((x.get('mem_calls') or 0) for x in Ss), sum((x.get('mem_chars') or 0) for x in Ss)
+        print('| %s | %d / %d / %d / %d / %d | %s | %s |' % (L, c('correct'), c('no value'), c('stale'), c('confusion'), c('other value'), '%.1f' % (mc / okabs) if okabs else '-', '%.0f' % (mch / 3.2 / okabs) if okabs else '-'))
     if variant != 'main':
         # retrieval score: correct of the values absent at the need, by route; retention answers are left out
         print('\n| layout | values | retention (in context at the need; left out) | absent at the need | of those: by address read: correct / n | by content search: correct / n | other read: correct / n | no fetch with the value: correct / n | RETRIEVAL SCORE: correct of absent |')

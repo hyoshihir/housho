@@ -547,3 +547,39 @@ temperatures differ (both under the 68 C threshold); both runs were throttled al
 Registered reading (section 2): 9 of 9 own-stable hits, no `mem_defers`, same reply hash - **all three hold, so
 `--snapshots 16` is recommended for 16-session real-agent runs**; the gain is 2.6 % of the rebuild rows, and nothing
 is said for cells where a pool binds (not measured). No default is changed by this.
+
+## 8. Snapshot places: owner's decision and the pool-bound confirmation (registered 2026-12-29, before queuing)
+
+**Decision recorded.** `--snapshots 16` may be used for NEW real-agent runs at the 16-session scale. The default
+stays 4 until one confirmation in a pool-bound configuration. The pairs already queued are not touched: `3zzk2`-
+`3zzk7` all run with `--snapshots 4` (`SNAPSHOTS=4` in each slot script), as their counterparts `3zzj1`-`3zzj4` did.
+
+**What "pool-bound" can mean here (from the code, `src/native/cuda/muse_model.cu`).** With default sizing the Local
+pool is made large enough for the window of every sequence id plus a step's headroom (1,648 pages at `--seqs 48`),
+so it cannot be the pool that runs out however many sessions run; only the Global pool or the sequence ids can
+bind, and at 16 sessions the Global pool is at 10 % (3.93 of 39 GiB). The +0.12 GiB Local peak of 16 places can
+therefore act on admission only where the Local pool is sized explicitly or by a small budget. That configuration
+is built from what exists: the same replay as `3zzi9b` / `3zzk1` (recorded default run, 16 sessions, greedy,
+recorded clock, `trace_replay.v12`, `--seqs 48`, `HOUSHO_NATIVE_KV_GIB=48`), with **`HOUSHO_MUSE_KV_LOCAL_PAGES=620`**:
+the unconstrained peaks were 593 pages (4 places) and 642 pages (16 places), so 620 pages is 27 above the 4-place
+need and 22 below the 16-place need. The Global pool is unchanged (49,200 pages; it is capped by what the sequence
+ids can reference). A many-session run with default sizing would not bind the Local pool and is not run.
+
+**One confirmation, two arms:** `3zzm1` (4 places), `3zzm2` (16 places), each cooled to 68 C, start temperature
+printed, pre-flight of trace, binary (must know the variable) and model. **GPU time (ESTIMATE): 2 x about 41 min =
+about 1.4 GPU-hours**, queued after the retrieval slots.
+
+**Read, per arm:** turns completed and errors; fits refused per pool (Global only / Local only / both); `mem_defers`,
+`mem_waits`; snapshot hits and evictions; later rebuilds that found their own stable part; rows evaluated at
+rebuilds and rows from snapshots; K/V in use Global and Local, at the end and at their peaks; reserved VRAM
+(process memory; lower than in `3zzi9b` by construction, the Local pool being smaller); reply hash; wall,
+re-prefill time, temperature. **Not available:** the peak of the SUM of the two pools - the frozen binary records
+each pool's own peak, not a simultaneous one; the sum of the two peaks is reported as an upper bound and labelled.
+
+**Rule, fixed now:** no default change if the 16-place arm refuses or defers anything that the 4-place arm admits,
+read as: `mem_defers`, `mem_waits` and fits refused (each pool) of the 16-place arm are not above those of the
+4-place arm, both arms complete 480 of 480 turns without error, and the reply hashes are equal (to each other and
+to 4c4dc05b3dd5f0b7). If the 4-place arm itself completes with refusals, the two arms' counts are compared as
+written; if an arm does not complete, the rule is not met. Rows at rebuilds and own-stable hits are reported and
+do not enter the rule. If the rule is met, the default change is prepared as a separate commit and NOT pushed
+before the owner's go-ahead. One run per arm: it can show a refusal, it cannot show that none would ever occur.

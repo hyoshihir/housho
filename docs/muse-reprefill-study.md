@@ -583,3 +583,29 @@ to 4c4dc05b3dd5f0b7). If the 4-place arm itself completes with refusals, the two
 written; if an arm does not complete, the rule is not met. Rows at rebuilds and own-stable hits are reported and
 do not enter the rule. If the rule is met, the default change is prepared as a separate commit and NOT pushed
 before the owner's go-ahead. One run per arm: it can show a refusal, it cannot show that none would ever occur.
+
+### 8.1 AMENDMENT on the owner's instruction (2026-12-29, written before `3zzm1` / `3zzm2` have run; no result read)
+
+The rule text of section 8 is amended as follows; the original text stays above for the record.
+
+* **Premise.** The default deployment does not restrict the Local pool explicitly: it is sized for the window of
+  every sequence id and cannot bind. The 620-page pair therefore tests an ARTIFICIALLY constrained deployment. It
+  is a **STRESS TEST, reported apart, and it is NOT a refusal condition for the default change.**
+* **The default change 4 -> 16 (Muse) is judged on the unconstrained measurement already in hand** (`3zzi9b`
+  against `3zzk1`, section 6.8): own-stable hits 1 of 9 -> 9 of 9, evictions 16 -> 4, rows at rebuilds -2.6 %,
+  Local peak +0.12 GiB with Global peak, reserved VRAM and admission unchanged, same reply hash, CPU prediction
+  matched exactly. The change is prepared as a separate commit and pushed only on the owner's word, which is to
+  come after the stress pair has been read so that its outcome is known - not as a veto.
+* **What the stress pair decides.** Deployments that DO restrict the pools by a K/V budget (the cells of the
+  K/V-allocation lane) are a separate configuration. For them the stress result says whether 16 places needs a
+  guard - snapshots yielding before a live session is deferred. Read as registered in section 8 (refusals per
+  pool, `mem_defers`, `mem_waits`, evictions, own-stable hits, rows, K/V in use, hash); the comparison "16 places
+  defers or refuses what 4 places admits" is now the criterion for "a guard is needed in budget-restricted
+  deployments", no longer for the default.
+* **What the code does today under pressure (from reading `src/scheduler/scheduler.cpp`; not yet measured):**
+  parked snapshots are evicted (least recently used first) in three places - when no sequence id is free for a new
+  context, when the pool's free room at a prefill step is under 32 pages, and after a decode call reports "no
+  room". The memory-commitment check that holds a prompt back (`mem_defers`) asks the engine whether the prompt fits
+  and does NOT evict snapshots first; if every waiting prompt is held and nothing is decoding, the first one ends
+  with the error "KV cache is full". So today a live session can be deferred while parked snapshots still hold
+  pages: the guard does not exist at that check. Whether that occurs at 620 pages is what the pair measures.

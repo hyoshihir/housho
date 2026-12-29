@@ -459,6 +459,45 @@ all C2 `15532355...` (prompts byte-identical with the option off, but three bina
 **GPU time used by this work:** about 8.8 of the 10 hours (script time, cool-down included): five-arm stage 3.7,
 calibration 0.52, plumbing 0.23, E1 1.55, F1-F4 2.79.
 
+## 10. Stage K-Ia: what the answer to a stall verdict does (GPU, 2026-12-28/29, PRELIMINARY)
+
+Registered in the protocol, addendum 5 / 5a / 5b and notes 1-7. Four single-agent arms at equal wall clock
+(1,700 s per task, six tasks at once), 10 development tasks, 3 seeds, 24 slots, 12.57 h of script time:
+**K1** present rule (12 turns), rebuild; **K3** present rule, appended notice (K/V kept); **K4** registered
+detector (8 turns / 6 points / diminishing), appended notice; **K4L** detector 6 / 4 (latch inert), appended
+notice. Own development evaluation, not an official result; the 51 evaluation tasks were not touched.
+
+![K-Ia](../figures/tts_k_solved.png)
+
+| Arm | Solved / 30 | by seed | Solved / attributed GPU h | Prompt rows evaluated again | GPU share of rebuilds | Stall verdicts |
+|---|---|---|---|---|---|---|
+| K1 | 20 | 7, 7, 6 | 9.09 | 33.3 % | 11.6 % | 46 |
+| K3 | 23 | 8, 8, 7 | 10.42 | 21.7 % | 6.3 % | 59 |
+| K4 | 22 | 7, 8, 7 | 10.03 | 21.4 % | 6.3 % | 42 |
+| K4L | 18 | 7, 7, 4 | 8.03 | 23.5 % | 7.9 % | 30 |
+
+**Registered rule (supported if +5 of 30, not below at any seed, solved per GPU hour not below): no arm is
+supported in any of the three primary comparisons** - K1 vs K3 (+3), K3 vs K4 (-1), K3 vs K4L (-5) - and this is
+the same in all five readings (as run; primary = pattern hits adjudicated; contamination-strict; budget-strict;
+both strict: K1 18/27, K3 21/28, K4 22/30, K4L 17/29). K1's stage rate (0.67) is inside the 30-70 % band. **This
+is not a finding of no difference**: the rule passes identical arms in 4.2-7.5 % of cases per comparison (about
+12 % for at least one of three) and a real lift in only 27-81 %. K4L's 4 of 10 at seed 8303 is one run (three
+sessions of one slot ran to the budget unsolved; no infrastructure fault found by the automatic checks; cause
+not established). MEASURED, secondary, no rule: the appended notice roughly halves the GPU share spent on
+rebuilds (11.6 % -> 6.3 %) and cuts the rows evaluated again from 33 % to 21-22 % of prompt rows; the solved
+count does not show that this buys successes. Two tasks (path-tracing, protein-assembly) were solved by no arm
+at any seed, three by every arm at every seed: 5 of 10 tasks carry all the contrast.
+
+Validity notes (all in [results/tts/k/summary.md](../results/tts/k/summary.md)): contamination check on 180
+sessions (144 of the stage, 36 of the screen; 60.0 MB of agent-visible records): 2 pattern hits (one ruled not
+contamination; one probe session ruled "listed a scoring-side directory (empty)", invalid in the primary
+reading, in no rate), 0 files in a verifier directory older than the agent's end, 0 writes into `/logs`. 7
+stage sessions ran more than 5 s past the budget (4 solved; budget-strict reading). Turns without a verdict:
+11-16 per arm and seed of 409-495, all in the three explained classes, "other" 0. Four slots started cold
+(46-56 C instead of 67-68 C: K1 8202 b, K4L 8202 b, K1 8303 a, K3 8303 b); recorded, not excluded. Known
+structural weaknesses of the present harness, to be removed for later stages only: the scoring directory is
+reachable and writable from the agent's container, and the verifier starts in the same container.
+
 **Not run:** the 51 evaluation tasks; stages 0-3 of the original protocol; P2-P4; Q2-Q4 (withdrawn); arms A, B, D
 under T\* and G\*; arm B, C, D at a second seed (E2-E4 replaced by F1-F4, addendum 3c); arm 5/5b on the pilot
 set; any run with the counters of stopped sessions recorded.

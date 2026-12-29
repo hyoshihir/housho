@@ -264,7 +264,7 @@ void MuseGpu::decode(const std::vector<int32_t> & tokens, const std::vector<int>
     ck(cudaMemcpyAsync(d_slots_, slots.data(), (size_t) T * 4, cudaMemcpyHostToDevice, hs()), "upload");
     ck(cudaMemcpyAsync(d_pos_, pos.data(), (size_t) T * 4, cudaMemcpyHostToDevice, hs()), "upload");
     if (n_out > 0 && n_out != T) ck(cudaMemcpyAsync(d_want_, out_rows.data(), (size_t) n_out * 4, cudaMemcpyHostToDevice, hs()), "upload");
-    muse_attn_step(*std::max_element(pos.begin(), pos.end()));      // lets the fast attention size its use of the score workspace
+    muse_attn_step_batch(slots.data(), pos.data(), T);      // lets fast/tc attention size workspace & detect prefill runs
     if (kv_debug_) {
         // every page-table entry the step will read must be a page its sequence holds (a trimmed entry is -1)
         long rd[2] = {0, 0}, held[2] = {0, 0};

@@ -33,9 +33,9 @@ struct MuseAttnArgs {
     float scale = 0;                            // 1 / sqrt(hd)
 };
 
-// HOUSHO_MUSE_ATTN, read once per process: fast (default; the ref arithmetic, bit-identical to ref), ref or flash
-// (EXPERIMENTAL: another summation order, see muse_attn.cu; bit-identical within itself across batch and chunking). Throws std::runtime_error for another value.
-constexpr int kMuseAttnRef = 0, kMuseAttnFast = 1, kMuseAttnFlash = 2;
+// HOUSHO_MUSE_ATTN, read once per process: tc (default; Tensor Core FP16 paged FA2 prefill + GQA-16:1 decode,
+// falling back to fast on tiny short-ctx decode), fast (bit-identical to ref), ref or flash.
+constexpr int kMuseAttnRef = 0, kMuseAttnFast = 1, kMuseAttnFlash = 2, kMuseAttnTc = 3;
 int muse_attn_mode();
 const char * muse_attn_name(int mode);
 
@@ -53,12 +53,15 @@ void muse_attn_ref(const MuseAttnArgs & a, const float * q, const float * gate, 
 //   only    benchmarks: 1 = only the score kernel, 2 = only the sum kernel (the scores of the last launch)
 struct MuseAttnPlan {
     int split = -1, b1 = 0, t1 = 0, b2 = 0, t2 = 0, cp = 0, max_pos = -1, only = 0;
-    int family = -1;    // 0: the ref arithmetic; 1: flash (split = its parallel form, b1/t1 its shape); -1: by HOUSHO_MUSE_ATTN
+    int family = -1;    // 0: the ref arithmetic; 1: flash; 2: tc (Tensor Core FA2 prefill + GQA-16:1 decode); -1: by HOUSHO_MUSE_ATTN
 };
 // Needs hd == 128 and page_len == 64 (throws std::logic_error otherwise).
 void muse_attn_fast(const MuseAttnArgs & a, const float * q, const float * gate, float * out, int T, const MuseAttnPlan & plan = MuseAttnPlan());
 // The largest position of the rows of the step being computed (MuseGpu::decode calls this before the layers).
 void muse_attn_step(int max_pos);
+// Full host batch metadata (slots[0..T-1], pos[0..T-1]) so Tensor Core attention (tc) can detect contiguous prefill
+// runs and decode rows in O(T) on the host without synchronizing the GPU.
+void muse_attn_step_batch(const int * h_slots, const int * h_pos, int T);
 // HOUSHO_MUSE_ATTN_WS_MB=auto: the score workspace is sized for `rows` rows attending over `positions` positions
 // (the model calls this once with its decode width and context limit). Without "auto" this has no effect.
 void muse_attn_ws_auto(int rows, int n_head, long positions);

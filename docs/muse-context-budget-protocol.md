@@ -105,3 +105,17 @@ the sweep at 48,000: 8 pilot tasks x 1, 8 concurrent, `--snapshots 4`, official 
 * the rule is applied to this A and this B. The sweep run is listed beside them as a pre-change run and does not
   enter the rule. One pair does not rank the arms beyond what the rule says; a result in favour changes no default.
 * a run that fails (server error, time limit of the slot, wrong server) stays on record as failed; blanks, not zeros.
+
+### Result (read 2026-12-29; one pair, development measurement, sustained load)
+
+| arm | solved of 8 | wall s | solved per GPU-hour (wall) | generated tokens / s of wall | rows evaluated again | re-prefill share of wall | compactions (stall / budget) | stalls (per session) | stall directly after a stall |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A, stall rebuild (`3zzi8`) | 5 | 1,917.2 | 9.39 | 54.7 | 105,676 | 7.60 % | 11 (9 / 2) | 9 (1.1) | 33.3 % |
+| B, `stall_append` (`3zzi1`) | 5 | 1,809.2 | 9.95 | 61.8 | 54,040 | 3.89 % | 4 (0 / 4) | 9 (1.1) | 22.2 % |
+
+Rule, clause by clause: B's share 3.89 % is at or below 5 % and below A's 7.60 %; B's solved per GPU-hour and
+generated tokens per second are not below A's; stalls per session did not rise; the share of stalls followed
+directly by a stall did not double. **The rule is met by this pair.** As registered, that changes no default and
+ranks nothing: a second B run confirming it is required first, and the earlier comparison at 48,000 that failed the
+same kind of rule is not pooled with this one. The same solved count in both arms is not an equivalence statement.
+No error line in either server log.

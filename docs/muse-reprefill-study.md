@@ -278,3 +278,107 @@ was not fetched", commands issued again after a compaction with the same result 
 GPU slots, after the AUTO_LCP pairs and stall_append A: `3zzj1` A, `3zzj2` B (pair 1), `3zzj3` E, `3zzj4` A (pair
 2); binary `bin_serve19` (commit b2997ea) and session seed 20261230 in every arm, 8 agents, 48,000, AUTO_LCP default
 on, 4 snapshot places. Results go to an ignored directory; only aggregates are committed.
+
+## 6. Results of the queued slots (read 2026-12-29)
+
+All real-agent rows are Terminal-Bench DEVELOPMENT measurements (8 pilot tasks), not official scores, under
+sustained load: every 16-agent run had a mean GPU temperature of 81-84 C (maximum 85-86 C) with the clock
+below 1,410 MHz in 85-96 % of the samples; peak `memory.used` 59,137 MiB in every run. No cool short-run numbers
+exist for them. The 8-agent runs started at 70 C or below and ended at 70-78 C (slot logs; no per-sample record
+read). MEASURED unless marked. Nothing here changes a default.
+
+### 6.1 AUTO_LCP real-agent pairs (PROTOCOL addendum 11): speed
+
+| pair (seed) | arm | wall s | ms/step | prompt rows evaluated | rows evaluated again | re-prefill share of wall | compactions (stall / budget) | generated tokens | agent time-outs | completion p50 / p95 s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 (derived) | off | 2,325.1 | 92.8 | 609,978 | 156,681 | 8.90 % | 16 (13 / 3) | 190,251 | 8 | 1,697 / 2,150 |
+| 1 | default | 2,487.4 | 97.9 | 709,634 | 220,738 | 11.79 % | 21 (19 / 2) | 190,402 | 9 | 1,800 / 2,324 |
+| 2 (20261228) | default (run first) | 2,460.6 | 90.3 | 746,749 | 240,217 | 12.27 % | 23 (21 / 2) | 185,974 | 8 | 1,800 / 2,348 |
+| 2 | off | 2,696.5 | 95.3 | 671,414 | 166,008 | 7.70 % | 17 (14 / 3) | 191,068 | 9 | 1,801 / 2,340 |
+| 3 (20261229) | off (run first) | 2,580.9 | 103.9 | 706,192 | 213,049 | 10.63 % | 20 (18 / 2) | 192,532 | 8 | 1,800 / 2,253 |
+| 3 | default | 2,598.1 | 101.9 | 726,153 | 219,488 | 10.69 % | 22 (21 / 1) | 187,189 | 9 | 1,800 / 2,288 |
+
+* Default minus off, per pair: wall +162.3 / -235.9 / +17.2 s; rows again +64,057 / +74,209 / +6,439; compactions
+  +5 / +6 / +2. Ranges, never pooled: wall off 2,325-2,697 s, default 2,461-2,598 s; rows again off
+  156,681-213,049, default 219,488-240,217.
+* Rules (4) and (5) per pair, as registered: no server-log error line, no anomaly flag of `agent_run_health.py`
+  and no exception class other than agent time-out in any arm, so the default shows no error class the off arm does
+  not; wall(default) - wall(off) is +162.3, -235.9 and +17.2 s, each <= 624 s. **Pairs 1, 2, 3: (4) met, (5) met.**
+* Reading rule for the three pairs: wall differences have different signs - **not separated**. Rows evaluated
+  again and compactions are higher with the default in all three pairs, but the smallest difference (6,439 rows; 2
+  compactions) is below the largest difference between two runs of one arm (56,368 rows in the off arm; 4
+  compactions) - **not separated** by the rule. The CPU replay (section 2) had already shown that with the event
+  sequence held fixed the setting moves the rebuild rows by less than 1 %; these pairs are consistent with
+  that and do not add to it.
+* Solved, per arm per pair (off / default): 8 / 7, 6 / 6, 5 / 5 of 16. Not read as ability and not as
+  equivalence of the arms.
+
+### 6.2 AUTO_LCP: answer agreement (identity and replay slots only)
+
+The real-agent pairs sample at temperature 1.0 and do not measure whether the two settings give the same answer;
+nothing in 6.1 is evidence of that. What is measured for it: rules (1)-(3) of addendum 10 (32 independent tasks,
+the same reply hash with the default and with `=0`; the three-level cell 29,854 against 19,455 rows with the hash
+equal; the case list without a failed check), and the CPU replay of both recorded traces under both settings (one
+hash per trace in all runs). The GPU replay of 6.3 has one arm only and adds no agreement evidence.
+
+### 6.3 GPU replay (`3zzi9b`) and 16 snapshot places (`3zzi9c`)
+
+* `3zzi9b` (default setting, 4 places, real engine, greedy, recorded clock): 480 of 480 turns, 0 errors, hash
+  4c4dc05b3dd5f0b7 (a different engine from the scripted CPU replay: the hashes are not comparable). **Rows
+  evaluated at the 21 rebuilds: 220,738 - exactly the CPU replay's value for this setting**, as are 52,179 rows
+  from snapshots, 36 snapshot hits, 16 evictions, 1 of 9 later rebuilds finding its own stable part, 5,789 rows
+  missed. Prefix waits 17 against 2 in the recorded run (timing). Wall 2,385.2 s, 103.8 ms/step, re-prefill time
+  307.1 s (12.9 % of wall); 68 C at the start, 83 C at the end, maximum 86 C, throttled in 99.7 % of the samples.
+  K/V in use at the end: 0.10 GiB Global + 0.30 GiB Local (130 and 125 pages; 8,320 positions held of the pool);
+  process memory 58,704 MiB; 0 `mem_defers`, 0 `mem_waits`.
+* The registered PASS rule needs both settings on the GPU; the `=0` arm (`3zzi9a`) was withdrawn as a duplicate
+  of the CPU replay, so **the rule is not evaluated** - one arm, reported as such.
+* `3zzi9c` (16 places) **FAILED after 90 s without running**: my slot script named a trace file that does not
+  exist (a text substitution changed the file name as well as the label). No turn was executed. **16 against 4
+  places is therefore still unmeasured on the GPU**: misses, rows saved, wall, K/V in use and reserved VRAM all
+  blank. What exists is the CPU replay (214,949 against 220,738 rows, -2.6 %) and the ARITHMETIC of section 2 (at
+  most about 1.2 GB more K/V in use, reserved VRAM unchanged, no admission effect expected at 16 sessions). The
+  capacity impact the owner asked for is not stated from a measurement.
+
+### 6.4 Digest layout pairs at 48,000 (`3zzj1`-`3zzj4`; seed 20261230, `bin_serve19`, 8 agents)
+
+| arm | solved of 8 | wall s | rows evaluated again | re-prefill share of wall | compactions (stall / budget) | turns | generated tokens | memory-tool calls (by tool) | characters fetched (about tokens) | redone with the same result / calls after a first compaction | K/V in use, peak: Global / Local GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| A, first run | 4 | 1,782.5 | 135,233 | 10.18 % | 11 (10 / 1) | 273 | 113,316 | 3 (write 3) | 47 (15) | 24 / 137 | 2.34 / 0.94 |
+| A, second run | 5 | 1,917.2 | 106,042 | 7.28 % | 10 (9 / 1) | 283 | 121,868 | 10 (write 5, read 4, search 1) | 9,476 (2,961) | 39 / 158 | 2.47 / 0.83 |
+| B `append` | 4 | 1,925.6 | 62,211 | 3.91 % | 9 (7 / 2) | 273 | 111,877 | 8 (read 4, write 4) | 16,293 (5,092) | 26 / 123 | 2.38 / 0.98 |
+| external (C of set L, E above) | 1 | 1,904.6 | 36,622 | 2.31 % | 20 (19 / 1) | 368 | 130,999 | 46 (read 41, write 3, search 2) | 411,066 (128,458) | 63 / 254 | 1.90 / 0.86 |
+
+* **A against A first:** 1 solved task (4 and 5), 134.7 s of wall, 29,191 rows evaluated again (22 % of the
+  larger), 2.90 points of re-prefill share, 7 memory-tool calls. Differences of this size between layouts say
+  nothing.
+* **B against A:** solved 4 (0 and 1 fewer than the two A runs); rows again 62,211 against 106,042-135,233 and
+  share 3.91 % against 7.28-10.18 %, both outside the A-A range; wall 8 s above the A range. Rejection rule (2 or
+  more fewer solved than A, or a new error class): **not rejected**. By the registration the pair must be repeated
+  twice before any statement; none is made.
+* **External against A:** solved 1 (3 and 4 fewer). **Rejected by the registered rule.** Its re-prefill share is
+  the lowest (2.31 %), which is exactly the trade the owner excluded. Beside it: 20 compactions against 10-11 (19
+  stall rebuilds), 46 memory-tool calls bringing back about 128,000 tokens of text (characters / 3.2, ARITHMETIC:
+  1.3 to 1.9 times the rows evaluated again that it saved against the two A runs; prompt rows evaluated in all
+  479,273 against 392,958 and 403,059), 63 commands redone with the same result. It agrees in direction with
+  the recall pilot (C: 0 of 6 correct first answers, 5 of 6 unfinished; adjudicated reading), which is a selection
+  result only.
+* Memory-tool TIME is not measured in these four runs (`bin_serve19` predates the `mem_call` event); the tools are
+  CPU word search without model calls. Blank in the tracking file. Reserved VRAM is the same in all arms (57.33 GiB
+  peak process memory): the pools are reserved at start. No error line in any server log.
+
+### 6.5 Mechanical contamination check of these real-agent runs (`scripts/realagent_contamination_check.py`)
+
+Ten jobs (pairs 2 and 3, both stall_append arms, the four layout runs), 112 trials. Verifier files were not
+opened; only their names and time stamps were read (322 files).
+* Configuration: 17 keys on time limits, overrides and disabled steps; one identical set of values in all ten jobs
+  (task defaults, multiplier 1.0, verifier not disabled) - 0 differences.
+* Verifier files older than the recorded end of the agent: **0 of 322**.
+* Scoring-side path patterns in agent-visible records (session trace, agent record, every store segment; 224
+  records, 11,906 segments): **19 of 112 sessions with a pattern hit, reported as hits.** 13 sessions (all of one
+  task) show the pattern `/tests/test_` - all 2,300 occurrences are paths under an installed package of the task's
+  environment. 6 sessions (5 of one task, 1 of another; arms: pair 2 off, pair 3 off, stall_append B, A first, B,
+  external) show `/logs/verifier`: the agent listed directories and the path appears in the command or the
+  listing; all 19 listings show the directory empty. No hit of the reward-file, test-file or solution-file names.
+  Whether these two classes count as contamination is for the coordinator to adjudicate; by the criterion written
+  for the recall pilot (matched text reveals scoring-side information) neither would, and no session is removed here.

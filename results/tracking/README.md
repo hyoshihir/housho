@@ -31,3 +31,14 @@ recall-failure rate (recall battery, `docs/muse-memory-tiers.md`), memory-fetch 
 (`mem_calls`, `mem_chars`, `mem_s`), context per generated token (attention cost), VRAM as the four quantities
 (Global K/V, Local K/V, total K/V in use, reserved). Costs of memory access, index lines and recorded events are
 inside the generated-token, row and time totals of the run.
+
+## memory_indicators.csv (added 2026-12-29)
+
+`python3 scripts/memory_indicators.py -o results/tracking/memory_indicators.csv --pilot <recall pilot dir> --logs <slot log dir> <job dirs>`.
+One row per run: memory-tool calls, characters and approximate tokens fetched, the redone-instead-of-fetched proxy,
+K/V in use (Global and Local, mean and peak, from the slot's `/v1/stats` samples), their summed peak (an upper bound:
+the two peaks need not coincide) and reserved VRAM (peak process memory) as four separate columns. Recall-pilot rows
+are made-up lab sessions on the adjudicated reading (strict reading: invalid; docs/muse-memory-tiers.md sections
+7-8) and carry the repeat-of-past-failure and recall-failure counts; real-agent rows leave those EMPTY (no
+mechanical measure exists there yet), as they do memory-tool time for runs made before the `mem_call` event and
+context per generated token. Mixed-context completion stays EMPTY until measured on `muse-kvalloc`.

@@ -37,3 +37,7 @@ back into a fresh context and the request continues from it. `DELETE /v1/chat/se
 12,674 tokens written (254 MB, about 20 KB per token), the server restarted, and the next question was answered from it: 17 tokens evaluated,
 first token 0.06 s (the same request without the file: ~10 s of prefill). Only a model without recurrent state (Muse) can do this today.
 Disk use grows with long conversations (a 1M-token one is ~20 GB); there is no expiry yet apart from closing the session.
+
+## Privacy of the conversation text
+
+`/ui` shows the decoded tail of every running conversation, and `/v1/live` carries it in `contexts[].tail`. Start `housho-serve` with `HOUSHO_LIVE_HIDE_TEXT=1` to send an empty tail (the page banner says so). Keep `/ui` on a trusted network; behind a proxy, mask `tail` there too (see zelpm `scripts/housho_ui_proxy.py`).

@@ -1074,7 +1074,7 @@ int main(int argc, char ** argv) {
         for (const LiveCtx & l : lc) {
             json o = {{"id", (long) l.id}, {"seq", l.seq}, {"evaluated", l.evaluated}, {"pending", l.pending}, {"generated", l.generated}, {"max_tokens", l.max_tokens},
                       {"job", l.has_job}, {"admitted", l.admitted}, {"decoding", l.decoding}, {"paused", l.paused}, {"mem_wait", l.mem_wait}, {"mem_deferred", l.mem_deferred},
-                      {"parked", l.parked}, {"prefix_wait", l.prefix_wait}, {"tail", l.tail}, {"tier", l.tier}, {"job_age_s", l.job_age_s}, {"idle_s", l.idle_s}};
+                      {"parked", l.parked}, {"prefix_wait", l.prefix_wait}, {"tail", std::getenv("HOUSHO_LIVE_HIDE_TEXT") && std::string(std::getenv("HOUSHO_LIVE_HIDE_TEXT")) == "1" ? std::string() : l.tail}, {"tier", l.tier}, {"job_age_s", l.job_age_s}, {"idle_s", l.idle_s}};
             auto it = owner.find((long) l.id);
             if (it != owner.end()) o["owner"] = it->second;
             arr.push_back(o);

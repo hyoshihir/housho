@@ -288,3 +288,54 @@ container by Harbor, mode 777, and never was a host bind mount in our runs):
 5. The first version of this note, section 4: "includes evaluation tasks" - wrong, corrected above.
 Unchanged: every count and rate of K-Ia, the two pattern hits and their rulings.
 
+## 8. Disk: what the peak was, per-task figures, and a planned limit (2026-12-29; CPU and Docker only)
+
+**The plumbing slot's peak, attributed (MEASURED: 191 samples of the Docker root, per-trial records).** Peak use
+16.33 GB at 390 s. From 325 s to 399 s the two mteb-retrieve verifiers were running; use rose from 3.5 GB (300 s)
+to 10.8 GB (360 s) and 16.3 GB (390 s) and was 3.1 GB at 420 s, when both trials had ended. Outside that window
+the slot never used more than 5.1 GB, although the six agent layers end at 6.97 GB in sum (they grow during the
+session, and the small ones were gone before the large ones were full). My earlier arithmetic "16.33 - 6.97 -
+2.9 = 6.4 GB unattributed" was wrong in its terms: at the peak the agent layers held about 3.5 GB and no commit
+copy of a large layer existed; **about 12.8 GB was the two mteb-retrieve verifier containers' own writes**.
+Confirmed apart (do-nothing dry run under the sealed class, verifier container's own layer sampled every 3 s):
+mteb-retrieve's verifier writes 6.78 GB. This is not a cost of the seal: the stock harness's verifier writes the
+same into the agent's container. What the seal adds is one commit copy at a time (0.19-2.98 GB here).
+
+**Per task** ([results/tts/seal/disk_table.json](../results/tts/seal/disk_table.json), table in
+[disk_plan.md](../results/tts/seal/disk_plan.md); one run each):
+
+| Component | Bytes | Scales with |
+|---|---|---|
+| Agent layer at its end | 0.19 GB (mteb-retrieve), 0.42 GB (bn-fit-modify), 2.85-2.89 GB (rstan-to-pystan); the other tasks NOT measured (the old harness never recorded it) | what the agent installs or builds; not the image size (the 12.6 GB image has the smallest layer) |
+| Commit copy | equal to the agent layer, from the commit until the agent container is removed (0.2-1.0 s later); one at a time | the agent layer |
+| Verifier container's own writes | 0.17-0.83 GB for eleven of the twelve K-Ia tasks; **6.78 GB for mteb-retrieve** | the task's verifier (what it installs or downloads; not inspected); not the image size, not the agent layer |
+| Images pulled or built | 0 during a slot (prebuilt images, already present; the snapshot image is the commit copy above) | - |
+| Container logs, build cache | not separately measurable from these records; the whole slot outside the verifier window stayed below 5.1 GB, layers included | - |
+| The slot's own output directory | 1.9 MB | - |
+
+Limits: a verifier on a solved state may write more than on an untouched one; 3-second samples can miss a short
+peak; agent layers are known for three tasks only.
+
+**Planned limit instead of a composition-dependent stop** (`scripts/tts_disk_plan.py`, CPU test
+`tests/disk_plan_test.py` 11 of 11; not wired into any slot script yet). Per session an expected peak from the
+table - agent layer L and verifier writes V, measured values x 1.5, a stated default where unmeasured (L 6 GB =
+the guard's cap per layer, V 7 GB = above the largest measured). Planned peak of a slot = sum of (L + V) + the
+largest L (commits are serialised: one copy at a time; all verifiers may run at once). The planner admits
+sessions, in the registered order, only while the planned peak leaves the guard (10 GB) and a 1 GB margin
+untouched; the concurrency of every slot is therefore fixed before the slot starts and is written into the slot
+record with the table used. A task whose own planned peak (2 L + V) does not fit alone is EXCLUDED IN ADVANCE
+and listed. The free-space guard stays as the last resort; if it fires in a planned slot, that is an anomaly
+(the table was wrong) and the lane stops. V is measurable for any task without a GPU (the do-nothing dry run);
+L is not, so the first session of a task is planned at the default and later ones at its measured value.
+Effect on GPU hours for option A: see the proposal (10 slots unplanned; 20 at 28.8 GB free with a 4.3 GB layer
+default, 32 with 6 GB; 10 at 60 GB free).
+
+**A per-session write quota (an option for the owner; NOT implemented).** Docker's per-container size limit
+(`--storage-opt size=`) needs the overlay2 driver on xfs with project quotas; this host is overlay2 on ext4
+(MEASURED: `docker info`), so it cannot be enforced here without changing the storage backing - a host change,
+not ours to make. And in substance a quota would be a NEW resource limit on the task: we do not alter the tasks'
+resource limits, and Harbor applies no storage limit today (the declared `storage = "10G"` is not enforced by
+its Docker environment). A session stopped by such a quota would be a session the benchmark's own procedure
+would not have stopped. If the owner wants it nevertheless, the declared 10 GB is the natural value, and its
+hits would have to be reported as a class of their own.
+

@@ -1,0 +1,70 @@
+{
+ "note": "MEASURED 2026-12-29. agent_layer_bytes: the larger of the two sessions of the plumbing slot (addendum 5c), three tasks only; null = never measured. verifier_write_bytes: peak writable layer of the verifier container in a do-nothing dry run under the sealed class (sampled every 3 s; one run; a verifier on a solved state may write more).",
+ "default": {
+  "agent_layer_bytes": 6000000000.0,
+  "verifier_write_bytes": 7000000000.0,
+  "note": "agent layer: the guard's cap per layer (a larger one is refused anyway); verifier: above the largest measured (6.78 GB)"
+ },
+ "tasks": {
+  "bn-fit-modify": {
+   "agent_layer_bytes": 422927470,
+   "verifier_write_bytes": 464491020,
+   "image": "651MB"
+  },
+  "build-pov-ray": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 428810651,
+   "image": "388MB"
+  },
+  "compile-compcert": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 255521136,
+   "image": "78.1MB"
+  },
+  "custom-memory-heap-crash": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 241065248,
+   "image": "4.23GB"
+  },
+  "dna-assembly": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 237312809,
+   "image": "78.1MB"
+  },
+  "fix-ocaml-gc": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 782249485,
+   "image": "1.14GB"
+  },
+  "install-windows-3.11": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 825643174,
+   "image": "1.55GB"
+  },
+  "mailman": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 216552323,
+   "image": "421MB"
+  },
+  "mteb-retrieve": {
+   "agent_layer_bytes": 193528479,
+   "verifier_write_bytes": 6777187054,
+   "image": "12.6GB"
+  },
+  "path-tracing": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 267582758,
+   "image": "1.08GB"
+  },
+  "protein-assembly": {
+   "agent_layer_bytes": null,
+   "verifier_write_bytes": 167625135,
+   "image": "120MB"
+  },
+  "rstan-to-pystan": {
+   "agent_layer_bytes": 2885081312,
+   "verifier_write_bytes": 228634859,
+   "image": "141MB"
+  }
+ }
+}

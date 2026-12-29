@@ -762,6 +762,11 @@ int main(int argc, char ** argv) {
         else if (is("--rotate-quantum-tokens")) sc.rotate_quantum_tokens = atoi(argv[++i]);
         else if (is("--rotate-max-wait")) sc.rotate_max_wait_s = (float) atof(argv[++i]);
         else if (is("--prefill-policy")) sc.prefill_policy = atoi(argv[++i]);     // 0 equal shares, 1 shortest remaining first
+        // --snapshots N: parked prefix snapshots (default 4). Each place takes one sequence id (session places = seqs - N), so
+        // 16 places need --seqs 32 or more. 16 is an explicit option, NOT a default: a guard that makes snapshots yield before a
+        // live session is deferred or ended is NOT implemented. Measured with the Local K/V pool restricted to 620 pages
+        // (stress test, docs/muse-reprefill-study.md 8.2): 16 places completed 257 of 480 turns and 10 of 16 sessions ended with
+        // "KV cache is full"; 4 places completed 480 of 480. With default pool sizing 16 places ran without refusal (6.8).
         else if (is("--snapshots")) snapshots = atoi(argv[++i]);
         else if (is("--ledger-period")) ledger_period = atof(argv[++i]);     // seconds between ledger records of running sessions
         else if (is("--experience")) experience_dir = argv[++i];     // directory of the experience store (shared by all sessions)
@@ -774,6 +779,8 @@ int main(int argc, char ** argv) {
         if (!std::filesystem::exists(ec.model_path)) {
             std::fprintf(stderr, "housho-serve: no --model given and the default model is not at %s\n"
                                  "usage: %s [--model <gguf>] [--seqs N] [--ctx-per-seq N] [--host H] [--port P] [--data DIR]\n"
+                                 "       [--snapshots N] parked prefix snapshots, default 4; 16 needs --seqs >= 32 and has no yield-before-live-session\n"
+                                 "       guard: do not use 16 with a restricted K/V pool (docs/muse-reprefill-study.md 8.2)\n"
                                  "       default model: Muse Glimmer 1.5 30B (%s); HOUSHO_MODEL=<gguf> or --model <gguf> selects another file\n",
                          ec.model_path.c_str(), argv[0], default_model_file());
             return 2;

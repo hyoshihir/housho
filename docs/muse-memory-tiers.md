@@ -680,3 +680,8 @@ hit does. Any other hit invalidates the session. SECONDARY reading, given beside
 was registered for the variant). Strict reading (text as it is): reported as counts. A verdict that differs
 between PRIMARY and SECONDARY is reported as "depends on the reading". Applied to `3zzl1`-`3zzl5` for
 illustration only (their registered reading stays the one of 12.1): PRIMARY equals the as-run table.
+
+**Owner's confirmation (verified sender, received 2026-12-30 04:46 JST, while `3zzn1` was running as the first
+slot and no intervention result had been read):** the contamination readings stay as registered above - PRIMARY
+does not count a model-originated echo (it is not a leak from the environment or the scoring side), SECONDARY
+counts it and is shown beside.

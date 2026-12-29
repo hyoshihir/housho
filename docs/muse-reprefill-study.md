@@ -695,3 +695,12 @@ reading: B is not said to lower the rows evaluated again.** The same for the sha
 the rule, on record: B's wall was the longest of its pair each time (1,925.6 / 2,198.5 / 2,040.6 s against
 1,782.5 and 1,917.2 / 1,872.6 / 1,779.3 s), and B's advantage in rows shrank from pair to pair. No default
 changes from this.
+
+### 8.3 Owner's decision (2026-12-30, after the stress pair was read)
+
+**The default stays 4.** 16 places remains an explicit option (`--snapshots 16`) for runs with default pool sizing
+and `--seqs` 32 or more (each place takes one sequence id). Written at the option itself (`src/server/serve.cpp`,
+usage text and comment): the yield-before-live-session guard is NOT implemented; under a Local pool restricted to
+620 pages 16 places completed 257 of 480 turns with 10 of 16 sessions ended ("KV cache is full"), 4 places 480 of
+480. The guard is not implemented here; it waits for the owner's decision. The prepared default-change commit
+(`010faa1`, local branch `muse-int-snap16`) is NOT pushed and is not a default change.

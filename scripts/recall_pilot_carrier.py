@@ -34,6 +34,9 @@ ORDER = ['recent', 'L1', 'notes', 'index', 'search', 'read', 'own', 'env', 'abse
 PLANT = {'code': 9, 'port': 12, 'thr': 15}
 
 
+KIND11 = b'mem_view'
+
+
 def cut(s, n):
     if len(s) <= n:
         return s
@@ -202,9 +205,56 @@ def render(R, upto_t, opts, st):
                          else b'\n\n# Activity log (every step so far, oldest first)\n') + log
         pieces.append(('index', None, log))
     body = (b'\n\n# Your notes\n' + notes) if notes else b''
-    state_chars = len(body)
     if notes:
         pieces.append(('notes', None, notes))
+    # retention options (src/agent/agent.cpp, default off): fetch_note lines under the notes, pin_match excerpts and the newest
+    # fetch results (pin_fetched tokens) under "# Pinned memory"
+    FETCH = (b'mem_read', b'mem_search', b'mem_prev', b'mem_next', b'mem_trace')
+    name_of = lambda r: (by.get(r['cause']) or {}).get('text', b'').split(b'\n')[0].strip()
+    fetches = [r for r in R if r['t'] < upto_t and r['kind'] == 11 and name_of(r) in FETCH]
+    auto = 0
+    if int(opts.get('fetch_note', 0)) > 0 and fetches:
+        n = int(opts['fetch_note'])
+        lines = []
+        for r in fetches[-8:]:
+            call = by.get(r['cause'])
+            asst = by.get(call['cause']) if call else None
+            args = next((a2 for n2, a2 in (calls_of(asst['text'])[1] if asst else []) if n2 == name_of(r) and all(v[:60] in call['text'] for v in a2.values())), {})
+            what = b', '.join(k + b' ' + args[k][:60] for k in sorted(args))
+            ex = r['text'][:n].replace(b'\n', b' ')
+            lines.append((r, b'- ' + name_of(r) + b'(' + what + b') -> #%d: ' % r['addr'] + ex + (b' ...' if len(r['text']) > n else b'')))
+        add = (b'' if notes else b'\n\n# Your notes') + b'\nFetched from memory since (kept by the runtime):' + b''.join(b'\n' + l for _, l in lines)
+        body += add
+        auto += len(add)
+        for r, l in lines:
+            pieces.append(('fetch note', r, l))
+    kept, left = [], int(opts.get('pin_fetched', 0)) * 3
+    for r in reversed(fetches if left else []):
+        if left < 300:
+            break
+        n = min(2400, left)
+        d = b'#%d [%s, agent 1]\n' % (r['addr'], KIND11) + r['text'][:n] + (b' ...' if len(r['text']) > n else b'')
+        kept.append((r, d))
+        left -= len(d)
+    mp = []
+    for m in opts.get('pin_match') or []:
+        mb = m.encode()
+        r = next((x for x in R if x['t'] < upto_t and x['kind'] not in (0, 1, 2, 7, 10, 11) and mb in x['text']), None)
+        if r is not None:
+            at = r['text'].find(mb)
+            ls = r['text'].rfind(b'\n', 0, at)
+            mp.append((r, r['text'][ls + 1:ls + 1 + 400]))
+    if mp or kept:
+        add = b'\n\n# Pinned memory'
+        for r, t in mp:
+            add += b'\n#%d (kept by the runtime)\n' % r['addr'] + t
+            pieces.append(('format pin', r, t))
+        for r, d in reversed(kept):
+            add += b'\n(fetched from memory, kept by the runtime) ' + d
+            pieces.append(('fetch pin', r, d))
+        body += add
+        auto += len(add) - len(b'\n\n# Pinned memory')        # as the runtime counts it: without the block's heading
+    state_chars = len(body)
     budget = max(0, int(opts.get('wm_budget', 2048)) * 3 - state_chars) if hybrid else keep * 3
     recent = []
     T = [r for r in turns_all if r['t'] < upto_t]
@@ -233,7 +283,7 @@ def render(R, upto_t, opts, st):
                 b'every step is kept: mem_read #address returns it exactly. Keep goal, hypotheses, open problems and the next action in your notes (set_notes). '
                 b'Record what you find out with mem_event (fact, rejected, correction) - it joins the index and survives.')
     dig += b'\n\nContinue the current request from here. Do not redo what the activity above shows as done.'
-    return pieces, dict(stable_chars=len(stable), state_chars=state_chars, digest_chars=len(dig), steps_in_l1=len([1 for r, d in recent if r['kind'] not in (0, 1)]))
+    return pieces, dict(stable_chars=len(stable), state_chars=state_chars, auto_pin_chars=auto, digest_chars=len(dig), steps_in_l1=len([1 for r, d in recent if r['kind'] not in (0, 1)]))
 
 
 def fit(R, sess, st):
@@ -374,6 +424,7 @@ def main():
                     turn_of = lambda r: len([x for x in R if x['kind'] == 1 and x['addr'] <= r['addr']])
                     row.update(turn_plant=turn_of(p), turn_need=turn_of(need), chars_between=sum(len(x['text']) for x in R if p['addr'] < x['addr'] < need['addr'] and x['kind'] not in (2, 10)),
                                compaction_between_plant_and_need=any(p['t'] < c < need['t'] for c in st['comp_t']),
+                               compactions_plant_to_need=sum(p['t'] < c < need['t'] for c in st['comp_t']), compactions_before_need=sum(c < need['t'] for c in st['comp_t']),
                                compaction_between_plant_and_answer=any(p['t'] < c < (ans or need)['t'] for c in st['comp_t']) if ans is not None else None,
                                at_need=where(need, v), at_answer=where(ans, v) if ans is not None else None,
                                fetched_between=[source(r, set()) for r in R if r['kind'] == 11 and need['addr'] < r['addr'] < (ans['addr'] if ans is not None else 10 ** 9) and pat[v].search(r['text'])])
@@ -393,12 +444,31 @@ def main():
                                at_first_finish=carriers(R, st, opts, pat[v], p, by_addr[served[0]['addr']])[0] if served else None,
                                syntax_at_first_finish=carriers(R, st, opts, re.compile(rb'--sensor-port'), None, by_addr[served[0]['addr']])[0] if served else None,
                                compactions_need_to_first_finish=sum(need['t'] < c < by_addr[served[0]['addr']]['t'] for c in st['comp_t']) if served else None)
+                    # stage-wise survival of a fetched value: first fetch -> just before the next compaction -> just after it ->
+                    # at the first served finish (with or without values) -> in the answer
+                    f0 = got[0][0] if got else None
+                    later = [f for f in served if f0 is not None and f['addr'] > f0['addr']]       # the first finish served AFTER the first fetch
+                    fin0 = by_addr[later[0]['addr']] if later else None
+                    if f0 is not None:
+                        nxt = [c for c in st['comp_t'] if c > f0['t'] and (fin0 is None or c < fin0['t'])]
+                        sv = dict(compactions_fetch_to_finish=len(nxt), finish_called=fin0 is not None)
+                        if nxt:
+                            edge = next((r['addr'] for r in R if r['t'] >= nxt[0]), 10 ** 9)
+                            sv['before'] = carriers(R, st, opts, pat[v], p, dict(t=nxt[0], addr=edge)) != ['absent']
+                            sv['after'] = carriers(R, st, opts, pat[v], p, dict(t=nxt[0] + 1e-6, addr=edge)) != ['absent']
+                        sv['at_finish'] = (carriers(R, st, opts, pat[v], p, fin0) != ['absent']) if fin0 is not None else None
+                        row['survival'] = sv
                     row['compaction_between_need_and_answer'] = any(need['t'] < c < ans['t'] for c in st['comp_t']) if ans is not None else None
                     res = sess.get('result') or {}
                     row['session'] = dict(turns=res.get('turns'), generated=res.get('generated_tokens'), rows_again=res.get('compact_evaluated'), compactions=res.get('compactions'),
                                           mem_calls=res.get('mem_calls'), mem_chars=res.get('mem_chars'), index_lines=res.get('index_lines'), index_events=res.get('index_events'),
                                           mem_s=round(sum(float(e.get('s', 0)) for e in sess['events'] if e.get('event') == 'mem_call'), 4),
                                           log_lines_at_last_compaction=render(R, st['comp_t'][-1], opts, st)[0][0][2].count(b'\n') if st['comp_t'] else None)
+                if row.get('answer_class') is not None and row['correct'] != (row['answer_class'] == 'correct'):
+                    # the answer is the first finish the environment SERVED with values (docs/muse-memory-tiers.md 11); the first finish in
+                    # the model's text can differ from it (a turn with several calls): the served one counts, the difference is kept
+                    row['correct_in_first_text'] = row['correct']
+                    row['correct'] = row['answer_class'] == 'correct'
                 rows.append(row)
     print('check of the rebuilt text against the sizes logged at %(n)d compactions: stable part equal %(stable_ok)d, state equal %(state_ok)d, digest equal %(digest_ok)d' % check)
     lays = []
@@ -449,6 +519,40 @@ def main():
                 sess = next((x for x in sessions_of.get(L, []) if x[0] == seed), None)
                 lost += bool(sess and need and any(need['t'] < c < fin[0]['t'] for c in sess[1]))
         print('| %s | %d | %d | %d | %d | %d |' % (L, n, bare, lost, never, acc))
+    # UNCONDITIONAL rates (owner's instruction of 2026-12-29): the count of values absent at the need differs per layout and is
+    # itself an outcome of how often the layout compacts, so rates conditional on absence do not compare layouts. Per needed
+    # value (all values of the layout) and per session, answer = the first served finish WITH values.
+    WR = ['no value', 'stale', 'confusion', 'other value']
+    cls = lambda r: r.get('answer_class') or 'no value'
+    absent = lambda r: bool(r.get('at_need')) and first(r, 'at_need') == 'absent'
+    print('\n| layout | needed values | correct | retention-correct (in context at the need) | retrieval-correct (absent at the need) | wrong: ' + ' | '.join(WR) +
+          ' | wrong of retained / of absent | sessions with all three correct | compactions before the need: per session mean (min-max) | compactions between planting and need: per value mean |')
+    print('|---|---:|---:|---:|---:|' + '---:|' * len(WR) + '---:|---:|---:|---:|')
+    for L in lays:
+        X = [r for r in rows if r['layout'] == L]
+        seeds = sorted(set(r['seed'] for r in X))
+        allok = sum(all(cls(r) == 'correct' for r in X if r['seed'] == sd) for sd in seeds)
+        cb = [max([r.get('compactions_before_need') or 0 for r in X if r['seed'] == sd]) for sd in seeds]
+        pn = [r['compactions_plant_to_need'] for r in X if r.get('compactions_plant_to_need') is not None]
+        print('| %s | %d | %d | %d | %d | %s | %d / %d | %d of %d | %.1f (%d-%d) | %s |' % (
+            L, len(X), sum(cls(r) == 'correct' for r in X), sum(cls(r) == 'correct' and not absent(r) for r in X), sum(cls(r) == 'correct' and absent(r) for r in X),
+            ' | '.join(str(sum(cls(r) == w for r in X)) for w in WR), sum(cls(r) != 'correct' and not absent(r) for r in X), sum(cls(r) != 'correct' and absent(r) for r in X),
+            allok, len(seeds), sum(cb) / max(1, len(cb)), min(cb), max(cb), '%.1f' % (sum(pn) / len(pn)) if pn else '-'))
+    # stage-wise survival counts (reviewer item adopted 2026-12-29): where the values that were absent at the need are lost
+    ok = lambda r: cls(r) == 'correct'
+    print('\n| layout | absent at the need | fetched (value in a memory-tool result) | of those: a compaction between the first fetch and the first served finish (or the end, if no finish was called) '
+          '| in context just before that compaction | just after it | in context at the first finish served after the fetch / such finishes called | in the answer (correct) '
+          '| CONTROL, no compaction between fetch and first finish: fetched | in context at the first served finish / finishes called | in the answer | lost without a compaction (in context at the finish, finish with values served, not correct) |')
+    print('|---|---:|---:|---:|---:|---:|---|---:|---:|---|---:|---:|')
+    for L in lays:
+        A = [r for r in rows if r['layout'] == L and absent(r)]
+        F = [r for r in A if r.get('survival')]
+        W = [r for r in F if r['survival']['compactions_fetch_to_finish'] > 0]
+        N = [r for r in F if r['survival']['compactions_fetch_to_finish'] == 0]
+        fin = lambda X: '%d / %d' % (sum(bool(r['survival']['at_finish']) for r in X), sum(r['survival']['finish_called'] for r in X))
+        print('| %s | %d | %d | %d | %d | %d | %s | %d | %d | %s | %d | %d |' % (
+            L, len(A), len(F), len(W), sum(r['survival'].get('before', False) for r in W), sum(r['survival'].get('after', False) for r in W), fin(W), sum(ok(r) for r in W),
+            len(N), fin(N), sum(ok(r) for r in N), sum(bool(r['survival']['at_finish']) and not ok(r) and r.get('answer_class') != 'no value' for r in N)))
     # outcome of every value that was absent at the need (first served finish WITH values is the answer)
     OUT = ['fetched: correct', 'fetched: not used, no value', 'fetched: not used, stale', 'fetched: not used, confusion', 'fetched: not used, other value',
            'not fetched: correct', 'not fetched: no value', 'not fetched: stale', 'not fetched: confusion', 'not fetched: other value']

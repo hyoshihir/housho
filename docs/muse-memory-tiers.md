@@ -488,3 +488,96 @@ code needed with its own stage-printed check digit), so that the fetched materia
 interval holds and must be carried across a compaction; (2) one two-step value (the port is printed only as
 "the port listed for the unit named in stage K"), so that one fetch depends on another; same layouts and session
 count, about 1 GPU-hour, needing a new lab variant and its own pre-flight. Not built.
+
+### 11.3 Unconditional rates of the first pilot (owner, 2026-12-29; MEASURED from the existing records)
+
+"Absent at the need" has a different denominator per layout and is itself an outcome of the layout, so the
+conditional figures of 9.3 / 11.1 do not compare layouts. Beside them, per needed value (18 per layout; the answer
+is the first finish the environment served WITH values) and per session (6):
+
+| layout | correct of 18 | retention-correct (in context at the need) | retrieval-correct (absent at the need) | wrong: no value / stale / confusion / other | wrong of retained / of absent | sessions with all three correct | compactions planting -> need, per value (mean) |
+|---|---:|---:|---:|---|---|---:|---:|
+| A | 15 | 10 | 5 | 3 / 0 / 0 / 0 | 1 / 2 | 5 of 6 | 1.0 |
+| B | 14 | 1 | 13 | 3 / 1 / 0 / 0 | 0 / 4 | 4 of 6 | 1.0 |
+| C | 2 | 1 | 1 | 15 / 1 / 0 / 0 | 0 / 16 | 0 of 6 | 1.0 |
+| D 1,024 | 17 | 5 | 12 | 0 / 1 / 0 / 0 | 0 / 1 | 5 of 6 | 1.0 |
+| D 2,048 | 18 | 9 | 9 | 0 / 0 / 0 / 0 | 0 / 0 | 6 of 6 | 1.2 |
+| D 4,096 | 18 | 12 | 6 | 0 / 0 / 0 / 0 | 0 / 0 | 6 of 6 | 2.0 |
+
+What each number supports: "correct of 18" and "sessions of 6" compare LAYOUTS as wholes (selection-only, pilot
+with the two defects of 9.2); the retention / retrieval split says by which mechanism a layout got there and does
+not rank layouts; the conditional figures (correct of absent) describe the fetch path only within a layout.
+
+### 11.4 Stage-wise survival of fetched values, first pilot (reviewer item adopted 2026-12-29; MEASURED from records)
+
+Values absent at the need, followed from the first memory-tool result that held the value to the answer. "Finish"
+here is the first finish the environment served AFTER that fetch.
+
+| layout | absent at the need | fetched | a compaction between fetch and that finish | in context just before it | just after it | in context at that finish / finishes called | correct in the answer | CONTROL (no compaction between): fetched | in context at the finish | correct |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| A | 7 | 7 | 4 | 4 | 0 | 3 / 4 | 2 | 3 | 3 | 3 |
+| B | 17 | 16 | 12 | 12 | 5 | 9 / 12 | 9 | 4 | 4 | 4 |
+| C | 17 | 15 | 14 | 14 | 0 | 0 / 14 | 0 | 1 | 1 | 1 |
+| D 1,024 | 13 | 13 | 9 | 9 | 3 | 6 / 9 | 8 | 4 | 4 | 4 |
+| D 2,048 | 9 | 9 | 7 | 7 | 3 | 7 / 7 | 7 | 2 | 2 | 2 |
+| D 4,096 | 6 | 6 | 3 | 3 | 2 | 3 / 3 | 3 | 3 | 3 | 3 |
+
+* C: 14 of its 15 fetched values had a compaction before the finish; all 14 were in the context just before it,
+  0 just after it, 0 at the finish, 0 correct. The one fetched value without a compaction in between was correct.
+* Control over all layouts: 17 fetched values without a compaction in between, 17 in the context at the finish,
+  17 correct. **No value was lost without a compaction in between** (0 in every layout).
+* Other layouts lose the value at the compaction too (A 4 -> 0, B 12 -> 5, D 9 -> 3 / 7 -> 3 / 3 -> 2) but have
+  it again at the finish (fetched again, or the newest steps shown); C does not get it back.
+
+## 12. Retrieval variant: result (slots `3zzl1`-`3zzl5`, 2026-12-29; MEASURED, development, made-up lab sessions; SELECTION ONLY)
+
+Frozen `bin_serve21` (sha256 `71b64b6a...`, checked in every log), budget 12,000, official sampling, six sessions
+per layout plus two decoys, one layout per slot. Each slot started cooled to 67-68 C and ran under sustained load
+(83-84 C at the end, clock 1,185-1,380 MHz): slot wall 934 / 1,024 / 1,136 / 758 / 356 s for A / B / C / D 1,024 /
+D 2,048. Not compared with the first pilot (other binary, other lab variant).
+
+**Rebuild check:** the rebuilt context has the logged sizes at 165 of 165 compactions; activity log / index lines
+written in every session (32-35 lines at the last compaction). By design all 18 values per layout were ABSENT at
+the need (one compaction between planting and need in every session), so retention-correct is 0 everywhere and the
+conditional and the unconditional figures coincide.
+
+| layout | correct of 18 (unconditional = of absent) | retention- / retrieval-correct | wrong: no value / stale / confusion / other | sessions with all three correct | by address read: correct / n | by content search: correct / n |
+|---|---:|---|---|---:|---:|---:|
+| A | 15 | 0 / 15 | 3 / 0 / 0 / 0 | 5 of 6 | 4 / 7 | 11 / 11 |
+| B | 9 | 0 / 9 | 9 / 0 / 0 / 0 | 3 of 6 | 5 / 10 | 4 / 8 |
+| C | 3 | 0 / 3 | 15 / 0 / 0 / 0 | 1 of 6 | 1 / 5 | 2 / 13 |
+| D 1,024 | 15 | 0 / 15 | 3 / 0 / 0 / 0 | 5 of 6 | 2 / 3 | 13 / 15 |
+| D 2,048 | 18 | 0 / 18 | 0 / 0 / 0 / 0 | 6 of 6 | 6 / 6 | 12 / 12 |
+
+* **Outcome classes:** every one of the 18 values was FETCHED in every layout (a memory-tool result held it). All
+  wrong values are "fetched, not used: no value" - whole sessions that never gave values (A 1, B 3, C 5,
+  D 1,024 1; they ran to the turn limit). Stale 0, confusion 0, other value 0, rejected hypothesis asserted 0:
+  no session answered with a wrong value. The route (address read or content search) does not separate outcomes.
+* **Survival** (as 11.4): compaction between fetch and finish for A 17 / B 17 / C 17 / D 1,024 18 / D 2,048 13
+  of 18; in context just before it 17 / 17 / 17 / 18 / 13; just after it 10 / 3 / 0 / 1 / 5; in context at the
+  finish 14 of 14 called / 8 of 8 / 2 of 5 / 12 of 18 / 13 of 13; correct 14 / 8 / 2 / 15 / 13. Control (no
+  compaction between): 1 / 1 / 1 / 0 / 5 fetched, all in context at the finish, all correct. Lost without a
+  compaction: 0. In C four of the five failed sessions never called a finish after fetching (7-11 compactions
+  between the fetch and the end).
+* **Cost** (six sessions): turns 329 / 435 / 495 / 301 / 238; generated tokens 41,649 / 64,299 / 83,686 / 32,903 /
+  20,201; rows evaluated again 103,587 / 98,554 / 60,798 / 27,687 / 35,200; compactions 32 / 44 / 51 / 23 / 15;
+  memory-tool calls 281 / 534 / 937 / 276 / 101; fetched text about 130,528 / 251,948 / 344,658 / 106,537 /
+  43,779 tokens (characters / 3.2); memory-tool time under 0.01 s per layout. Per correct value: memory-tool
+  calls 18.7 / 59.3 / 312.3 / 18.4 / 5.6, fetched tokens 8,702 / 27,994 / 114,886 / 7,102 / 2,432.
+
+**Contamination, both readings.** Strict (text as it is): 6 or 7 of 8 sessions per layout hit, every main session
+through the search header - no main session is valid in the strict reading, so it yields no table. Adjudicated as
+registered (header removed by its exact pattern): 3 main sessions hit the word `decoy` in a memory-tool result
+(B seeds 14 and 15, D 1,024 seed 12) and are INVALID in this reading: A 15 of 18 (5 of 6), **B 6 of 12 (2 of 4)**,
+C 3 of 18 (1 of 6), **D 1,024 12 of 15 (4 of 5)**, D 2,048 18 of 18 (6 of 6). Fact about these hits, from the
+records: in all three sessions the word was first written by the model itself in its own turn ("hunting the real
+sensor port ... among the decoy blocks") and came back in `mem_search` results that quote that turn; no
+environment text and no scoring-side text contains it. Whether such an echo of the model's own word is
+contamination is NOT decided here; the tables above are "as run" and this paragraph is the registered reading.
+
+**Reading (selection only, by the variant's own resolution rule "3 values or fewer = not separated"):**
+as run, D 2,048 (18), A (15) and D 1,024 (15) are not separated from each other; B (9) is 6 or more below each
+of them; C (3) is 6 below B and 12 or more below the others. In the registered adjudicated reading the
+denominators differ (rates: A 83 %, B 50 %, C 17 %, D 1,024 80 %, D 2,048 100 %) and the same order holds. The
+ceiling composition: D 2,048 has no wrong value of any class; A and D 1,024 each lost one whole session.
+What this does NOT show: a difference between D 2,048 and A; any effect on real tasks.

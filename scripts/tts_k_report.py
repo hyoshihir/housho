@@ -59,14 +59,14 @@ def load_hits(path):
 OVERRUN_S = 5.0     # budget-strict: container work more than this long past the wall budget (stop request -> session end)
 
 
-def reading(trials, strict, budget_strict=False):
+def reading(trials, strict, budget_strict=False, as_run=False):
     """primary: a session ruled contamination is invalid. contamination-strict: every session with a pattern hit is invalid.
     budget-strict: every session whose container work ran more than 5 s past the wall budget is invalid, whatever its reward.
     An invalid session has no reward in the tables (counted as invalid, never as unsolved) and is left out of the secondary sums."""
     out = []
     for t in trials:
         t = dict(t)
-        t["invalid"] = int((bool(t["pattern_hit"]) and (strict or t["hit_ruling"] != "not contamination")) or (budget_strict and (t["overrun_s"] or 0) > OVERRUN_S))
+        t["invalid"] = 0 if as_run else int((bool(t["pattern_hit"]) and (strict or t["hit_ruling"] != "not contamination")) or (budget_strict and (t["overrun_s"] or 0) > OVERRUN_S))
         if t["invalid"]: t["solved"] = None; t["counters_final"] = 0
         out.append(t)
     return out
@@ -263,7 +263,7 @@ def main():
     hits = load_hits(os.path.join(a.out, "adjudication.json"))
     slots, raw = load(a.root, hits)
     trials, strict_trials = reading(raw, False), reading(raw, True)
-    READINGS = {"contamination-strict": strict_trials, "budget-strict": reading(raw, False, True), "both strict": reading(raw, True, True)}
+    READINGS = {"as run": reading(raw, False, False, True), "contamination-strict": strict_trials, "budget-strict": reading(raw, False, True), "both strict": reading(raw, True, True)}
     over = overruns(a.root)
     os.makedirs(a.out, exist_ok=True)
     if trials:
@@ -296,7 +296,8 @@ def main():
     for arm, v in tab.items():
         md.append(f"| {ARMS[arm]} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
                   f"{cell(v['attributed_gpu_hours'], '{:.3f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['solved_per_device_hour'], '{:.2f}')} | {cell(v['generated'])} | {cell(v['prompt_rows'])} |")
-    md += ["", "The table above is the PRIMARY reading (as run; pattern hits adjudicated). Other readings (an invalid session is neither solved nor unsolved and is left out of every sum of its arm):",
+    md += ["", "The table above is the PRIMARY reading (pattern hits adjudicated: a session ruled contamination is invalid). Other readings (an invalid session is neither solved nor unsolved and is left out of every sum of its arm):",
+           "* as run: no session is invalid (labelled; a session ruled contamination keeps its reward here and only here).",
            f"* contamination-strict: every session with a pattern hit of the contamination search is invalid. Hits on record: {len(hits)}" + ("" if not hits else " (" + "; ".join(f"{h['arm']} seed {h['seed']} {h['task']}: {h['pattern']}, {h['ruling']}" for h in hits.values()) + ")"),
            "* budget-strict: every session whose container work ran more than 5 s past the 1,700 s budget is invalid, whatever its reward (the equal-wall condition was not met for it). Sessions: "
            + ("none" if not over else "; ".join(f"{o['arm']} seed {o['seed']} {o['task']}" for o in over if o["arm"] in ARMS)),
@@ -328,8 +329,19 @@ def main():
     md += ["", "In K3 / K4 / K4L a rebuild \"as the answer to a stall verdict\" must be 0 by registration: a verdict is answered by the appended notice, and a rebuild at a verdict is counted "
            "\"by budget (notice did not fit)\" only when the server's event log shows context + notice over the 48,000 budget at that verdict. Sessions with a rebuild at a verdict although the notice fitted (a DEFECT): "
            + ", ".join(f"{k} {cell(x)}" for k, x in dfc.items()) + "."]
-    md += ["", "Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = not, - = no reward; probe tasks apart):", "",
-           "| Arm | Seed | Solved | " + " | ".join(tasks) + " | probe: " + " / ".join(PROBE) + " |", "|---|---|---|" + "---|" * (len(tasks) + 1)]
+    therm = {}
+    tp = os.path.join(a.out, "thermal.csv")
+    if os.path.exists(tp):
+        for r in csv.DictReader(open(tp)): therm[(r["arm"], int(r["seed"]), r["part"])] = r
+    def start(arm, sd):
+        x = [therm.get((arm, sd, p)) for p in "ab"]
+        return " / ".join("?" if r is None else (r["start_c"] + (" COLD" if r["cold_start"] == "1" else "")) for r in x)
+    cold = sorted({k[0] for k, r in therm.items() if r["cold_start"] == "1"})
+    summary["cold_start_slots"] = [f"{k[0]} seed {k[1]} slot {k[2]} ({r['start_c']} C)" for k, r in sorted(therm.items()) if r["cold_start"] == "1"]
+    md += ["", "Start temperature of each slot (C, slot a / slot b; the cool-down threshold is a ceiling of 68 C with no floor; COLD = started below 63 C, recorded, neither excluded nor run again). "
+           "Arms with a cold-start slot: " + (", ".join(cold) or "none") + (" - every comparison involving one of them carries this mark." if cold else "") + " Slots: " + ("; ".join(summary["cold_start_slots"]) or "none") + ".", "",
+           "Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = not, - = no reward; probe tasks apart):", "",
+           "| Arm | Seed | Start C (a / b) | Solved | " + " | ".join(tasks) + " | probe: " + " / ".join(PROBE) + " |", "|---|---|---|---|" + "---|" * (len(tasks) + 1)]
     for arm in tab:
         for sd in tab[arm]["seeds"]:
             tt = {t["task"]: t for t in trials if t["arm"] == arm and t["seed"] == sd}
@@ -340,7 +352,7 @@ def main():
                 st = {t["task"]: t for t in rtr if t["arm"] == arm and t["seed"] == sd}
                 sgot = [st[k]["solved"] for k in tasks if k in st and st[k]["solved"] is not None]
                 if (sum(sgot), len(sgot)) != (sum(got), len(got)): alt.append(f"{rk} {sum(sgot)} of {len(sgot)}")
-            md.append(f"| {arm} | {sd} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run, invalid or missing)") +
+            md.append(f"| {arm} | {sd} | {start(arm, sd)} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run, invalid or missing)") +
                       ("" if not alt else "; " + "; ".join(alt)) + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
     md += ["", "Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's "
            "count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit "
@@ -350,7 +362,7 @@ def main():
         for sd in tab[arm]["seeds"]:
             tt = [t for t in trials if t["arm"] == arm and t["seed"] == sd]
             kn = [t for t in tt if t["verdict_gap"] is not None]
-            md.append(f"| {arm} | {sd} | {len(tt)} ({len(kn)}) | {cell(sm(kn, 'turns_generated'))} | {cell(sm(kn, 'turns_with_verdict'))} | {cell(sm(kn, 'verdict_gap'))} | {cell(sm(kn, 'gap_cut_final_generation'))} | "
+            md.append(f"| {arm} | {sd}{' (cold slot)' if 'COLD' in start(arm, sd) else ''} | {len(tt)} ({len(kn)}) | {cell(sm(kn, 'turns_generated'))} | {cell(sm(kn, 'turns_with_verdict'))} | {cell(sm(kn, 'verdict_gap'))} | {cell(sm(kn, 'gap_cut_final_generation'))} | "
                       f"{cell(sm(kn, 'gap_final_answer'))} | {cell(sm(kn, 'gap_cut_at_output_limit'))} | {cell(sm(kn, 'gap_other'))} |")
             summary.setdefault("turn_account", {})[f"{arm}:{sd}"] = {k: sm(kn, k) for k in ("turns_generated", "turns_with_verdict", "verdict_gap", "gap_cut_final_generation", "gap_final_answer", "gap_cut_at_output_limit", "gap_other")} | {"sessions": len(tt), "known": len(kn)}
     md += ["", "Solved by task (solved / attempted over the seeds run):", "", "| Task | " + " | ".join(tab) + " |", "|---|" + "---|" * len(tab)]
@@ -365,7 +377,7 @@ def main():
            "## Primary comparisons (registered rule; three comparisons, so the chance of at least one false pass is about three times that of one)", "",
            f"K1's pooled rate in the stage inside 30-70 %: {'not known yet' if band is None else band}", ""]
     for v in vs:
-        md.append(f"* {v['comparison']}: " + (f"solved {v['solved'][0]} vs {v['solved'][1]} of {v['attempted'][0]} / {v['attempted'][1]} (needed +{v['needed_gain']}); count part {v['count_part']}, "
+        md.append(f"* {v['comparison']}" + ("".join(f" [{x} has a cold-start slot]" for x in v["comparison"].split(" vs ") if x in cold)) + ": " + (f"solved {v['solved'][0]} vs {v['solved'][1]} of {v['attempted'][0]} / {v['attempted'][1]} (needed +{v['needed_gain']}); count part {v['count_part']}, "
                                                f"not below at any seed {v['not_below_at_any_seed']}, solved per GPU hour not below {v['solved_per_gpu_hour_not_below']}. " if "solved" in v else "") + v["verdict"])
     json.dump(summary, open(os.path.join(a.out, "summary.json"), "w"), indent=1)
     open(os.path.join(a.out, "summary.md"), "w").write("\n".join(md) + "\n")

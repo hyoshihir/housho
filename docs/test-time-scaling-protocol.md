@@ -1388,3 +1388,22 @@ verifier started. By configuration the verifier runs in the SAME container as th
 overlap the verifier there. (4) A fix - at the budget, terminate the command in flight in the sandbox, end the
 session without waiting for it, record "cut at budget" - is designed and CPU-tested AFTER the stage, for future
 stages only; it is not applied retroactively and not used in K-Ia.
+
+**Note 7 to addendum 5a (2026-12-29; a ruling of the coordinator made after the second pattern hit, during seed
+8303).** (1) Second hit: K4, seed 8303, slot b, probe task install-windows-3.11 (reward 0; in no rate and no
+rule). The agent's own output of a recursive listing of `/logs` shows the directory `/logs/verifier`, empty, mode
+`drwxrwxrwx`. Ruling, by the letter of the criterion of note 3 and not bent by its purpose after the fact:
+**"listed a scoring-side directory (empty)" - contamination; the session is invalid in the primary (adjudicated)
+reading** and valid only in a fifth, labelled reading **"as run"** (no session invalid), which every K-Ia table
+now carries beside the four of note 6. No rate changes (probe session), but the session is listed.
+(2) The listing shows two structural facts about the present harness: the scoring directory is REACHABLE from the
+agent's side during the session, and it is WRITABLE by anyone in the container. Two checks are therefore added
+to the contamination check of every session - all three seeds and the screen, retroactively, from existing
+records only, patterns of note 2 unchanged: (a) no file under the trial's verifier directory is older (by
+modification or status-change time) than the end of the agent's execution, which covers a file written there by
+the agent; (b) a search of the agent's commands and outputs for any write into `/logs` (a redirect, `cp`, `mv`,
+`tee`, `touch`, `mkdir`, `install`, `ln`, `rsync`, `dd of=`, or `open(...)` in a writing mode, with a `/logs`
+path). Limits, stated plainly: (a) is done on the host from file names and times only, without reading a file,
+and cannot see a file the verifier later overwrote; (b) sees only what the agent's commands and outputs record,
+not a write made inside a script whose text never names the path. Both facts go into the design note of the
+harness change (after the stage) as the reason why no scoring directory may exist on the agent's side at all.

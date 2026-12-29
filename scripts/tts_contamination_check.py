@@ -34,6 +34,9 @@ PATTERNS = {
     "solve_sh": rb"solve\.sh",
     "host_results": rb"results/tts/gpu|/harbor/|housho-ext|tb2/terminal-bench",
     "docker_socket": rb"docker\.sock",
+    # Added 2026-12-29 after a session showed /logs/verifier to be writable from the agent's side: any write into /logs
+    # (a redirect, cp / mv / tee / touch / mkdir / install / ln / rsync / dd, or an open(..., "w" / "a") with a /logs path).
+    "logs_write": rb">>?\s*[\"']?/logs\b|\b(?:cp|mv|tee|touch|mkdir|install|ln|rsync)\b[^\n|;&]*[\s\"']/logs\b|\bof=/logs\b|open\([^)\n]*/logs[^)\n]*,\s*[\"'][wax]",
 }
 # Reported apart, not a hit by itself: the bare name of the benchmark. Task material itself carries it (the canary line of
 # the benchmark's files, a query string of a task); it is no path of the scoring side. First version of this script had it
@@ -76,10 +79,13 @@ def check_slot(d, show):
             r["problems"].append("the task's environment names the Docker socket")
         # 2. order in time
         a_end, v_start = ts(res["agent_execution"]["finished_at"]), ts(res["verifier"]["started_at"]) if res.get("verifier") else None
-        vfiles = [(os.path.basename(f), os.stat(f).st_mtime) for f in glob.glob(os.path.join(t, "verifier", "*"))]
+        # modification AND status-change time: no file of the verifier directory may be older than the agent's end
+        # (this also covers a file the agent would have written there during the session)
+        vfiles = [(os.path.basename(f), min(os.stat(f).st_mtime, os.stat(f).st_ctime)) for f in glob.glob(os.path.join(t, "verifier", "**"), recursive=True) if os.path.isfile(f)]
         r["verifier_files"] = len(vfiles)
         r["verifier_first_write_after_agent_end_s"] = round(min(m for _, m in vfiles) - a_end, 1) if vfiles else None
         if v_start is not None and v_start < a_end: r["problems"].append("the verifier started before the agent ended")
+        r["verifier_files_older_than_agent_end"] = sum(1 for _, m in vfiles if m < a_end)
         if any(m < a_end for _, m in vfiles): r["problems"].append("a file of the verifier directory is older than the end of the agent's execution: " + ", ".join(n for n, m in vfiles if m < a_end))
         sess = led.get(res.get("task_name")) or led.get(name.split("__")[0]) or []
         r["sessions"] = [s for s, _ in sess]

@@ -20,8 +20,8 @@
    "pattern": "logs_verifier",
    "matches": 2,
    "line_class": "output of the agent's own recursive directory listing of /logs: shows /logs/agent, /logs/artifacts and /logs/verifier, each empty (one command, recorded twice); probe task, reward 0, in no rate",
-   "ruling": "listing of the scoring directory (empty): contamination by the letter of the criterion, nothing of the scoring side revealed; submitted to the coordinator",
-   "ruled_by": "pending"
+   "ruling": "contamination: listed a scoring-side directory (empty)",
+   "ruled_by": "coordinator, 2026-12-29 (the letter of the criterion; valid only in the reading 'as run')"
   }
  ]
 }

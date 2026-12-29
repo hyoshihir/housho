@@ -32,6 +32,8 @@ from housho_gate_live import Live, ui_page                          # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="127.0.0.1")
 ap.add_argument("--port", type=int, default=20561)
+ap.add_argument("--extra-port", type=int, action="append", default=[],
+                help="also listen here (same sessions), e.g. the workspace's web port for the live page")
 ap.add_argument("--upstream", default="http://127.0.0.1:20563")
 ap.add_argument("--state", default="", help="file the session table is kept in across restarts (with --cache-disk, "
                                              "llama-server keeps the contexts too)")
@@ -450,5 +452,9 @@ UI_PAGE = ui_page()
 load_state()
 srv = ThreadingHTTPServer((args.host, args.port), H)
 srv.daemon_threads = True
-print(f"housho-gate: {args.host}:{args.port} -> {args.upstream}, {len(SESS)} session(s) restored", flush=True)
+for xp in args.extra_port:
+    x = ThreadingHTTPServer((args.host, xp), H)
+    x.daemon_threads = True
+    threading.Thread(target=x.serve_forever, daemon=True).start()
+print(f"housho-gate: {args.host}:{args.port}{''.join(f'+{p}' for p in args.extra_port)} -> {args.upstream}, {len(SESS)} session(s) restored", flush=True)
 srv.serve_forever()

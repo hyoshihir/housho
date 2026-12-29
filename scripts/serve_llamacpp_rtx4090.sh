@@ -4,7 +4,7 @@
 #     64k KV pool with the full sliding-window cache (so that slots can copy each other's prompts), 6 drafted tokens,
 #     16 GiB RAM prompt cache, disk prompt cache in $DATA_DIR/kvcache (contexts survive a restart)
 #   housho-gate on $1 (default 20561): session_id / fork_from / cancel / stats
-# Usage: scripts/serve_llamacpp_rtx4090.sh [port]    env: LLAMA_BIN, MODEL, DRAFT, SLOTS, CTX, NMAX, CACHE_RAM, DATA_DIR
+# Usage: scripts/serve_llamacpp_rtx4090.sh [port]    env: WEB_PORT (also serve there, e.g. 20560), LLAMA_BIN, MODEL, DRAFT, SLOTS, CTX, NMAX, CACHE_RAM, DATA_DIR
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT=${1:-20561}; UPSTREAM_PORT=${UPSTREAM_PORT:-20563}
@@ -29,6 +29,7 @@ for i in $(seq 1 180); do
   kill -0 $LP 2>/dev/null || { tail -20 "$DATA_DIR/llama-server.log"; exit 1; }
   sleep 1
 done
-python3 -I scripts/housho_gate.py --port "$PORT" --upstream "http://127.0.0.1:$UPSTREAM_PORT" --state "$DATA_DIR/gate_sessions.json" &
+extra=(); [ -n "${WEB_PORT:-}" ] && extra=(--extra-port "$WEB_PORT")
+python3 -I scripts/housho_gate.py --port "$PORT" "${extra[@]}" --upstream "http://127.0.0.1:$UPSTREAM_PORT" --state "$DATA_DIR/gate_sessions.json" &
 GP=$!
 wait $GP

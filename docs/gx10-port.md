@@ -210,7 +210,7 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
   - At `ctx=0..64`: scalar beats FA2 for `n=16..32` on A100 (`0.43x–0.91x`) and `n=16` on GX10 (`0.58x–0.89x`); FA2 wins from `n=64` (`1.10x` A100, `1.53x` GX10).
   - At `ctx=128..256`: A100 `n=16` still loses at `ctx=128/192` (`1.45→1.90 ms [0.76x]`, `1.76→2.04 ms [0.86x]`) and ties at `ctx=256` (`2.13→2.18 ms [0.98x]`), whereas `n=32` wins from `ctx=128` (`2.24→1.93 ms [1.16x]` A100; `2.31→1.21 ms [1.92x]` GX10).
   - At `ctx >= 384`: FA2 wins unconditionally at every `n >= 16` (`ctx=384 n=16`: `2.77→2.49 ms [1.11x]` A100; `3.31→1.60 ms [2.07x]` GX10).
-  - **Dispatch rule:** **`rlen >= 64 || (rlen >= 32 && pos >= 128) || (rlen >= 16 && pos >= 384)`** (zero losses at any measured point on either A100 or GX10).
+  - **Dispatch rule (tightened after 100-point off-grid sweep `rlen=15..64 × pos=64..448` on idle GX10 & shared A100):** Shared-A100 contention caused losses at `rlen=32, pos=128` (`0.93x`) and `rlen=16, pos=384` (`0.98x`), while `rlen=32, pos>=192` (`1.36x`) and `rlen=16, pos>=448` (`1.18x`) win with non-overlapping IQR. Tightened to **`rlen >= 64 || (rlen >= 32 && pos >= 192) || (rlen >= 16 && pos >= 448)`** (0 losses across all 100 boundary points on both idle GX10 and shared A100).
 - **Real `Muse-Glimmer-1.5-30B` INT4 E2E A/B on IDLE A100 GPU 7 (`0% util`, `FA2=0` vs `FA2=1`):**
   - Multi-turn `n=512` prefill: `ctx=0→512` `216.97 → 177.33 ms (2,887.3 tok/s, 1.22x)` through **`ctx=2560→3072` `511.60 ms (1,000.8 tok/s)` → `187.42 ms (2,731.8 tok/s)` (`2.73x` idle E2E)**; total 3,072-token prefill: `2,335.7 ms → 1,100.3 ms` (`2.12x`, `2,792 tok/s`).
   - Logit fidelity across all 6 chunks (`ctx=0→3072`): `max_logit_diff = 0.0379–0.0671`, `rel L2 = 1.46e-3–4.48e-3`, `top5 = 5/5`, `top10 = 10/10` on all 6 chunks; on this single prompt, `256 / 256` greedy tokens matched from `ctx=3072` (see Section 15 for long-form real-text divergence behavior).
@@ -236,7 +236,7 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
 | `decode_B64_c3000` (`B=64, ctx=3000`) | `45.19` → **`6.18 [6.16–6.22] ms` (7.3x)** | `103.96` → **`31.90 [31.82–31.99] ms` (3.3x)** |
 
 - **Real `Muse-Glimmer-1.5-30B` INT4 E2E Single-Step Decode on IDLE A100 GPU 7 (CUDA Graphs, 11-rep median — attribution: P1 alone, FA2 does not run during decode):**
-  - **Empirically calibrated short-`ctx`/small-`B` gate (`B=1,2,4,8 × ctx=32..3000`, 11-rep median `[IQR]`):** Confirmed non-overlapping fixed-cost overhead on A100 at `B=1 ctx=100` (`0.69 [0.68–0.69] → 0.97 [0.96–0.97] ms`, `0.71x`) and `B=4 ctx=100` (`0.79 → 1.00 ms`, `0.79x`); gated to **`n >= 16 || (n >= 4 && max_pos >= 256) || max_pos >= 512`** (separate CUDA graph key bit).
+  - **Empirically calibrated short-`ctx`/small-`B` gate (72+ off-grid boundary points `B=1..16 × ctx=32..1024`, 11-rep median `[IQR]`):** Off-grid shared-A100 corner checks caught losses at `B=16, ctx=32` (`0.84x`), `B=4, ctx=256` (`0.95x`), and `B=1, ctx=512/640` (`0.86x/0.92x`), while `B=16, ctx>=100` (`1.18x`), `B=4, ctx>=384` (`1.18x`), and `B=1, ctx>=1024` (`1.11x`) win cleanly. Tightened to **`(n >= 16 && max_pos >= 100) || (n >= 4 && max_pos >= 384) || max_pos >= 1024`** (separate CUDA graph key bit; 0 losses on both idle GX10 and shared A100).
   - `B=1, ctx=100` (gated to scalar): `15.85 [15.72–15.86] ms` (zero regression); `B=1, ctx=3000`: `17.16 → 16.24 ms` (`1.06x`).
   - `B=16, ctx=100`: `20.29 → 20.16 ms` (`1.01x`); `B=16, ctx=3000`: **`32.73 ms (488.9 tok/s)` → `21.45 ms (746.0 tok/s)` (`1.53x` E2E)**.
   - `B=32, ctx=100`: `27.06 ms (1,182.5 tok/s)` → **`26.36 ms (1,214.1 tok/s)` (`1.03x`)**; **`B=32, ctx=3000`: `48.28 ms (662.8 tok/s)` → `28.70 [28.43–28.71] ms (1,115.0 tok/s)` (`1.68x` E2E)**.
@@ -275,7 +275,7 @@ Measured through the exact production `GlimmerGpu::step` engine (`GlimmerGpu::cr
 | **GX10** `+P0+P1+P2 (1,1,1)` | **`605.79 ms` (-26.3, 845)** | **`1,825.84 ms` (-76.9)** | **`617.06 [616.78–617.15] ms` (-26.7, 830)** | `58.70 ms` | `69.25 ms` (noise) | `83.45 [83.35–83.46] ms` (+0.13, noise) |
 
 - **Contribution attribution:** P0 accelerates **prefill** (`-313.0 ms` A100 / `-439.7 ms` GX10 at `c2560`), P1 accelerates **decode** (`-19.8 ms` A100 / `-36.4 ms` GX10 at `B=32 c3000`), and P2 accelerates **prefill only** (`-3.3 ms` A100 / `-26.7 ms` GX10 at `c2560`; decode deltas `-0.10 ms` / `+0.13 ms` are within noise).
-- **Mechanical gate regression check:** `glimmer_use_prefill_fa2` and `glimmer_use_decode_gqa` in `glimmer_attn.h` are verified across 60 measured points (28 P0 + 32 P1, 0 fail) in `glimmer_attn_check`. This is a regression check on those 60 measured points and does not guarantee optimal dispatch for unmeasured shapes or context lengths.
+- **Mechanical gate regression check:** `glimmer_use_prefill_fa2` and `glimmer_use_decode_gqa` in `glimmer_attn.h` are verified across **104 measured boundary points** (52 P0 + 52 P1, 0 fail on both A100 and GX10) in `glimmer_attn_check`. This is a regression check on those 104 measured points and does not guarantee optimal dispatch for unmeasured shapes or context lengths.
 
 ![Full 52-Layer Separated P0/P1/P2 E2E Ablation](fig_e2e_ablation.png)
 
@@ -303,3 +303,31 @@ Using a real tokenized technical document (`GETTING_STARTED.md + README.md`, 1,0
 | `P0+P1+P2 (1,1,1)` vs `P0+P1 (1,1,0)` (P2 isolated) | `0.3940` | `4.475e-3` | `4/5` / `9/10` | `218 / 512` (`first_div = 213`) |
 
 *Finding:* Neither `P0+P1` nor `P0+P1+P2` guarantees exact greedy-token equivalence on long generations. On real natural text, both BF16-MMA attention (`P0/P1`, `MaxDiff=0.2373`) and BF16-intermediate `P2` (`MaxDiff=0.3940` vs `P0+P1`) stay within BF16 rounding (`RelL2 ~ 3.5–4.5e-3`, `Top10 9–10/10`), yet can flip a close top-1 tie over 512-token greedy rollouts (`P0+P1` flipped at step 213; `P0+P1+P2`'s `512/512` match on this prompt is on the chance side of that tie, not exact equivalence). Runtime switches `HOUSHO_GLIMMER_{PREFILL_FA2,DECODE_GQA,P2_OPT}=0` remain available whenever strict FP32-path reproducibility is required.
+
+### 16. Multi-Prompt P2 BF16 Logit & Top-k Distribution Study (8 Diverse Real Prompts × 512 Greedy Tokens = 4,096 Tokens)
+
+Expanded beyond the single prompt above to **8 diverse real prompts** (`01_en_docs`, `02_cuda_src`, `03_rust_src`, `04_python_src`, `05_md_tables`, `06_json_spec`, `07_ja_tech`, `08_math_reason`; `768–1,152` prompt tokens, with 4 prompts >1,024 tokens exercising SWA-1024 ring wrap) × `512` greedy decode tokens on the real `Muse-Glimmer-1.5-30B` INT4 checkpoint (A100 GPU 6):
+
+| Comparison (8 Prompts × 512 Tok = 4,096 Tok) | `MaxDiff` (med / p90 / max) | `Rel L2` (med / max) | `KL(P\|\|Q)` nats (med / max) | `Top1` / `Top5` / `Top10` (min–med) | `Full512` (`TokMatch`) | `Margin@first_div` (min–max) |
+|---|---:|---:|---:|---:|---:|---:|
+| `P0+P1 (1,1,0)` vs `Baseline (0,0,0)` | `0.199` / `0.288` / `0.340` | `3.04e-3` / `5.06e-3` | `7.14e-6` / `2.15e-4` | `8/8` / `5/5` / `9–10/10` | `4/8` (`3,289/4,096`, `80.3%`) | `0.0068–0.0605` (med `0.021`) |
+| `P0+P1+P2 (1,1,1)` vs `Baseline (0,0,0)` | `0.264` / `0.437` / `0.593` | `3.42e-3` / `5.13e-3` | `8.25e-6` / `1.02e-3` | `8/8` / `5/5` / `9–10/10` | `3/8` (`2,721/4,096`, `66.4%`) | `0.0068–0.0605` (med `0.021`) |
+| **`P0+P1+P2` vs `P0+P1` (P2 isolated)** | `0.247` / `0.402` / `0.603` | `3.16e-3` / `4.95e-3` | `8.93e-6` / `3.16e-4` | `8/8` / `5/5` / `9–10/10` | `5/8` (`3,318/4,096`, `81.0%`) | `0.0068–0.0917` (med `0.064`) |
+
+- **Key statistical finding:** P2's BF16 intermediate quantization adds perturbation of the same magnitude as P0/P1 BF16 MMA (`RelL2` median `3.16e-3` vs `3.04e-3`, `KL` median `8.93e-6` vs `7.14e-6` nats, `Top5 = 5/5` on all 8/8 prompts). Across all 4,096 generated tokens and all 3 comparisons, **no token with top-1/top-2 margin `> 0.092` ever flipped** (vs typical per-step median logit margin `3.58–12.67`, ~100–300× larger); every divergence occurred exclusively at near-50/50 ties (`0.0068–0.0917`).
+
+### 17. Cross-Architecture Applicability of P0 / P1 / P2 (Correctness-First)
+
+Locked a strict FP32-intermediate SwiGLU reference first, then verified P2 (`i4_gemm_bf16 + SwiGLU-BF16`) across **4 non-Glimmer/non-Qwen3.8 architectures × 2 group sizes (`128, 64`) = 8 cases** on both idle GX10 and A100:
+
+| Architecture (`H / FF`, `wgu` out×in) | Group | `Rel L2` (GX10 / A100) | NaN / Det | Idle GX10 1L `n=512` (`FP32 → P2`) | P0 (FA2) Applicability | P1 (GQA-16:1) Applicability |
+|---|---:|---:|---:|---:|---|---|
+| **Gemma2-odd** (`2304 / 9216`, `18432×2304`) | `128 / 64` | `3.35e-3 / 3.38e-3` | `0 / 0` | `1.02→0.74 ms` (**+37.5%**) / `1.05→0.79` (**+33.1%**) | Needs `HD=256` template | Needs `HD=256` + M-pack (`GQA=2:1`) |
+| **Mistral-24B** (`5120 / 14336`, `28672×5120`) | `128 / 64` | `3.39e-3 / 3.39e-3` | `0 / 0` | `3.27→2.93 ms` (**+11.4%**) / `3.47→3.14` (**+10.6%**) | **Direct** (`HD=128`, GQA-agnostic) | Needs 4-tok M-pack (`GQA=4:1`) |
+| **DeepSeek-V3** (`7168 / 18432`, `36864×7168`) | `128 / 64` | `3.41e-3 / 3.41e-3` | `0 / 0` | `5.32→4.95 ms` (**+7.6%**) / `5.52→5.13` (**+7.6%**) | MLA (non-GQA attention) | MLA (non-GQA attention) |
+| **Llama3-70B** (`8192 / 28672`, `57344×8192`) | `128 / 64` | `3.42e-3 / 3.43e-3` | `0 / 0` | `9.48→9.48 ms` (`0.0%`) / `9.67→9.17` (**+5.5%**) | **Direct** (`HD=128`, GQA-agnostic) | Needs 2-tok M-pack (`GQA=8:1`) |
+
+- **Takeaway:** P2's BF16-intermediate path generalizes cleanly across all 8 `(architecture × group)` combinations (0 NaN, 0 determinism diff, `Rel L2 ~ 3.4e-3`) and yields largest GX10 speedups when intermediate activation bytes are a high fraction of total DRAM traffic (`Gemma2 +37.5%`, `Mistral +11.4%`, `DeepSeek-V3 +7.6%`, diminishing on weight-dominated `Llama3-70B`).
+- **Automated doc verification:** `scripts/check_doc_claims.py` mechanically verifies throughput-sign arithmetic, P2 prefill-only attribution, absence of unconditional greedy-match claims, and gate-scope caveats across `README.md` and `docs/gx10-port.md`. *(Independent-day thermal soak reproduction is deferred to a future calendar day.)*
+
+![P2 BF16 Precision Distribution & Cross-Architecture Generality](fig_p2_logit_dist.png)

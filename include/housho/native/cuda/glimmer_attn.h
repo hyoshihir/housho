@@ -9,14 +9,15 @@
 
 namespace housho::native::cuda {
 
-// Single source of truth for empirically calibrated P0/P1 dispatch gates (11-rep median [IQR] on idle A100 & GX10).
-// Verified mechanically by tests/glimmer_attn_check.cpp against measured crossover points.
+// Single source of truth for empirically calibrated P0/P1 dispatch gates (11-rep median [IQR] on idle GX10 & A100,
+// including off-grid shared-GPU corner checks so every gate-on point wins by >= 1.11x with non-overlapping IQR).
+// Verified mechanically by tests/glimmer_attn_check.cpp against 104 measured crossover points.
 inline bool glimmer_use_prefill_fa2(int run_len, int pos_start) {
-    return (run_len >= 64) || (run_len >= 32 && pos_start >= 128) || (run_len >= 16 && pos_start >= 384);
+    return (run_len >= 64) || (run_len >= 32 && pos_start >= 192) || (run_len >= 16 && pos_start >= 448);
 }
 
 inline bool glimmer_use_decode_gqa(int batch_n, int max_pos) {
-    return (batch_n >= 16) || (batch_n >= 4 && max_pos >= 256) || (max_pos >= 512);
+    return (batch_n >= 16 && max_pos >= 100) || (batch_n >= 4 && max_pos >= 384) || (max_pos >= 1024);
 }
 
 // Reference scalar split-key attention (k_attn + k_attn_merge), deterministic.

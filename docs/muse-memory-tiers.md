@@ -289,14 +289,15 @@ number on a non-filler line that also says threshold / T= / correct) and attribu
    layouts hybrid and external in the working tree (they write their lines whatever the other options are;
    nothing else changes; no frozen binary contains the fix yet).
 2. **The lab punished a finish call without values** (above). C's "0 of 6 correct first answers, 5 unfinished" is
-   mostly this: 5 of 6 C sessions spent their first attempt on a bare finish, 4 never gave values in a served call.
+   mostly this: 5 of 6 C sessions spent their first attempt on a bare finish and never gave values in a served call (one of
+   them wrote a finish with values that the environment did not serve; it is counted among the answers of 9.3).
    **C's pilot result is therefore not evidence about retrieval, and it is withdrawn as a statement to set beside
    the real-agent external run** (`3zzj3`, which had its log and failed on its own record).
 
 ### 9.3 Where the values were (3 values x 6 main sessions = 18 per layout; MEASURED from records)
 
 In every session at least one compaction lies between each planting and the need (18 of 18 in all layouts), and
-24-38 turns / 14,700-63,800 characters of records.
+17-38 turns / 14,700-63,800 characters of records.
 
 | at the NEED | A | B | C | D 1,024 | D 2,048 | D 4,096 |
 |---|---:|---:|---:|---:|---:|---:|

@@ -685,3 +685,55 @@ illustration only (their registered reading stays the one of 12.1): PRIMARY equa
 slot and no intervention result had been read):** the contamination readings stay as registered above - PRIMARY
 does not count a model-originated echo (it is not a leak from the environment or the scoring side), SECONDARY
 counts it and is shown beside.
+
+### 13.4 Result (slots `3zzn1`-`3zzn5`, 2026-12-30 04:35-05:58 JST; MEASURED, development, made-up lab sessions)
+
+One frozen binary (`bin_serve22`, sha256 `5d8333d4...`, checked in every slot), options in force read back from
+the session records (C none; value `pin_fetched` 2,048; format `pin_match`; both; B `append`, none). 0 error
+lines in every server log. Thermal: `3zzn1` (plain C) started at 36 C, the other four cooled to 68 C; all ended
+under sustained load at 83-84 C - this bears on times only, not on the counts. Rebuild check: logged sizes at
+189 of 190 compactions for the stable part, 190 of 190 for state and digest (the one difference is not examined yet).
+All 18 values per arm were absent at the need and all were fetched, so conditional = unconditional.
+
+| arm | correct of 18 | sessions with all three correct | wrong: no value / stale / confusion / other | sessions never giving values | compactions (6 sessions) | turns | generated tokens | rows evaluated again | memory-tool calls | fetched tokens per correct value |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| C | 6 | 2 of 6 | 12 / 0 / 0 / 0 | 4 | 47 | 466 | 72,046 | 52,007 | 808 | 51,063 |
+| C + value pin | **18** | 6 of 6 | 0 / 0 / 0 / 0 | 0 | 14 | 258 | 22,441 | 19,455 | 98 | 2,719 |
+| C + format pin | 3 | 1 of 6 | 15 / 0 / 0 / 0 | 5 | 56 | 493 | 86,434 | 65,739 | 981 | 122,808 |
+| C + both | 12 | 4 of 6 | 6 / 0 / 0 / 0 | 2 | 33 | 349 | 49,991 | 69,770 | 453 | 13,929 |
+| B (reference) | 12 | 4 of 6 | 6 / 0 / 0 / 0 | 2 | 40 | 397 | 56,346 | 84,526 | 425 | 19,698 |
+
+Survival (as 11.4), values in the context just after the first compaction that followed their fetch: C 0 of 18,
+C + format 0 of 18, C + value 13 of 16, C + both 13 of 16, B 7 of 18. Lost without a compaction in between: 0.
+Every wrong value is again a whole session that ran to the 90-turn limit without giving values.
+
+**Cost of the pins** (runtime-kept characters per compaction, all 8 sessions of the slot; context tokens after a
+compaction, mean; prompt tokens evaluated per generated token, whole slot): C 0 / 3,051 / 5.04; value 3,166 (max
+6,437) / 3,981 / 5.79; format 222 (max 257) / 3,125 / 5.09; both 5,135 (max 6,934) / 4,910 / 5.09; B 0 / 4,567 /
+5.74. The value pin holds about 1,000 tokens on average (bound 2,048) and the format pin about 75.
+
+**Contamination readings.** PRIMARY (echoes not counted): no session invalid in any arm; equals as run.
+SECONDARY (echoes counted): one B session invalid (seed 14, the model's own word `decoy` quoted back by
+`mem_search`; it had no correct value): B 12 of 15 = 80.0 %, flagged as a denominator other than 18; the other
+arms unchanged. Strict: 6 of 8 sessions per arm hit the search header.
+
+**Verdicts, by the thresholds of 13.3 only** (4 values = 22.2 pp; 3 values = 16.7 pp; counts authoritative):
+
+* Plain C (6) is 6 values below B (12): there IS a deficit to recover; the run is informative.
+* **C + both: RECOVERED** - gain 6 values (>= 4) over C, 0 values from B. Secondary reading: 66.7 % against C
+  33.3 % (+33.3 pp) and B 80.0 % (13.3 pp, within 16.7): RECOVERED. Same in both readings.
+* **C + format pin: NOT RECOVERED** - 3 values BELOW plain C. Same in both readings.
+* **C + value pin:** gain 12 values over C (condition (i) met). Condition (ii) as written is "within 3 values of
+  the B reference": the arm is 6 values ABOVE B (secondary: 20.0 pp above). The registered text did not say
+  whether exceeding the reference counts as "within". Read one-sidedly (not more than 3 below B): RECOVERED;
+  read two-sidedly by the letter: PARTIAL. **Not decided here - reported as depending on that reading of the
+  registered wording.**
+* **Value-pin effect: STATED** - both contrasts are at least 4 values: C+value - C = +12, C+both - C+format = +9.
+* **Format-pin effect: NOT SEPARATED** - C+format - C = -3 (3 values or fewer is never a difference),
+  C+both - C+value = -6. On record without a verdict: both contrasts are negative.
+
+What this supports: in this lab, the remedy for the external layout's loss is the retention of fetched results
+across a compaction (hypothesis (i)); keeping the finish format alone did not help (hypothesis that format alone
+suffices: not supported). What it does not support: any statement on real tasks; any effect below 4 values (six
+sessions per arm); a harmful effect of the format pin (not separated). Outcomes are bimodal per session (done in
+40-59 turns with 2-3 compactions, or 90 turns with 8-13), so each arm's count moves in steps of 3.

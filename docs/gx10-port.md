@@ -206,10 +206,39 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
 | `prefill_n128_c2560` (`ctx 2560→2688`) | `79.5` → **`6.44 [6.40–6.44] ms` (12.3x)** | `110.8` → **`5.61 [5.53–5.62] ms` (19.7x)** |
 | `prefill_n64_c2560` (`ctx 2560→2624`) | `40.5` → **`6.34 [6.30–6.35] ms` (6.4x)** | `55.4` → **`3.99 [3.98–3.99] ms` (13.9x)** |
 
-- **Real `Muse-Glimmer-1.5-30B` INT4 E2E A/B (`FA2=0` vs `FA2=1`, A100 GPU 6 shared):**
-  - **14/14 greedy `argmax` match** across 6 consecutive 512-token chunks (`ctx 0→3072`), single-turn `n=64..256`, and decode `B=1, 16, 32` (zero decode regression).
-  - Multi-turn `n=512` E2E prefill (`ctx=2560→3072`): **`621.39 ms (824.0 tok/s)` → `221.83 ms (2,308.0 tok/s)` (`2.80x` E2E)**; total 3,072-token prefill: `2,831.6 ms → 1,308.2 ms` (`2.16x`, sustaining `>2,300 tok/s` flat across context).
+- **Empirically calibrated small-`n` crossover (`n=16..64`, `ctx=0..2560`, 11-rep median on idle A100 GPU 7 & idle GX10):**
+  - At `ctx=0`: scalar beats FA2 for `n=16..48` on A100 (`0.69→1.60 ms` at `n=16`, `1.40→1.64 ms` at `n=48`) and `n=16..32` on GX10 (`0.58→0.99 ms` at `n=16`); FA2 wins from `n=64` (`1.82→1.65 ms` A100, `1.63→1.06 ms` GX10).
+  - At `ctx=64`: scalar beats FA2 for `n=16..32` on A100 (`1.09→1.76`, `1.61→1.76 ms`); FA2 wins from `n=48` (`2.26→1.80 ms`).
+  - At `ctx >= 512`: FA2 wins at every `n >= 16` (`ctx=512 n=16`: `3.46→2.81 ms` A100 / `4.19→1.73 ms` GX10; `ctx=2560 n=16`: `12.01→6.71 ms` A100 / `16.25→4.16 ms` GX10).
+  - **Dispatch rule:** `rlen >= 64 || (rlen >= 16 && pos >= 128)` (zero slowdown in small-`ctx`/small-`n` regimes).
+- **Real `Muse-Glimmer-1.5-30B` INT4 E2E A/B on IDLE A100 GPU 7 (`0% util`, `FA2=0` vs `FA2=1`):**
+  - Multi-turn `n=512` prefill: `ctx=0→512` `216.97 → 177.33 ms (2,887.3 tok/s, 1.22x)` through **`ctx=2560→3072` `511.60 ms (1,000.8 tok/s)` → `187.42 ms (2,731.8 tok/s)` (`2.73x` idle E2E)**; total 3,072-token prefill: `2,335.7 ms → 1,100.3 ms` (`2.12x`, `2,792 tok/s`).
+  - Logit fidelity across all 6 chunks (`ctx=0→3072`): `max_logit_diff = 0.0379–0.0671`, `rel L2 = 1.46e-3–4.48e-3`, **`top5 = 5/5`, `top10 = 10/10` on all 6 chunks**, and **`256 / 256` autoregressive greedy tokens match identically (`first_div = -1`)** from `ctx=3072`.
 
 ![P0 Prefill FlashAttention-2 52-Layer Speedup](fig_p0_fa2_prefill.png)
 
-![Real 30B E2E Multi-Turn Prefill Curve](fig_p0_e2e_prefill_curve.png)
+![Real 30B Idle A100 E2E Multi-Turn Prefill Curve](fig_p0_e2e_prefill_curve.png)
+
+### 11. P1: Tensor Core GQA 16:1 KV-Shared Decode Attention (`HOUSHO_GLIMMER_DECODE_GQA`, default `1`)
+
+- **Kernel design (`k_attn_decode_gqa<FULL>` in `src/native/cuda/glimmer_gpu.cu`):**
+  - Exploits Glimmer's exact `NH/NKV = 16` GQA group size matching `mma.m16n8k16`'s `M=16` dimension: 1 CTA (`4 warps = 128 threads`, `36 KiB` XOR-swizzled SMEM, `0 B` register spills, `161 regs/thread`) holds `Q[16][128]` permanently in registers, cooperatively streams `BN=64` KV vectors once via `cp.async` (16× less KV DRAM traffic), computes `Q@K^T` and `P@V` on Tensor Cores (16 keys/warp), reduces the 4 warps in-place reusing `sK`/`sV`, and reuses `k_attn_merge` for deterministic split-K reduction (100% CUDA-graph safe).
+- **Correctness locked separately for Full-Attention (13L) & SWA-1024 (39L) in `tests/glimmer_attn_check.cpp`:**
+  - All **16 decode boundary cases** (`B=1..64`, `ctx=0..3000`, `ctx=31/32`, exact SWA `1023→1024`, ring-buffer wrap `1535→1536`, heterogeneous per-sequence positions `0..2999` in one batch) pass on **both A100 and GX10**: `0` NaN/Inf, `0` determinism mismatches, worst `rel L2 = 2.759e-3` (FULL) / `2.739e-3` (SWA).
+
+| Decode Regime (11-rep Median `[IQR]`, idle 0% GPUs) | A100 GPU 7 (`sm_80`) 52L Scalar → **P1 GQA** | GX10 / GB10 (`sm_121`) 52L Scalar → **P1 GQA** |
+|---|---:|---:|
+| `decode_B1_c3000` (`B=1, ctx=3000`) | `1.78` → **`1.13 [1.13–1.14] ms` (1.6x)** | `1.91` → **`0.64 [0.64–0.64] ms` (3.0x)** |
+| `decode_B16_c100` (`B=16, ctx=100`) | `1.29` → **`1.06 [1.06–1.08] ms` (1.2x)** | `1.30` → **`0.82 [0.80–0.82] ms` (1.6x)** |
+| `decode_B16_c3000` (`B=16, ctx=3000`) | `14.10` → **`1.92 [1.86–1.92] ms` (7.4x)** | `23.01` → **`4.34 [4.30–4.39] ms` (5.3x)** |
+| `decode_B32_c100` (`B=32, ctx=100`) | `1.85` → **`1.06 [1.05–1.06] ms` (1.7x)** | `2.02` → **`0.86 [0.82–0.86] ms` (2.4x)** |
+| **`decode_B32_c3000` (`B=32, ctx=3000`)** | `23.68` → **`3.05 [3.05–3.10] ms` (7.8x)** | `48.58` → **`14.48 [14.43–14.54] ms` (3.4x)** |
+| `decode_B64_c3000` (`B=64, ctx=3000`) | `45.19` → **`6.18 [6.16–6.22] ms` (7.3x)** | `103.96` → **`31.90 [31.82–31.99] ms` (3.3x)** |
+
+- **Real `Muse-Glimmer-1.5-30B` INT4 E2E Decode on IDLE A100 GPU 7 (CUDA Graphs, 11-rep median, P0+P1 vs Scalar Baseline):**
+  - `B=1, ctx=100`: `15.73 → 16.00 ms` (`0.98x`, `-0.27 ms` noise); `B=1, ctx=3000`: `17.16 → 16.24 ms` (`1.06x`).
+  - `B=16, ctx=100`: `20.29 → 20.16 ms` (`1.01x`); `B=16, ctx=3000`: **`32.73 ms (488.9 tok/s)` → `21.45 ms (746.0 tok/s)` (`1.53x` E2E)**.
+  - `B=32, ctx=100`: `27.06 ms (1,182.5 tok/s)` → **`26.36 ms (1,214.1 tok/s)` (`1.03x`)**; **`B=32, ctx=3000`: `48.28 ms (662.8 tok/s)` → `28.70 [28.43–28.71] ms (1,115.0 tok/s)` (`1.68x` E2E)**.
+  - Combined **P0+P1** accuracy: **`256 / 256` autoregressive greedy match (`first_div = -1`)** from `ctx=3072..3327`, `ctx=3072` `max_logit_diff = 0.0642`, `top5=5/5, top10=10/10`, `B=32 ctx=3000` `argmax` exact match.
+
+![P1 Decode GQA 16:1 KV-Shared Tensor Core Speedup](fig_p1_decode_gqa.png)

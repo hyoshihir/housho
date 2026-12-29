@@ -542,6 +542,274 @@ k_attn_prefill_fa2(const float * __restrict__ q, const float * __restrict__ qkvg
     }
 }
 
+// ---- P1: Tensor Core GQA 16:1 KV-Shared Decode Attention (Full-Attention & SWA-1024) --------------------------
+// Glimmer has NH=32, NKV=2 -> exactly 16 query heads per KV head, matching mma.m16n8k16's M=16 tile!
+// One CTA per (item, kv_head, split_s) with 4 warps (128 threads) holds Q[16][128] permanently in registers,
+// streams BN=64 KV pairs via 128-bit cp.async into 36 KiB XOR-swizzled SMEM (overlapping sV with Q@K^T), and
+// splits the 64 keys across the 4 warps (16 keys/warp) using Tensor Core mma.m16n8k16 for both Q@K^T and P@V.
+
+constexpr int DEC_BN = 64;
+
+template <bool FULL>
+__global__ void __launch_bounds__(128)
+k_attn_decode_gqa(const float * __restrict__ q, const int * __restrict__ d_pos, const int * __restrict__ d_seq,
+                  const bf16 * __restrict__ kc, const bf16 * __restrict__ vc,
+                  int slots, float * __restrict__ pacc, float * __restrict__ pml) {
+    __shared__ __align__(16) bf16 sK[DEC_BN * HD];        // 16 KiB (reused for 4-warp O reduction)
+    __shared__ __align__(16) bf16 sV[DEC_BN * HD];        // 16 KiB (contiguous with sK -> 32 KiB = 4*16*128 float)
+    __shared__ __align__(16) bf16 sQ[16 * HD];            //  4 KiB (reused for 4-warp (m,l) reduction)
+
+    const int tid = threadIdx.x;
+    const int warp = tid >> 5;         // 0..3
+    const int lane = tid & 31;         // 0..31
+    const int g = lane >> 2;           // 0..7
+    const int t = lane & 3;            // 0..3
+    const int item = blockIdx.x;
+    const int kvh = blockIdx.y;        // 0..1
+    const int sp = blockIdx.z;         // 0..S-1
+    const int S = gridDim.z;
+    const int head0 = kvh * 16;
+
+    const int p = d_pos[item];
+    const int s = d_seq[item];
+    const int j0 = FULL ? 0 : (p - C::window + 1 > 0 ? p - C::window + 1 : 0);
+    const int total_keys = p - j0 + 1;
+    const int chunk = (total_keys + S - 1) / S;
+    const int k_start = j0 + sp * chunk;
+    const int k_end = (k_start + chunk < p + 1) ? (k_start + chunk) : (p + 1);
+
+    if (k_start >= k_end) {
+#pragma unroll
+        for (int qh = 0; qh < 16; ++qh) {
+            const size_t at = ((size_t) item * NH + head0 + qh) * S + sp;
+            pacc[at * HD + tid] = 0.f;
+            if (tid == 0) pml[at * 2] = -INFINITY, pml[at * 2 + 1] = 0.f;
+        }
+        return;
+    }
+
+    // 1) Stage Q[16][128] (all 16 Q-heads sharing kvh) FP32 -> BF16 into XOR-swizzled sQ (256 chunks / 128 threads = 2 each)
+#pragma unroll
+    for (int idx = tid; idx < 16 * 16; idx += 128) {
+        const int r = idx >> 4, c8 = idx & 15;
+        const int c_swiz = c8 ^ (r & 7);
+        const float * qp = q + (size_t) item * QD + (head0 + r) * HD + c8 * 8;
+        const float4 f0 = ((const float4 *) qp)[0];
+        const float4 f1 = ((const float4 *) qp)[1];
+        const __nv_bfloat162 b0 = __floats2bfloat162_rn(f0.x, f0.y);
+        const __nv_bfloat162 b1 = __floats2bfloat162_rn(f0.z, f0.w);
+        const __nv_bfloat162 b2 = __floats2bfloat162_rn(f1.x, f1.y);
+        const __nv_bfloat162 b3 = __floats2bfloat162_rn(f1.z, f1.w);
+        ((uint4 *) sQ)[r * 16 + c_swiz] = make_uint4(*(const uint32_t *) &b0, *(const uint32_t *) &b1,
+                                                     *(const uint32_t *) &b2, *(const uint32_t *) &b3);
+    }
+    __syncthreads();
+
+    // Load Q[16][128] permanently into registers (32 regs/thread) so sQ is never read again inside the KV loop!
+    uint32_t qf[8][4];
+    const int q_ld_row = lane & 15;
+    const int q_ld_swiz = q_ld_row & 7;
+    const int q_ld_c_bit = lane >> 4;
+#pragma unroll
+    for (int kd = 0; kd < 8; ++kd) {
+        const int qc8 = (kd * 2 + q_ld_c_bit) ^ q_ld_swiz;
+        fa_ldmatrix_x4(qf[kd][0], qf[kd][1], qf[kd][2], qf[kd][3], sQ + (q_ld_row * 16 + qc8) * 8);
+    }
+
+    const float scale = rsqrtf((float) HD);
+    const int k_ld_row = warp * 16 + ((lane >> 4) * 8) + (lane & 7);
+    const int k_ld_swiz = k_ld_row & 7;
+    const int k_ld_c_bit = (lane >> 3) & 1;
+    const int v_ld_row = warp * 16 + (lane & 15);
+    const int v_ld_swiz = v_ld_row & 7;
+    const int v_ld_c_bit = lane >> 4;
+
+    float m0 = -INFINITY, m1 = -INFINITY;
+    float l0 = 0.f, l1 = 0.f;
+    float O[16][4];
+#pragma unroll
+    for (int dt = 0; dt < 16; ++dt) O[dt][0] = O[dt][1] = O[dt][2] = O[dt][3] = 0.f;
+
+    const size_t seq_kv_base = (size_t) s * slots * KD + kvh * HD;
+    int slot0 = FULL ? k_start : (k_start % slots);
+
+    for (int k0 = k_start; k0 < k_end; k0 += DEC_BN) {
+        // Async-copy sK[64][128]
+#pragma unroll
+        for (int idx = tid; idx < DEC_BN * 16; idx += 128) {
+            const int r = idx >> 4, c8 = idx & 15;
+            const int c_swiz = c8 ^ (r & 7);
+            const int j = k0 + r;
+            if (j < k_end) {
+                int slot = FULL ? j : (slot0 + r);
+                if (!FULL && slot >= slots) slot -= slots;
+                fa_cp_async16(sK + (r * 16 + c_swiz) * 8, kc + seq_kv_base + (size_t) slot * KD + c8 * 8);
+            } else {
+                ((uint4 *) sK)[r * 16 + c_swiz] = make_uint4(0, 0, 0, 0);
+            }
+        }
+        fa_cp_commit();
+
+        // Async-copy sV[64][128] (overlapped with Q @ K^T!)
+#pragma unroll
+        for (int idx = tid; idx < DEC_BN * 16; idx += 128) {
+            const int r = idx >> 4, c8 = idx & 15;
+            const int c_swiz = c8 ^ (r & 7);
+            const int j = k0 + r;
+            if (j < k_end) {
+                int slot = FULL ? j : (slot0 + r);
+                if (!FULL && slot >= slots) slot -= slots;
+                fa_cp_async16(sV + (r * 16 + c_swiz) * 8, vc + seq_kv_base + (size_t) slot * KD + c8 * 8);
+            } else {
+                ((uint4 *) sV)[r * 16 + c_swiz] = make_uint4(0, 0, 0, 0);
+            }
+        }
+        fa_cp_commit();
+        if (!FULL) {
+            slot0 += DEC_BN;
+            if (slot0 >= slots) slot0 -= slots;
+        }
+
+        fa_cp_wait<1>();
+        __syncthreads();
+
+        const int wk0 = k0 + warp * 16;
+        uint32_t pa0 = 0, pa1 = 0, pa2 = 0, pa3 = 0;
+        if (wk0 < k_end) {
+            // GEMM-1: S[16][16] = Q[16][128] @ K[warp*16..+15][128]^T
+            float S0[4] = {0.f, 0.f, 0.f, 0.f};
+            float S1[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+            for (int kd = 0; kd < 8; ++kd) {
+                const int kc8 = (kd * 2 + k_ld_c_bit) ^ k_ld_swiz;
+                uint32_t b00, b01, b10, b11;
+                fa_ldmatrix_x4(b00, b01, b10, b11, sK + (k_ld_row * 16 + kc8) * 8);
+                fa_mma16816(S0, qf[kd][0], qf[kd][1], qf[kd][2], qf[kd][3], b00, b01);
+                fa_mma16816(S1, qf[kd][0], qf[kd][1], qf[kd][2], qf[kd][3], b10, b11);
+            }
+            if (wk0 + 16 <= k_end) {
+                S0[0] *= scale; S0[1] *= scale; S0[2] *= scale; S0[3] *= scale;
+                S1[0] *= scale; S1[1] *= scale; S1[2] *= scale; S1[3] *= scale;
+            } else {
+                const int c0 = wk0 + 2 * t, c1 = c0 + 1, c2 = c0 + 8, c3 = c2 + 1;
+                S0[0] = c0 < k_end ? S0[0] * scale : -INFINITY;
+                S0[1] = c1 < k_end ? S0[1] * scale : -INFINITY;
+                S0[2] = c0 < k_end ? S0[2] * scale : -INFINITY;
+                S0[3] = c1 < k_end ? S0[3] * scale : -INFINITY;
+                S1[0] = c2 < k_end ? S1[0] * scale : -INFINITY;
+                S1[1] = c3 < k_end ? S1[1] * scale : -INFINITY;
+                S1[2] = c2 < k_end ? S1[2] * scale : -INFINITY;
+                S1[3] = c3 < k_end ? S1[3] * scale : -INFINITY;
+            }
+            float tm0 = fmaxf(fmaxf(S0[0], S0[1]), fmaxf(S1[0], S1[1]));
+            float tm1 = fmaxf(fmaxf(S0[2], S0[3]), fmaxf(S1[2], S1[3]));
+            tm0 = fmaxf(tm0, __shfl_xor_sync(0xffffffffu, tm0, 1));
+            tm0 = fmaxf(tm0, __shfl_xor_sync(0xffffffffu, tm0, 2));
+            tm1 = fmaxf(tm1, __shfl_xor_sync(0xffffffffu, tm1, 1));
+            tm1 = fmaxf(tm1, __shfl_xor_sync(0xffffffffu, tm1, 2));
+
+            const float mn0 = fmaxf(m0, tm0);
+            const float mn1 = fmaxf(m1, tm1);
+            const float a0_sc = (m0 == -INFINITY) ? 0.f : __expf(m0 - mn0);
+            const float a1_sc = (m1 == -INFINITY) ? 0.f : __expf(m1 - mn1);
+            l0 *= a0_sc;
+            l1 *= a1_sc;
+#pragma unroll
+            for (int dt = 0; dt < 16; ++dt) {
+                O[dt][0] *= a0_sc; O[dt][1] *= a0_sc;
+                O[dt][2] *= a1_sc; O[dt][3] *= a1_sc;
+            }
+            const float p00 = (S0[0] == -INFINITY) ? 0.f : __expf(S0[0] - mn0);
+            const float p01 = (S0[1] == -INFINITY) ? 0.f : __expf(S0[1] - mn0);
+            const float p02 = (S0[2] == -INFINITY) ? 0.f : __expf(S0[2] - mn1);
+            const float p03 = (S0[3] == -INFINITY) ? 0.f : __expf(S0[3] - mn1);
+            const float p10 = (S1[0] == -INFINITY) ? 0.f : __expf(S1[0] - mn0);
+            const float p11 = (S1[1] == -INFINITY) ? 0.f : __expf(S1[1] - mn0);
+            const float p12 = (S1[2] == -INFINITY) ? 0.f : __expf(S1[2] - mn1);
+            const float p13 = (S1[3] == -INFINITY) ? 0.f : __expf(S1[3] - mn1);
+            float sum0 = p00 + p01 + p10 + p11;
+            float sum1 = p02 + p03 + p12 + p13;
+            sum0 += __shfl_xor_sync(0xffffffffu, sum0, 1);
+            sum0 += __shfl_xor_sync(0xffffffffu, sum0, 2);
+            sum1 += __shfl_xor_sync(0xffffffffu, sum1, 1);
+            sum1 += __shfl_xor_sync(0xffffffffu, sum1, 2);
+            l0 += sum0;
+            l1 += sum1;
+            m0 = mn0;
+            m1 = mn1;
+
+            const __nv_bfloat162 f0 = __floats2bfloat162_rn(p00, p01);
+            const __nv_bfloat162 f1 = __floats2bfloat162_rn(p02, p03);
+            const __nv_bfloat162 f2 = __floats2bfloat162_rn(p10, p11);
+            const __nv_bfloat162 f3 = __floats2bfloat162_rn(p12, p13);
+            pa0 = *(const uint32_t *) &f0;
+            pa1 = *(const uint32_t *) &f1;
+            pa2 = *(const uint32_t *) &f2;
+            pa3 = *(const uint32_t *) &f3;
+        }
+
+        fa_cp_wait<0>();
+        __syncthreads();
+
+        if (wk0 < k_end) {
+            // GEMM-2: O[16][128] += P[16][16] @ V[warp*16..+15][128]
+#pragma unroll
+            for (int dp = 0; dp < 8; ++dp) {
+                const int vc8 = (dp * 2 + v_ld_c_bit) ^ v_ld_swiz;
+                uint32_t vb00, vb01, vb10, vb11;
+                fa_ldmatrix_x4_trans(vb00, vb01, vb10, vb11, sV + (v_ld_row * 16 + vc8) * 8);
+                fa_mma16816(O[dp * 2],     pa0, pa1, pa2, pa3, vb00, vb01);
+                fa_mma16816(O[dp * 2 + 1], pa0, pa1, pa2, pa3, vb10, vb11);
+            }
+        }
+        __syncthreads();
+    }
+
+    // 4-warp reduction reusing sK (warps 0..1: 4096 floats), sV (warps 2..3: 4096 floats), and sQ (4*16*2 floats)
+    float * sO_w = (warp < 2 ? (float *) sK : (float *) sV) + (warp & 1) * (16 * HD);
+    float * sML = (float *) sQ;      // [4][16][2]
+    if (t == 0) {
+        sML[(warp * 16 + g) * 2] = m0;
+        sML[(warp * 16 + g) * 2 + 1] = l0;
+        sML[(warp * 16 + g + 8) * 2] = m1;
+        sML[(warp * 16 + g + 8) * 2 + 1] = l1;
+    }
+#pragma unroll
+    for (int dt = 0; dt < 16; ++dt) {
+        const int d0 = dt * 8 + 2 * t;
+        sO_w[g * HD + d0] = O[dt][0];
+        sO_w[g * HD + d0 + 1] = O[dt][1];
+        sO_w[(g + 8) * HD + d0] = O[dt][2];
+        sO_w[(g + 8) * HD + d0 + 1] = O[dt][3];
+    }
+    __syncthreads();
+
+    const float * sO0 = (const float *) sK;
+    const float * sO1 = (const float *) sV;
+    const int d = tid;  // 0..127
+#pragma unroll
+    for (int qh = 0; qh < 16; ++qh) {
+        const float mw0 = sML[(0 * 16 + qh) * 2], lw0 = sML[(0 * 16 + qh) * 2 + 1];
+        const float mw1 = sML[(1 * 16 + qh) * 2], lw1 = sML[(1 * 16 + qh) * 2 + 1];
+        const float mw2 = sML[(2 * 16 + qh) * 2], lw2 = sML[(2 * 16 + qh) * 2 + 1];
+        const float mw3 = sML[(3 * 16 + qh) * 2], lw3 = sML[(3 * 16 + qh) * 2 + 1];
+        const float M = fmaxf(fmaxf(mw0, mw1), fmaxf(mw2, mw3));
+        float L = 0.f, o = 0.f;
+        if (M != -INFINITY) {
+            const float e0 = mw0 == -INFINITY ? 0.f : __expf(mw0 - M);
+            const float e1 = mw1 == -INFINITY ? 0.f : __expf(mw1 - M);
+            const float e2 = mw2 == -INFINITY ? 0.f : __expf(mw2 - M);
+            const float e3 = mw3 == -INFINITY ? 0.f : __expf(mw3 - M);
+            L = lw0 * e0 + lw1 * e1 + lw2 * e2 + lw3 * e3;
+            o = sO0[(0 * 16 + qh) * HD + d] * e0 + sO0[(1 * 16 + qh) * HD + d] * e1
+              + sO1[(0 * 16 + qh) * HD + d] * e2 + sO1[(1 * 16 + qh) * HD + d] * e3;
+        }
+        const size_t at = ((size_t) item * NH + head0 + qh) * S + sp;
+        pacc[at * HD + d] = o;
+        if (d == 0) pml[at * 2] = M, pml[at * 2 + 1] = L;
+    }
+}
+
 // act = bf16( silu(gate) * up ); gu rows are [gate (FF) | up (FF)]
 __global__ void k_swiglu(const float * gu, bf16 * act, int n) {
     const size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
@@ -630,6 +898,20 @@ void glimmer_attn_prefill_fa2(const float * q, const float * qkvg, const int * d
     }
 }
 
+void glimmer_attn_decode_gqa(const float * q, const float * qkvg, const int * d_pos, const int * d_seq,
+                             const __nv_bfloat16 * kc, const __nv_bfloat16 * vc,
+                             int n, bool full, int slots, int split_s,
+                             float * pacc, float * pml, __nv_bfloat16 * out, cudaStream_t stream) {
+    if (n <= 0) return;
+    const dim3 grid(n, NKV, split_s);
+    if (full) {
+        k_attn_decode_gqa<true><<<grid, 128, 0, stream>>>(q, d_pos, d_seq, kc, vc, slots, pacc, pml);
+    } else {
+        k_attn_decode_gqa<false><<<grid, 128, 0, stream>>>(q, d_pos, d_seq, kc, vc, slots, pacc, pml);
+    }
+    k_attn_merge<<<dim3(n, NH), 128, 0, stream>>>(qkvg, pacc, pml, split_s, out);
+}
+
 // ---- engine ----------------------------------------------------------------------------------------------------
 
 struct GlimmerGpu::Impl {
@@ -638,6 +920,7 @@ struct GlimmerGpu::Impl {
     int num_sms = 108;
     int attn_split_override = 0;
     bool prefill_fa2 = true;
+    bool decode_gqa = true;
     int i4_dequant_threshold = I4_MAX_TOKENS;
     cublasHandle_t cublas = nullptr;
     cudaStream_t stream = nullptr;
@@ -772,6 +1055,7 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     m.num_sms = dev.num_sms;
     if (const char * e = getenv("HOUSHO_GLIMMER_ATTN_SPLIT")) m.attn_split_override = std::max(0, atoi(e));
     if (const char * e = getenv("HOUSHO_GLIMMER_PREFILL_FA2")) m.prefill_fa2 = (atoi(e) != 0);
+    if (const char * e = getenv("HOUSHO_GLIMMER_DECODE_GQA")) m.decode_gqa = (atoi(e) != 0);
     // Bandwidth-aware INT4 dequantization crossover (verified by 11-rep interleaved median+IQR sweep):
     // - GX10/GB10 (273 GB/s LPDDR5X): fused INT4 beats dequant+cuBLAS through n=512 (662 ms vs 719 ms).
     // - A100 (1935 GB/s HBM2e): with g128+ldmatrix.x4 (~40.0 ms/64 tok) vs coalesced dequant (~52.1 ms)+cuBLAS,
@@ -887,9 +1171,11 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
     m.n_wanted = nw;
     if (nw > 0) ck(cudaMemcpyAsync(m.d_rows, m.h_rows, (size_t) nw * 4, cudaMemcpyHostToDevice, m.stream), "copy");
 
-    // Partition items into maximal contiguous sequence runs (constant seq, pos increasing by +1) so prefill runs
-    // of >= 16 tokens use tiled Tensor Core FlashAttention-2 while decode batches keep the exact scalar/graph path.
-    struct SeqRun { int start; int len; };
+    // Partition items into maximal contiguous sequence runs (constant seq, pos increasing by +1).
+    // Empirically calibrated FA2 crossover (A100 & GX10 small-n sweep across ctx=0..2560):
+    // - rlen >= 64: FA2 wins at every ctx (including ctx=0: 1.10x A100, 1.53x GX10).
+    // - 16 <= rlen < 64: FA2 wins once ctx >= 128 (at ctx=0..64, fixed BM=64 tile overhead makes scalar/GQA faster).
+    struct SeqRun { int start; int len; bool use_fa2; };
     std::vector<SeqRun> runs;
     bool has_fa2_run = false;
     if (m.prefill_fa2 && n >= 16) {
@@ -898,11 +1184,27 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
             int re = rs + 1;
             while (re < n && items[re].seq == items[rs].seq && items[re].pos == items[re - 1].pos + 1) ++re;
             const int rlen = re - rs;
-            if (rlen >= 16) has_fa2_run = true;
-            runs.push_back({rs, rlen});
+            const bool run_fa2 = (rlen >= 64) || (rlen >= 16 && items[rs].pos >= 128);
+            if (run_fa2) has_fa2_run = true;
+            runs.push_back({rs, rlen, run_fa2});
             rs = re;
         }
     }
+
+    auto choose_split = [&](int count, bool gqa) -> int {
+        const int max_s = (int) (std::max<size_t>(4 * (size_t) m.opt.max_tokens, 128) / (size_t) std::max(1, count));
+        int s_pick;
+        if (m.attn_split_override > 0) {
+            s_pick = m.attn_split_override;
+        } else if (gqa) {
+            s_pick = m.num_sms <= 64 ? (count >= 32 ? 2 : count >= 16 ? 4 : count >= 4 ? 8 : 16)
+                                     : (count >= 32 ? 4 : count >= 16 ? 8 : count >= 4 ? 16 : 32);
+        } else {
+            s_pick = m.num_sms <= 64 ? (count >= 16 ? 2 : count >= 4 ? 4 : 8)
+                                     : (count >= 16 ? 4 : count >= 4 ? 8 : 16);
+        }
+        return std::max(1, std::min(s_pick, max_s));
+    };
 
     auto launch_all = [&]() {
     k_embed<<<n, 256, 0, m.stream>>>(m.emb, m.d_tok, m.x);
@@ -921,22 +1223,28 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
 
         m.gemm(y.wqkvg, m.hb, n, m.qkvg);
         k_qkprep<<<dim3(n, NH + 2 * NKV), HD, 0, m.stream>>>(m.qkvg, m.d_pos, m.d_seq, !full, full, slots, m.q, y.kc, y.vc);
-        const int S = m.attn_split_override > 0
-                          ? m.attn_split_override
-                          : (m.num_sms <= 64 ? (n >= 16 ? 2 : n >= 4 ? 4 : 8) : (n >= 16 ? 4 : n >= 4 ? 8 : 16));
         if (!has_fa2_run) {
-            glimmer_attn_scalar(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, n, full, slots, S, m.pacc, m.pml, m.attb, m.stream);
+            const int S = choose_split(n, m.decode_gqa);
+            if (m.decode_gqa) {
+                glimmer_attn_decode_gqa(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, n, full, slots, S, m.pacc, m.pml, m.attb, m.stream);
+            } else {
+                glimmer_attn_scalar(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, n, full, slots, S, m.pacc, m.pml, m.attb, m.stream);
+            }
         } else {
             for (const SeqRun & r : runs) {
-                if (r.len >= 16) {
+                if (r.use_fa2) {
                     glimmer_attn_prefill_fa2(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, r.start, r.len, full, slots, m.attb, m.stream);
                 } else {
-                    const int Sr = m.attn_split_override > 0
-                                       ? m.attn_split_override
-                                       : (m.num_sms <= 64 ? (r.len >= 4 ? 4 : 8) : (r.len >= 4 ? 8 : 16));
-                    glimmer_attn_scalar(m.q + (size_t) r.start * QD, m.qkvg + (size_t) r.start * QKVG,
-                                        m.d_pos + r.start, m.d_seq + r.start, y.kc, y.vc,
-                                        r.len, full, slots, Sr, m.pacc, m.pml, m.attb + (size_t) r.start * QD, m.stream);
+                    const int Sr = choose_split(r.len, m.decode_gqa);
+                    if (m.decode_gqa) {
+                        glimmer_attn_decode_gqa(m.q + (size_t) r.start * QD, m.qkvg + (size_t) r.start * QKVG,
+                                                m.d_pos + r.start, m.d_seq + r.start, y.kc, y.vc,
+                                                r.len, full, slots, Sr, m.pacc, m.pml, m.attb + (size_t) r.start * QD, m.stream);
+                    } else {
+                        glimmer_attn_scalar(m.q + (size_t) r.start * QD, m.qkvg + (size_t) r.start * QKVG,
+                                            m.d_pos + r.start, m.d_seq + r.start, y.kc, y.vc,
+                                            r.len, full, slots, Sr, m.pacc, m.pml, m.attb + (size_t) r.start * QD, m.stream);
+                    }
                 }
             }
         }
@@ -967,11 +1275,11 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
 
     // Steps of up to 64 items repeat with the same shape while decoding: run the whole kernel sequence as one graph.
     // The first step of a shape runs directly (it sets up kernel attributes), the second captures the graph.
-    const bool graphable = m.cap_layers.empty() && n <= I4_MAX_TOKENS && (!has_fa2_run || runs.size() == 1);
+    const bool graphable = m.cap_layers.empty() && n <= I4_MAX_TOKENS && !has_fa2_run;
     if (!graphable) {
         launch_all();
     } else {
-        const long key = ((long) (has_fa2_run ? 1 : 0) << 24) | ((long) n * 4096 + nw);
+        const long key = (long) n * 4096 + nw;
         auto it = m.graphs.find(key);
         if (it == m.graphs.end()) {
             if (m.seen[key]++ == 0) {

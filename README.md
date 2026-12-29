@@ -74,15 +74,31 @@ Verified from a **fresh `git clone --branch glimmer-native-port`** built for dua
 
 - **Cross-architecture & quantization generality (`group=128` & `group=64`) + bug fix & mechanical property test:** Testing **Llama3-70B**, **DeepSeek-V3/4**, **Mistral-24B**, and **Gemma2-odd** (`3088×2304`, `6192×4096`) exposed an `i4_alloc` vs `i4_gemm` dispatch contract mismatch (`in % 256 == 0 && in % 512 != 0` or `out % 32 != 0`). Fixed via `in512`/`out32`/`out64` guards, `out <= 0 || in <= 0` rejection, and explicit `m.out % (16 * R) == 0` assertions; added a mechanical boundary property test in `glimmer_i4_check` enumerating `16/32/64/128/256/512` boundaries (**96 accepted + 912 rejected shapes, 768 `i4_gemm` launches**: 0 dequant mismatches, 0 determinism mismatches, max `rel L2 = 9.55e-8` on both A100 and GX10).
 - **P0 Implemented — Tiled Tensor Core Prefill FlashAttention-2 (`HOUSHO_GLIMMER_PREFILL_FA2`, default `1`):**
-  - **Correctness locked first (`glimmer_attn_check`, Full-Attention 13L & SWA-1024 39L verified separately):** All **22 boundary cases** (12 Full-Attn + 10 SWA-1024 covering `n=1, 16, 17, 63, 64, 65, 129, 512`, `ctx=1023→1024` exact window edge, mid-warp/mid-CTA window crossing, SWA ring-buffer wrap at `1536`/`3072`, non-zero `seq`/`run_start` offsets) pass on **both A100 and GX10** with **0 NaN/Inf**, **0 determinism mismatches**, worst `rel L2 = 2.78e-3` (FULL) / `2.90e-3` (SWA) vs FP32-Q scalar reference & CPU FP64 reference (0 B register spills).
-  - **52-layer attention kernel speedup (11-rep interleaved median `[IQR]`, idle 0% GPUs):**
-    - **A100 GPU 7 (idle, `sm_80`)**: `prefill_n512_c0` `42.5 → 4.30 [4.26–4.35] ms` (**9.9x**); `prefill_n512_c2560` `321.5 → 12.45 [12.38–12.46] ms` (**25.8x**; Full `21.7x`, SWA `27.6x`).
-    - **GX10 / GB10 (idle, `sm_121`)**: `prefill_n512_c0` `54.6 → 8.58 [8.49–8.73] ms` (**6.4x**); `prefill_n512_c2560` `442.4 → 19.89 [19.70–19.99] ms` (**22.2x**; Full `19.0x`, SWA `23.6x`).
-  - **Real `Muse-Glimmer-1.5-30B` INT4 E2E verification (`FA2=0` vs `FA2=1`, A100 GPU 6):** **14/14 greedy `argmax` match** across all 6 multi-turn chunks (`ctx=0→3072`, crossing SWA-1024 & ring wraps), single-turn `n=64..256`, and decode `B=1, 16, 32` (zero decode regression). Multi-turn `n=512` E2E prefill at `ctx=2560→3072` accelerated **`621.39 ms (824 tok/s)` → `221.83 ms (2,308 tok/s)` (`2.80x` E2E)**, keeping full-model prefill nearly flat (`212.5→221.8 ms`) from `ctx=512` to `ctx=3072`.
+  - **Correctness locked first (`glimmer_attn_check`, Full-Attention 13L & SWA-1024 39L verified separately):** All **22 prefill boundary cases** (12 Full-Attn + 10 SWA-1024) pass on **both A100 and GX10** (`0` NaN/Inf, `0` determinism mismatches, worst `rel L2 = 2.78e-3` FULL / `2.90e-3` SWA, 0 B register spills).
+  - **Empirically calibrated small-`n` dispatch threshold (`n=16..64` across `ctx=0..2560`):** Measuring `n=16, 24, 32, 48, 64` showed FA2's fixed `BM=64` tile floor is slower than scalar at tiny `ctx=0..64` when `n < 64` (`0.43x–0.92x` on A100, `0.58x–0.92x` on GX10), while FA2 wins everywhere at `n >= 64` (even `ctx=0`: `1.10x` A100 / `1.53x` GX10) and at `n >= 16` once `ctx >= 128` (`1.23x–3.91x` at `ctx=512..2560`). Dispatch is therefore set to `rlen >= 64 || (rlen >= 16 && pos >= 128)`.
+  - **52-layer prefill attention kernel speedup (11-rep median `[IQR]`, idle 0% GPUs — strictly qualified by `ctx` & `n`):**
+    - **A100 GPU 7 (idle, `sm_80`)**: `ctx=0, n=512` `42.5 → 4.30 [4.30–4.31] ms` (**9.9x**); `ctx=2560, n=512` `335.6 → 13.19 [12.98–13.35] ms` (**25.4x–25.8x**; Full `21.4x`, SWA `27.2x`).
+    - **GX10 / GB10 (idle, `sm_121`)**: `ctx=0, n=512` `55.3 → 8.44 [8.34–8.47] ms` (**6.6x**); `ctx=2560, n=512` `466.2 → 20.19 [20.13–20.26] ms` (**23.1x**; Full `20.4x`, SWA `24.2x`).
+  - **Real `Muse-Glimmer-1.5-30B` INT4 E2E verification on IDLE A100 GPU 7 (`0% util`, `FA2=0` vs `FA2=1`):**
+    - Multi-turn `n=512` prefill (`ctx=0→3072`): `ctx=0→512` `216.97 → 177.33 ms (2,887.3 tok/s, 1.22x)` and **`ctx=2560→3072` `511.60 ms (1,000.8 tok/s)` → `187.42 ms (2,731.8 tok/s)` (`2.73x` idle E2E)**, sustaining `2,732–2,887 tok/s` flat across 3,072 tokens.
+    - Logit fidelity across all 6 chunks (`ctx=0→3072`): `max_logit_diff = 0.0379–0.0671`, `rel L2 = 1.46e-3–4.48e-3`, **`top5 = 5/5`, `top10 = 10/10` on all 6 chunks**, and **`256 / 256` autoregressive greedy tokens match identically (`first_div = -1`)** starting from `ctx=3072`!
+- **P1 Implemented — Tensor Core GQA 16:1 KV-Shared Decode Attention (`HOUSHO_GLIMMER_DECODE_GQA`, default `1`):**
+  - Glimmer's `NH=32, NKV=2` (16 query heads per KV head) matches `mma.m16n8k16`'s exact `M=16` tile: 1 CTA (`4 warps = 128 threads`, `36 KiB` XOR-swizzled SMEM, `0 B` register spills) holds `Q[16][128]` in registers and streams `BN=64` KV pairs once into SMEM, cutting KV DRAM traffic 16× while running both `Q@K^T` and `P@V` on Tensor Cores (100% CUDA-graph safe).
+  - **Correctness locked separately for Full-Attention & SWA-1024 in `glimmer_attn_check`:** All **16 decode boundary cases** (`B=1..64`, `ctx=0..3000`, exact SWA `1023→1024`, ring wrap `1535→1536`, heterogeneous per-sequence positions in one batch) pass on **both A100 and GX10** (`0` NaN/Inf, `0` determinism mismatches, worst `rel L2 = 2.76e-3` FULL / `2.74e-3` SWA).
+  - **52-layer decode attention kernel speedup (11-rep median `[IQR]`, idle 0% GPUs):**
+    - **A100 GPU 7 (idle, `sm_80`)**: `B=16 ctx=3000` `14.10 → 1.92 [1.86–1.92] ms` (**7.4x**); **`B=32 ctx=3000` `23.68 → 3.05 [3.05–3.10] ms` (`7.8x`)**; `B=64 ctx=3000` `45.19 → 6.18 [6.16–6.22] ms` (**7.3x**).
+    - **GX10 / GB10 (idle, `sm_121`)**: `B=16 ctx=3000` `23.01 → 4.34 [4.30–4.39] ms` (**5.3x**); **`B=32 ctx=3000` `48.58 → 14.48 [14.43–14.54] ms` (`3.4x`, near 11.5 ms LPDDR5X roofline)**; `B=64 ctx=3000` `103.96 → 31.90 [31.82–31.99] ms` (**3.3x**).
+  - **Real `Muse-Glimmer-1.5-30B` INT4 E2E Decode on IDLE A100 GPU 7 (CUDA Graphs, 11-rep median, P0+P1 combined vs scalar baseline):**
+    - `B=32, ctx=100`: `27.06 ms (1,182.5 tok/s)` → **`26.36 ms (1,214.1 tok/s)` (`1.03x`)**
+    - `B=16, ctx=3000`: `32.73 ms (488.9 tok/s)` → **`21.45 ms (746.0 tok/s)` (`1.53x` E2E)**
+    - **`B=32, ctx=3000`: `48.28 ms (662.8 tok/s)` → `28.70 [28.43–28.71] ms (1,115.0 tok/s)` (`1.68x` E2E)** — only `+2.3 ms` over `ctx=100`!
+    - Combined **P0+P1** autoregressive greedy generation (`ctx=3072..3327`): **`256 / 256` exact match (`first_div = -1`)**, `ctx=3072` `top5=5/5, top10=10/10`, `B=32 ctx=3000` `argmax` match!
 
 ![P0 Prefill FlashAttention-2 52-Layer Speedup: A100 vs GX10](docs/fig_p0_fa2_prefill.png)
 
-![Real 30B E2E Multi-Turn Prefill Curve (FA2=0 vs FA2=1)](docs/fig_p0_e2e_prefill_curve.png)
+![Real 30B Idle A100 E2E Multi-Turn Prefill Curve (FA2=0 vs FA2=1)](docs/fig_p0_e2e_prefill_curve.png)
+
+![P1 Decode GQA 16:1 KV-Shared Tensor Core Speedup: A100 vs GX10](docs/fig_p1_decode_gqa.png)
 - **90-second continuous-load check (full 14.92 GB `n=64` loop):**
   - **GX10 / GB10** (idle start, `12,047` iters, Driver `580.159.03` / CUDA `13.0.88`): `29→53 °C` (still rising), `2.59→2.57 GHz`, `53.9 W`, `706.8 → 705.6 tok/s` (`+0.17%` over 90 s).
   - **A100 GPU 4** (shared load, `6,725` iters, Driver `580.178.04` / CUDA `12.9.86`): `70–71 °C`, `1.26–1.41 GHz`, `171–309 W` (clock/power fluctuated with shared jobs), `1,590.6 → 1,606.2 tok/s` (`-0.97%`).

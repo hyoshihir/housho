@@ -23,4 +23,11 @@ void glimmer_attn_prefill_fa2(const float * q, const float * qkvg, const int * d
                               int run_start, int run_len, bool full, int slots,
                               __nv_bfloat16 * out, cudaStream_t stream);
 
+// GQA 16:1 KV-shared decode attention (1 CTA per (item, kv_head, split_s), 16 warps = 512 threads).
+// Shares each KV cache vector across all 16 query heads via double-buffered SMEM (exact FP32 Q*K and softmax).
+void glimmer_attn_decode_gqa(const float * q, const float * qkvg, const int * d_pos, const int * d_seq,
+                             const __nv_bfloat16 * kc, const __nv_bfloat16 * vc,
+                             int n, bool full, int slots, int split_s,
+                             float * pacc, float * pml, __nv_bfloat16 * out, cudaStream_t stream);
+
 }  // namespace housho::native::cuda

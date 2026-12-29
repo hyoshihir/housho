@@ -249,7 +249,7 @@ int main(int argc, char ** argv) {
         ck(cudaGetDeviceProperties(&prop, 0), "props");
         printf("=== Glimmer Attention Check (%s, sm_%d%d, %d SMs) ===\n", prop.name, prop.major, prop.minor, prop.multiProcessorCount);
 
-        const int n_seq = 4;
+        const int n_seq = 64;
         const int max_slots = 4096;
         const int max_n = 600;
         float * d_q, * d_qkvg, * d_pacc, * d_pml;
@@ -261,8 +261,8 @@ int main(int argc, char ** argv) {
         ck(cudaMalloc(&d_seq, (size_t) max_n * 4), "malloc seq");
         ck(cudaMalloc(&d_kc, (size_t) n_seq * max_slots * KD * 2), "malloc kc");
         ck(cudaMalloc(&d_vc, (size_t) n_seq * max_slots * KD * 2), "malloc vc");
-        ck(cudaMalloc(&d_pacc, (size_t) max_n * 4 * NH * HD * 4), "malloc pacc");
-        ck(cudaMalloc(&d_pml, (size_t) max_n * 4 * NH * 2 * 4), "malloc pml");
+        ck(cudaMalloc(&d_pacc, (size_t) 2048 * NH * HD * 4), "malloc pacc");
+        ck(cudaMalloc(&d_pml, (size_t) 2048 * NH * 2 * 4), "malloc pml");
         ck(cudaMalloc(&d_out_ref, (size_t) max_n * QD * 2), "malloc out_ref");
         ck(cudaMalloc(&d_out_fa2, (size_t) max_n * QD * 2), "malloc out_fa2");
         ck(cudaMalloc(&d_out_fa2_2, (size_t) max_n * QD * 2), "malloc out_fa2_2");
@@ -320,6 +320,96 @@ int main(int argc, char ** argv) {
         printf("--------------------------------------------------------------------------------------------------------\n");
         printf("Summary: worst FULL rel_L2 = %.3e, worst SWA rel_L2 = %.3e (limit %.1e) -> %s\n",
                worst_full, worst_swa, max_rel_l2_limit, bad ? "FAIL" : "ALL PASS");
+
+        // --- P1 Decode GQA 16:1 KV-Shared Attention Correctness & Boundary Suite (Full & SWA-1024 separated) ---
+        printf("\n=== P1 Decode GQA 16:1 Correctness & Boundary Suite (Full-Attn vs SWA-1024) ===\n");
+        struct DecCase {
+            const char * name;
+            bool full;
+            int B;
+            int ctx_base;
+            int slots;
+            int split_s;
+            bool hetero;
+        };
+        const std::vector<DecCase> dec_cases = {
+            // Full-Attention decode boundaries
+            {"DEC FULL B=1  ctx=0    S=16 (single)",    true,  1,    0,    4096, 16, false},
+            {"DEC FULL B=1  ctx=1    S=16 (2 keys)",    true,  1,    1,    4096, 16, false},
+            {"DEC FULL B=1  ctx=31   S=4  (BK exact)",  true,  1,    31,   4096,  4, false},
+            {"DEC FULL B=1  ctx=32   S=4  (BK+1)",      true,  1,    32,   4096,  4, false},
+            {"DEC FULL B=16 ctx=100  S=8",              true,  16,   100,  4096,  8, false},
+            {"DEC FULL B=32 ctx=3000 S=4  (long ctx)",  true,  32,   3000, 4096,  4, false},
+            {"DEC FULL B=64 ctx=1024 S=4",              true,  64,   1024, 4096,  4, false},
+            {"DEC FULL B=16 hetero   S=8  (0..3000)",   true,  16,   0,    4096,  8, true},
+            // SWA-1024 decode boundaries (window edge 1023->1024 & ring wrap 1535->1536->1537!)
+            {"DEC SWA  B=1  ctx=0    S=16 (single)",    false, 1,    0,    1536, 16, false},
+            {"DEC SWA  B=1  ctx=1023 S=8  (exact W)",   false, 1,    1023, 1536,  8, false},
+            {"DEC SWA  B=1  ctx=1024 S=8  (W+1 clip)",  false, 1,    1024, 1536,  8, false},
+            {"DEC SWA  B=4  ctx=1535 S=8  (ring wrap)", false, 4,    1535, 1536,  8, false},
+            {"DEC SWA  B=16 ctx=100  S=8",              false, 16,   100,  1536,  8, false},
+            {"DEC SWA  B=32 ctx=3000 S=4  (long wrap)", false, 32,   3000, 1536,  4, false},
+            {"DEC SWA  B=64 ctx=2048 S=4",              false, 64,   2048, 1536,  4, false},
+            {"DEC SWA  B=16 hetero   S=8  (0..3000)",   false, 16,   0,    1536,  8, true},
+        };
+        const int hetero_pos[16] = {0, 1, 15, 31, 32, 63, 64, 100, 1022, 1023, 1024, 1025, 1535, 1536, 1537, 2999};
+        // Populate random KV cache across all 64 seqs once (fast!)
+        {
+            std::normal_distribution<float> nd(0.f, 0.8f);
+            std::vector<uint16_t> hkc((size_t) 64 * 4096 * KD), hvc((size_t) 64 * 4096 * KD);
+            for (size_t i = 0; i < hkc.size(); ++i) hkc[i] = to_bf16(nd(rng)), hvc[i] = to_bf16(nd(rng));
+            ck(cudaMemcpy(d_kc, hkc.data(), hkc.size() * 2, cudaMemcpyHostToDevice), "dec kc");
+            ck(cudaMemcpy(d_vc, hvc.data(), hvc.size() * 2, cudaMemcpyHostToDevice), "dec vc");
+        }
+        printf("%-39s | %-9s | %-9s | %-6s | %-4s | %s\n", "Decode Case", "rel_L2", "max_abs", "NaNInf", "Det", "Result");
+        printf("-------------------------------------------------------------------------------------------\n");
+        const double dec_rel_l2_limit = 5.0e-3; // BF16 Tensor Core MMA vs FP32-Q scalar (same bar as P0 FA2!)
+        double worst_dec_full = 0.0, worst_dec_swa = 0.0;
+        for (const DecCase & dc : dec_cases) {
+            std::normal_distribution<float> nd(0.f, 0.8f);
+            std::vector<float> hq((size_t) dc.B * QD), hqkvg((size_t) dc.B * QKVG);
+            for (float & v : hq) v = nd(rng);
+            for (float & v : hqkvg) v = nd(rng);
+            std::vector<int> hpos(dc.B), hseq(dc.B);
+            for (int b = 0; b < dc.B; ++b) {
+                hseq[b] = (b * 3 + 1) % 64;
+                hpos[b] = dc.hetero ? hetero_pos[b % 16] : (dc.ctx_base + (dc.B > 1 ? (b % 3) : 0));
+            }
+            ck(cudaMemcpy(d_q, hq.data(), hq.size() * 4, cudaMemcpyHostToDevice), "dec q");
+            ck(cudaMemcpy(d_qkvg, hqkvg.data(), hqkvg.size() * 4, cudaMemcpyHostToDevice), "dec qkvg");
+            ck(cudaMemcpy(d_pos, hpos.data(), dc.B * 4, cudaMemcpyHostToDevice), "dec pos");
+            ck(cudaMemcpy(d_seq, hseq.data(), dc.B * 4, cudaMemcpyHostToDevice), "dec seq");
+
+            glimmer_attn_scalar(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, dc.B, dc.full, dc.slots, 4, d_pacc, d_pml, d_out_ref, 0);
+            glimmer_attn_decode_gqa(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, dc.B, dc.full, dc.slots, dc.split_s, d_pacc, d_pml, d_out_fa2, 0);
+            glimmer_attn_decode_gqa(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, dc.B, dc.full, dc.slots, dc.split_s, d_pacc, d_pml, d_out_fa2_2, 0);
+            ck(cudaDeviceSynchronize(), "dec sync");
+
+            std::vector<uint16_t> oref((size_t) dc.B * QD), og1((size_t) dc.B * QD), og2((size_t) dc.B * QD);
+            ck(cudaMemcpy(oref.data(), d_out_ref, oref.size() * 2, cudaMemcpyDeviceToHost), "dec oref");
+            ck(cudaMemcpy(og1.data(), d_out_fa2, og1.size() * 2, cudaMemcpyDeviceToHost), "dec og1");
+            ck(cudaMemcpy(og2.data(), d_out_fa2_2, og2.size() * 2, cudaMemcpyDeviceToHost), "dec og2");
+
+            double e2 = 0.0, r2 = 0.0, max_a = 0.0;
+            size_t nans = 0, det = 0;
+            for (size_t i = 0; i < oref.size(); ++i) {
+                if (og1[i] != og2[i]) det++;
+                float f1 = from_bf16(og1[i]), fr = from_bf16(oref[i]);
+                if (!std::isfinite(f1)) { nans++; continue; }
+                double d = (double) f1 - (double) fr;
+                e2 += d * d; r2 += (double) fr * (double) fr;
+                if (std::fabs(d) > max_a) max_a = std::fabs(d);
+            }
+            double l2 = r2 > 0.0 ? std::sqrt(e2 / r2) : std::sqrt(e2);
+            bool ok = (l2 <= dec_rel_l2_limit) && (nans == 0) && (det == 0);
+            if (!ok) bad++;
+            if (dc.full) worst_dec_full = std::max(worst_dec_full, l2);
+            else worst_dec_swa = std::max(worst_dec_swa, l2);
+            printf("%-39s | %.3e | %.3e | %6zu | %4zu | %s\n", dc.name, l2, max_a, nans, det, ok ? "ok" : "FAIL");
+        }
+        printf("-------------------------------------------------------------------------------------------\n");
+        printf("Decode Summary: worst FULL rel_L2 = %.3e, worst SWA rel_L2 = %.3e (limit %.1e) -> %s\n",
+               worst_dec_full, worst_dec_swa, dec_rel_l2_limit, bad ? "FAIL" : "ALL PASS");
 
         if (do_bench && bad == 0) {
             printf("\n=== 11-rep Interleaved Benchmark (per-layer & 52-layer = 13*FULL + 39*SWA) ===\n");
@@ -380,6 +470,51 @@ int main(int argc, char ** argv) {
                 const double fa52_p75 = 13.0 * bench_q(fa_full, 0.75) + 39.0 * bench_q(fa_swa, 0.75);
                 printf("%-36s | FULL: %6.2f -> %5.2f ms (%5.1fx) | SWA: %6.2f -> %5.2f ms (%5.1fx) | 52L: %6.1f -> %5.2f [%5.2f-%5.2f] ms (%5.1fx)\n",
                        bc.name, sf, ff, sf / ff, ss, fs, ss / fs, sc52, fa52, fa52_p25, fa52_p75, sc52 / fa52);
+            }
+
+            printf("\n=== P1 Decode GQA 16:1 11-rep Interleaved Benchmark (52-layer = 13*FULL + 39*SWA) ===\n");
+            struct DecBench { const char * name; int B; int ctx; };
+            const DecBench dbcfgs[] = {
+                {"decode_B1_c3000  (B=1,  ctx=3000)", 1,  3000},
+                {"decode_B16_c100  (B=16, ctx=100)",  16, 100},
+                {"decode_B16_c3000 (B=16, ctx=3000)", 16, 3000},
+                {"decode_B32_c100  (B=32, ctx=100)",  32, 100},
+                {"decode_B32_c3000 (B=32, ctx=3000)", 32, 3000},
+                {"decode_B64_c3000 (B=64, ctx=3000)", 64, 3000},
+            };
+            const bool is_small_gpu = prop.multiProcessorCount <= 64;
+            for (const auto & db : dbcfgs) {
+                std::vector<int> hpos(db.B, db.ctx), hseq(db.B);
+                for (int b = 0; b < db.B; ++b) hseq[b] = b;
+                ck(cudaMemcpy(d_pos, hpos.data(), db.B * 4, cudaMemcpyHostToDevice), "db pos");
+                ck(cudaMemcpy(d_seq, hseq.data(), db.B * 4, cudaMemcpyHostToDevice), "db seq");
+                const int S_sc = is_small_gpu ? (db.B >= 16 ? 2 : db.B >= 4 ? 4 : 8) : (db.B >= 16 ? 4 : db.B >= 4 ? 8 : 16);
+                const int S_gq = is_small_gpu ? (db.B >= 32 ? 2 : db.B >= 16 ? 4 : db.B >= 4 ? 8 : 16)
+                                              : (db.B >= 32 ? 4 : db.B >= 16 ? 8 : db.B >= 4 ? 16 : 32);
+                const int reps = 11;
+                std::vector<double> sf, gf, ss, gs;
+                for (int w = 0; w < 3; ++w) {
+                    glimmer_attn_scalar(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, true, 4096, S_sc, d_pacc, d_pml, d_out_ref, 0);
+                    glimmer_attn_decode_gqa(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, true, 4096, S_gq, d_pacc, d_pml, d_out_fa2, 0);
+                    glimmer_attn_scalar(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, false, 1536, S_sc, d_pacc, d_pml, d_out_ref, 0);
+                    glimmer_attn_decode_gqa(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, false, 1536, S_gq, d_pacc, d_pml, d_out_fa2, 0);
+                }
+                ck(cudaDeviceSynchronize(), "dec warmup");
+                for (int r = 0; r < reps; ++r) {
+                    float ms;
+                    cudaEventRecord(a); glimmer_attn_scalar(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, true, 4096, S_sc, d_pacc, d_pml, d_out_ref, 0); cudaEventRecord(b); cudaEventSynchronize(b); cudaEventElapsedTime(&ms, a, b); sf.push_back(ms);
+                    cudaEventRecord(a); glimmer_attn_decode_gqa(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, true, 4096, S_gq, d_pacc, d_pml, d_out_fa2, 0); cudaEventRecord(b); cudaEventSynchronize(b); cudaEventElapsedTime(&ms, a, b); gf.push_back(ms);
+                    cudaEventRecord(a); glimmer_attn_scalar(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, false, 1536, S_sc, d_pacc, d_pml, d_out_ref, 0); cudaEventRecord(b); cudaEventSynchronize(b); cudaEventElapsedTime(&ms, a, b); ss.push_back(ms);
+                    cudaEventRecord(a); glimmer_attn_decode_gqa(d_q, d_qkvg, d_pos, d_seq, d_kc, d_vc, db.B, false, 1536, S_gq, d_pacc, d_pml, d_out_fa2, 0); cudaEventRecord(b); cudaEventSynchronize(b); cudaEventElapsedTime(&ms, a, b); gs.push_back(ms);
+                }
+                const double sfm = bench_median(sf), gfm = bench_median(gf);
+                const double ssm = bench_median(ss), gsm = bench_median(gs);
+                const double sc52 = 13.0 * sfm + 39.0 * ssm;
+                const double gq52 = 13.0 * gfm + 39.0 * gsm;
+                const double gq52_p25 = 13.0 * bench_q(gf, 0.25) + 39.0 * bench_q(gs, 0.25);
+                const double gq52_p75 = 13.0 * bench_q(gf, 0.75) + 39.0 * bench_q(gs, 0.75);
+                printf("%-36s | FULL: %5.2f -> %4.2f ms (%4.1fx) | SWA: %5.2f -> %4.2f ms (%4.1fx) | 52L: %5.2f -> %5.2f [%5.2f-%5.2f] ms (%4.1fx)\n",
+                       db.name, sfm, gfm, sfm / gfm, ssm, gsm, ssm / gsm, sc52, gq52, gq52_p25, gq52_p75, sc52 / gq52);
             }
             cudaEventDestroy(a);
             cudaEventDestroy(b);

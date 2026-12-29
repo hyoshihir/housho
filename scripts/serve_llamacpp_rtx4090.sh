@@ -19,7 +19,7 @@ disk=(); [ "${CACHE_DISK:-1}" = 1 ] && disk=(--cache-disk "$DATA_DIR/kvcache" --
   -c "${CTX:-65536}" -np "${SLOTS:-4}" --kv-unified --swa-full \
   --spec-type draft-dflash -md "$DRAFT" -ngld 99 --spec-draft-n-max "${NMAX:-6}" \
   --cache-ram "${CACHE_RAM:-16384}" "${disk[@]}" \
-  --host 127.0.0.1 --port "$UPSTREAM_PORT" > "$DATA_DIR/llama-server.log" 2>&1 &
+  --metrics --host 127.0.0.1 --port "$UPSTREAM_PORT" > "$DATA_DIR/llama-server.log" 2>&1 &
 LP=$!
 GP=
 # bash runs a trap only after the foreground command ends, so both children run in the background

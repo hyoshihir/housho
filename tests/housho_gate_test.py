@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""housho-gate on a scripted upstream (CPU only): sessions, fork rules, streaming relay, cancel, close, stats.
+"""housho-gate on a scripted upstream (CPU only): sessions, fork rules, streaming relay, cancel, close, stats, warm,
+the live view (/ui, /v1/live).
 Usage: python3 tests/housho_gate_test.py"""
 import json, subprocess, sys, threading, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,23 +8,47 @@ from pathlib import Path
 
 UP, GW = 20568, 20569
 SEEN = []
+SLOW = threading.Event()
+COMPLETIONS = []
 
 
 class Up(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def do_GET(self):
-        b = b'{"status":"ok"}' if self.path == "/health" else b'[{"id":0,"is_processing":false,"n_ctx":65536}]'
+        if self.path == "/health":
+            b = b'{"status":"ok"}'
+        elif self.path == "/metrics":
+            b = b"llamacpp:prompt_tokens_total 100\nllamacpp:tokens_predicted_total 40\nllamacpp:n_decode_total 7\n"
+        elif SLOW.is_set():
+            b = json.dumps([{"id": 0, "is_processing": True, "id_task": 3, "n_ctx": 65536, "n_prompt_tokens": 50,
+                             "next_token": [{"n_decoded": 2, "n_remain": 10}]}, {"id": 1, "is_processing": False, "n_ctx": 65536}]).encode()
+        else:
+            b = b'[{"id":0,"is_processing":false,"n_ctx":65536,"n_prompt_tokens":52},{"id":1,"is_processing":false,"n_ctx":65536}]'
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
         o = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/apply-template":
+            b = json.dumps({"prompt": "".join(f"<{m['role']}>{m['content']}" for m in o["messages"]) + "<assistant>"}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
+        if self.path == "/completion":
+            COMPLETIONS.append(o)
+            n = len(o["prompt"])
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            self.wfile.write(b'data: {"prompt_progress":{"total":%d,"cache":0,"processed":%d}}\n\n' % (n, n))
+            self.wfile.write(b'data: {"stop":true,"tokens_evaluated":%d,"timings":{"prompt_n":1,"cache_n":0,"prompt_ms":3,"predicted_n":1}}\n\n' % n)
+            self.wfile.flush(); self.close_connection = True
+            return
         SEEN.append(o)
         n = sum(len(m["content"]) for m in o["messages"])
         t = {"prompt_n": 5, "cache_n": max(0, n - 5), "predicted_n": 3, "prompt_ms": 10, "draft_n": 4, "draft_n_accepted": 2}
         if "slow" in o["messages"][-1]["content"]:
-            time.sleep(3)
+            SLOW.set(); time.sleep(3); SLOW.clear()
         if o.get("stream"):
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            if o.get("return_progress"):
+                self.wfile.write(b'data: {"choices":[{"delta":{"role":"assistant"}}],"prompt_progress":{"total":9,"cache":0,"processed":9}}\n\n')
             for piece in ("a", "b"):
                 self.wfile.write(b'data: {"choices":[{"delta":{"content":"%s"}}]}\n\n' % piece.encode())
             self.wfile.write(b'data: {"choices":[],"timings":' + json.dumps(t).encode() + b'}\n\ndata: [DONE]\n\n')
@@ -83,10 +108,31 @@ try:
     s, b = call({"messages": m1, "session_id": "c", "stream": True})
     text = b.decode()
     check("stream relayed with housho chunk", '"content":"a"' in text and '"housho"' in text and text.rstrip().endswith("[DONE]"))
+    check("progress asked for the live view, not relayed", SEEN[-1]["return_progress"] is True and "prompt_progress" not in text)
+    # warm
+    conv = [{"role": "system", "content": "S"}, {"role": "user", "content": "U"}, {"role": "assistant", "content": "R"}]
+    s, b = call({"messages": conv[:2], "session_id": "w", "warm": True})
+    check("warm needs an assistant message last: 400", s == 400)
+    s, b = call({"messages": conv, "session_id": "w", "warm": True, "reasoning_effort": "low"})
+    j = json.loads(b)
+    check("warm evaluates the prefix the next turn shares", s == 200 and j.get("warm") == "done"
+          and COMPLETIONS[-1]["prompt"] == "<system>S<user>U<assistant>R<user>" and COMPLETIONS[-1]["n_predict"] == 0) or print(s, j, COMPLETIONS)
+    s, b = call({"messages": conv, "session_id": "w", "warm": True, "reasoning_effort": "low"})
+    check("warm again: already", json.loads(b).get("warm") == "already") or print(b)
+    s, b = call({"messages": conv + [{"role": "user", "content": "next"}], "session_id": "w", "reasoning_effort": "low"})
+    check("the turn after warm continues", json.loads(b)["housho"]["context"] == "continued")
+    s, b = call({"messages": conv + [{"role": "user", "content": "next"}, {"role": "assistant", "content": "ok"}], "session_id": "w",
+                 "warm": True, "reasoning_effort": "low"})
+    check("warm of what a reply left in the context: already", json.loads(b).get("warm") == "already") or print(b)
     # cancel a slow request
     res = {}
     th = threading.Thread(target=lambda: res.update(r=call({"messages": [{"role": "user", "content": "slow"}], "session_id": "d"})))
     th.start(); time.sleep(0.5)
+    s, b = call(None, "/v1/live", "GET")
+    lv = json.loads(b)
+    busy = [c for c in lv["contexts"] if c["job"]]
+    check("live: the busy slot has its owner", lv["n_seq"] == 2 and len(busy) == 1 and busy[0]["seq"] == 0
+          and busy[0]["owner"] == {"kind": "chat", "name": "d"} and busy[0]["decoding"] and busy[0]["generated"] == 2) or print(lv)
     s, b = call({"session_id": "d"}, "/v1/chat/cancel")
     th.join()
     check("cancel", s == 200 and json.loads(b)["cancelled"] and res["r"][0] == 499) or print(s, b, res)
@@ -94,10 +140,25 @@ try:
     check("close", s == 200)
     s, b = call(None, "/v1/chat/sessions", "GET")
     ids = sorted(x["id"] for x in json.loads(b)["sessions"])
-    check("session list", ids == ["a", "b", "d"])
+    check("session list", ids == ["a", "b", "d", "w"])
+    while SLOW.is_set():   # the scripted upstream sleeps on after the cancel
+        time.sleep(0.1)
+    time.sleep(0.5)        # past the gateway's /slots cache
     s, b = call(None, "/v1/stats", "GET")
     st = json.loads(b)
-    check("stats", st["forks"] == 1 and st["continued"] == 1 and st["cancelled"] == 1 and st["draft_acceptance"] == 0.5) or print(st)
+    check("stats", st["forks"] == 1 and st["continued"] == 2 and st["cancelled"] == 1 and st["draft_acceptance"] == 0.5
+          and st["warmed"] == 1) or print(st)
+    check("stats for the live page", st["decode_tokens"] == 40 and st["prefill_tokens"] == 100 and st["steps"] == 7
+          and st["kv_total_positions"] == 65536 and st["kv_free_positions"] == 65536 - 52 and len(st["ttft_hist"]) == 16
+          and sum(st["ttft_hist"]) >= 1) or print(st)
+    s, b = call(None, "/v1/live", "GET")
+    idle = json.loads(b)["contexts"]
+    check("live: an idle slot keeps its context and last owner", idle and idle[0]["tier"] == 1 and idle[0]["evaluated"] == 52
+          and idle[0]["owner"]["name"] == "d") or print(idle)
+    req = urllib.request.Request(f"http://127.0.0.1:{GW}/ui")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        page = r.read().decode()
+    check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "/v1/live" in page and "llama.cpp" in page)
 finally:
     gw.terminate(); srv.shutdown()
 print("ALL PASSED" if not fails else f"{fails} FAILED")

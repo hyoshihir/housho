@@ -30,6 +30,8 @@ files. Options that ask for them are reported back in result["unsupported_option
 import http.client, json, threading, time, uuid
 from collections import deque
 
+from housho_gate_live import stream_chat
+
 SUPPORTED = {"instruction", "workspace", "run_timeout_s", "max_turns", "max_tokens", "agents", "reasoning",
              "context_budget", "keep_recent", "temperature", "top_p", "top_k", "seed", "task_id", "trial_id",
              "condition", "memory_tools", "token_budget"}
@@ -111,7 +113,8 @@ class Task:
 
 
 class AgentSession:
-    def __init__(self, options, upstream):
+    def __init__(self, options, upstream, live=None):
+        self.live = live
         self.id = "g" + uuid.uuid4().hex[:10]
         self.options, self.up = options, upstream
         self.state, self.cancelled = "queued", False
@@ -182,7 +185,7 @@ class AgentSession:
             self.mu.notify_all()
 
     # ---- the model ----
-    def chat(self, messages, tools, is_lead):
+    def chat(self, messages, tools, is_lead, agent_no=0, task_key=None):
         o = self.options
         body = {"messages": messages, "max_tokens": o.get("max_tokens", 4000), "cache_prompt": True,
                 "chat_template_kwargs": {"reasoning_effort": o.get("reasoning", "xhigh")}}
@@ -192,28 +195,22 @@ class AgentSession:
             if k in o:
                 body[k] = o[k]
         t0 = time.time()
-        c = http.client.HTTPConnection(self.up.hostname, self.up.port, timeout=3600)
         with self.mu:
             if self.cancelled:
                 raise Cancelled()
-            self.conns.add(c)
-        try:
-            c.request("POST", "/v1/chat/completions", body=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-            r = c.getresponse()
-            raw = r.read()
-            if r.status != 200:
-                raise RuntimeError(f"llama-server {r.status}: {raw[:300]!r}")
-            j = json.loads(raw)
+        owner = {"kind": "agent", "name": self.id, "agent": agent_no, "task": task_key or ""}
+        job = self.live.begin(owner, body) if self.live else None
+        try:   # streamed, so that the live view sees the prompt progress and the text being written
+            msg, finish, t, u = stream_chat(self.up, body, self.live, job, self.conns, self.mu)
         except (OSError, http.client.HTTPException, ValueError):
             if self.cancelled:
                 raise Cancelled()
             raise
-        finally:
-            with self.mu:
-                self.conns.discard(c)
-            c.close()
-        t = j.get("timings", {})
-        u = j.get("usage", {})
+        if self.cancelled:
+            raise Cancelled()
+        if finish is None and not t:
+            raise RuntimeError("llama-server: the stream ended without a reply")
+        j = {"choices": [{"message": msg, "finish_reason": finish}]}
         with self.mu:
             self.llm_s += time.time() - t0
             gen = t.get("predicted_n", u.get("completion_tokens", 0))
@@ -496,7 +493,9 @@ class Agent:
                 return "budget", ""
             if last_prompt > self.budget:
                 self.compact()
-            msg, last_prompt = s.chat(self.messages, self.tools, self.is_lead)
+            key = self.task.key if self.task else None
+            msg, last_prompt = s.chat(self.messages, self.tools, self.is_lead,
+                                      agent_no=int("".join(ch for ch in key if ch.isdigit()) or 0) if key else 0, task_key=key)
             if self.is_lead:
                 with s.mu:
                     s.m["turns"] += 1
@@ -544,13 +543,13 @@ class Agent:
 class Sessions:
     """The table of agent sessions, used by housho_gate.py's handler."""
 
-    def __init__(self, upstream):
-        self.up, self.mu, self.all = upstream, threading.Lock(), {}
+    def __init__(self, upstream, live=None):
+        self.up, self.live, self.mu, self.all = upstream, live, threading.Lock(), {}
 
     def open(self, o):
         if not isinstance(o, dict) or not isinstance(o.get("instruction"), str):
             return 400, {"error": "body must be JSON with an instruction"}
-        s = AgentSession(o, self.up)
+        s = AgentSession(o, self.up, self.live)
         with self.mu:
             self.all[s.id] = s
         s.start()

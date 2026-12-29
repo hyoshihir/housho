@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I leaves the script's directory out
 from housho_gate_agent import Sessions                             # noqa: E402
+from housho_gate_live import Live, ui_page                          # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default="127.0.0.1")
@@ -36,19 +37,26 @@ ap.add_argument("--state", default="", help="file the session table is kept in a
                                              "llama-server keeps the contexts too)")
 args = ap.parse_args()
 UP = urllib.parse.urlsplit(args.upstream)
-AGENTS = Sessions(UP)
+LIVE = Live(UP)
+AGENTS = Sessions(UP, LIVE)
+
+
+def conv_key(msgs, o):
+    """What a context holds, for warm's "already": the messages and what else the prompt is rendered from."""
+    return hash(json.dumps([msgs, o.get("tools"), o.get("chat_template_kwargs")], sort_keys=True, ensure_ascii=False))
 
 
 class Sess:
     def __init__(self, sid):
         self.id, self.busy, self.requests, self.cancel = sid, False, 0, None
+        self.held = None                # conv_key of what the context holds after the last request
         self.prompt_tokens = 0          # prompt tokens of the last request: what a continuation should reuse
         self.forked_from, self.last_ms = None, 0
 
 
 LOCK = threading.Condition()
 SESS = {}
-STATS = {k: 0 for k in ("requests", "streamed", "continued", "started_again", "forks", "cancelled", "errors",
+STATS = {k: 0 for k in ("requests", "streamed", "warmed", "continued", "started_again", "forks", "cancelled", "errors",
                         "evaluated_prompt_tokens", "reused_context_tokens", "generated_tokens", "draft_tokens",
                         "draft_accepted")}
 
@@ -147,6 +155,15 @@ class H(BaseHTTPRequestHandler):
                 wait = int(urllib.parse.parse_qs(u.query).get("wait", ["30"])[0])
                 return self.reply(200, s.next_event(wait))
             return self.reply(200, s.info())
+        if u.path == "/ui":
+            b = UI_PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
+        if u.path == "/v1/live":
+            return self.reply(200, LIVE.live())
         if self.path in ("/health", "/v1/models", "/slots", "/metrics"):
             return self.passthrough(self.path)
         if self.path == "/v1/chat/sessions":
@@ -158,13 +175,10 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 st = dict(STATS, sessions=len(SESS), busy_sessions=sum(s.busy for s in SESS.values()), **AGENTS.stats())
             st["draft_acceptance"] = round(st["draft_accepted"] / st["draft_tokens"], 3) if st["draft_tokens"] else None
-            try:
-                c, r = upstream("GET", "/slots", timeout=10)
-                slots = json.loads(r.read())
-                c.close()
-                st["slots"] = [{"id": s.get("id"), "processing": s.get("is_processing"), "n_ctx": s.get("n_ctx")} for s in slots]
-            except Exception as e:  # /slots can be disabled
-                st["slots"] = str(e)
+            # the fields of housho-serve's /v1/stats that the live page (/ui) reads, from llama-server's /slots and /metrics
+            st.update(LIVE.stats(st["reused_context_tokens"]))
+            st["slots"] = [{"id": s.get("id"), "processing": s.get("is_processing"), "n_ctx": s.get("n_ctx"),
+                            "tokens": s.get("n_prompt_tokens")} for s in LIVE.slots()]
             return self.reply(200, st)
         self.reply(404, {"error": "not found"})
 
@@ -210,8 +224,12 @@ class H(BaseHTTPRequestHandler):
         if not isinstance(o, dict) or not isinstance(o.get("messages"), list):
             return self.reply(400, {"error": "body must be JSON with messages"})
         sid, fork_from = o.pop("session_id", None), o.pop("fork_from", None)
+        warm = bool(o.pop("warm", False))
         if fork_from and not sid:
             return self.reply(400, {"error": "fork_from needs a session_id for the new session"})
+        msgs = o["messages"]
+        if warm and (not sid or len(msgs) < 2 or not isinstance(msgs[-1], dict) or msgs[-1].get("role") != "assistant"):
+            return self.reply(400, {"error": "warm needs a session_id and messages that end with an assistant message"})
         # Muse Glimmer's template reads the reasoning strength from chat_template_kwargs
         if "reasoning_effort" in o:
             o.setdefault("chat_template_kwargs", {}).setdefault("reasoning_effort", o["reasoning_effort"])
@@ -228,6 +246,8 @@ class H(BaseHTTPRequestHandler):
                 if SESS.get(sid) is not sess:
                     return self.reply(409, {"error": f"session {sid} was closed"})
                 kind = "continued" if sess.requests else "new"
+                if warm and sess.requests and sess.held == conv_key(msgs[:-1], o):
+                    return self.reply(200, {"warm": "already", "context_tokens": sess.prompt_tokens})
             elif sid:
                 sess = Sess(sid)
                 if fork_from:
@@ -242,7 +262,13 @@ class H(BaseHTTPRequestHandler):
                 sess.busy, sess.requests, sess.last_ms = True, sess.requests + 1, int(time.time() * 1000)
             STATS["requests"] += 1
         try:
-            self.run(o, sess, kind)
+            if warm:
+                self.warm(o, sess, kind)
+            else:
+                self.ok = False
+                self.run(o, sess, kind)
+                if sess:   # what the context holds: these messages and the reply
+                    sess.held = conv_key(msgs, o) if self.ok else None
         finally:
             with LOCK:
                 if sess:
@@ -254,6 +280,16 @@ class H(BaseHTTPRequestHandler):
     def run(self, o, sess, kind):
         t0, t_first = time.time(), None
         stream = bool(o.get("stream"))
+        job = LIVE.begin({"kind": "chat", "name": sess.id} if sess else None, o)
+        try:
+            self._run(o, sess, kind, t0, t_first, stream, job)
+        finally:
+            LIVE.end(job)
+
+    def _run(self, o, sess, kind, t0, t_first, stream, job):
+        want_progress = bool(o.get("return_progress"))
+        if stream:
+            o["return_progress"] = True      # for the live view; dropped from the relay unless the client asked
         c = http.client.HTTPConnection(UP.hostname, UP.port, timeout=1800)
         cancelled = threading.Event()
 
@@ -292,8 +328,10 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(499 if cancelled.is_set() else 502, {"error": "cancelled" if cancelled.is_set() else "upstream failed"})
             t = j.get("timings", {})
             t_first = t0 + t.get("prompt_ms", 0) / 1000
+            LIVE.end(job, t)
             kind = self.kind(kind, sess, t)
             account(t, sess, kind)
+            self.ok = True
             j["housho"] = info_block(t, sess, kind, t0, t_first)
             return self.reply(200, j)
         # streaming: relay the SSE lines, read the timings from the last chunk
@@ -306,6 +344,10 @@ class H(BaseHTTPRequestHandler):
         t = {}
         try:
             for line in r:
+                d = LIVE.sse(job, line)
+                if d is not None and "prompt_progress" in d and not want_progress:
+                    d.pop("prompt_progress")
+                    line = b"data: " + json.dumps(d, ensure_ascii=False).encode() + b"\n"
                 if t_first is None and line.startswith(b"data: {"):
                     t_first = time.time()
                 if line.startswith(b"data: {") and b'"timings"' in line:
@@ -326,10 +368,70 @@ class H(BaseHTTPRequestHandler):
                 STATS["cancelled"] += 1
             if t:
                 account(t, sess, kind)
+                self.ok = not cancelled.is_set()
             try:
                 self.chunk(b"")
             except OSError:
                 pass
+
+    def warm(self, o, sess, kind):
+        """housho-serve's "warm": true: evaluate the conversation (it ends with an assistant message) so that the next
+        request, which adds a user turn, starts from the cache. The template renders the conversation followed by two
+        different user turns; what both start with is exactly what the next request starts with. That text is evaluated
+        with n_predict 0 (llama-server's /completion), and the slot keeps it."""
+        t0 = time.time()
+        tpl = {k: o[k] for k in ("tools", "chat_template_kwargs", "tool_choice", "parallel_tool_calls") if k in o}
+        try:
+            a, b = (json.loads(upstream("POST", "/apply-template", dict(tpl, messages=o["messages"] + [{"role": "user", "content": x}]),
+                                        timeout=60)[1].read())["prompt"] for x in ("A", "B"))
+        except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
+            STATS["errors"] += 1
+            return self.reply(400, {"error": f"the chat template rejects these messages: {e}"})
+        n = 0
+        while n < min(len(a), len(b)) and a[n] == b[n]:
+            n += 1
+        job = LIVE.begin({"kind": "chat", "name": sess.id}, o)
+        c = http.client.HTTPConnection(UP.hostname, UP.port, timeout=3600)
+        cancelled = threading.Event()
+
+        def cancel():
+            cancelled.set()
+            try:
+                c.sock.shutdown(2)
+            except (OSError, AttributeError):
+                pass
+        sess.cancel = cancel
+        t, n_prompt = {}, 0
+        try:
+            c.request("POST", "/completion", body=json.dumps({"prompt": a[:n], "n_predict": 0, "cache_prompt": True, "stream": True,
+                                                               "return_progress": True}).encode(),
+                      headers={"Content-Type": "application/json"})
+            r = c.getresponse()
+            for line in r:
+                if not line.startswith(b"data: {"):
+                    continue
+                d = json.loads(line[6:])
+                if "prompt_progress" in d:
+                    job.progress(d["prompt_progress"])
+                n_prompt = d.get("tokens_evaluated", n_prompt)
+                t = d.get("timings") or t
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        finally:
+            c.close()
+            LIVE.end(job)
+        if not t:
+            STATS["cancelled" if cancelled.is_set() else "errors"] += 1
+            return self.reply(499 if cancelled.is_set() else 502, {"error": "cancelled" if cancelled.is_set() else "upstream failed"})
+        t = dict(t, predicted_n=0)            # n_predict 0: the token llama-server reports is not kept as a reply
+        kind = self.kind(kind, sess, t)
+        account(t, sess, kind)
+        sess.held = conv_key(o["messages"][:-1], o)
+        STATS["warmed"] += 1
+        self.reply(200, {"warm": "done", "context_tokens": t.get("prompt_n", 0) + t.get("cache_n", 0),
+                         "usage": {"prompt_tokens": n_prompt, "completion_tokens": 0, "total_tokens": n_prompt,
+                                   "prompt_tokens_details": {"cached_tokens": t.get("cache_n", 0)}},
+                         "housho": dict(info_block(t, sess, kind, t0, None), warm=True)})
 
     def chunk(self, b):
         self.wfile.write(b"%x\r\n%s\r\n" % (len(b), b))
@@ -344,6 +446,7 @@ class H(BaseHTTPRequestHandler):
         return kind
 
 
+UI_PAGE = ui_page()
 load_state()
 srv = ThreadingHTTPServer((args.host, args.port), H)
 srv.daemon_threads = True

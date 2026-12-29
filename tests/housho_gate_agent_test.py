@@ -52,6 +52,22 @@ class Up(BaseHTTPRequestHandler):
         SEEN.append(o)
         msg = dict(script(o["messages"]), role="assistant")
         t = {"prompt_n": 10, "cache_n": 90, "predicted_n": 7, "prompt_ms": 5, "draft_n": 6, "draft_n_accepted": 3}
+        if o.get("stream"):   # as llama-server streams: progress, text, tool call pieces, then usage + timings
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            ev = [{"choices": [{"delta": {"role": "assistant"}}], "prompt_progress": {"total": 100, "cache": 90, "processed": 100}}]
+            if msg.get("content"):
+                ev += [{"choices": [{"delta": {"content": msg["content"][:3]}}]}, {"choices": [{"delta": {"content": msg["content"][3:]}}]}]
+            for i, c in enumerate(msg.get("tool_calls") or []):
+                a = c["function"]["arguments"]
+                ev += [{"choices": [{"delta": {"tool_calls": [{"index": i, "id": c["id"], "type": "function",
+                                                               "function": {"name": c["function"]["name"], "arguments": a[:5]}}]}}]},
+                       {"choices": [{"delta": {"tool_calls": [{"index": i, "function": {"arguments": a[5:]}}]}}]}]
+            ev += [{"choices": [{"delta": {}, "finish_reason": "tool_calls" if msg.get("tool_calls") else "stop"}]},
+                   {"choices": [], "usage": {"completion_tokens": 7}, "timings": t}]
+            for e in ev:
+                self.wfile.write(b"data: " + json.dumps(e).encode() + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush(); self.close_connection = True
+            return
         b = json.dumps({"choices": [{"message": msg, "finish_reason": "tool_calls" if msg.get("tool_calls") else "stop"}],
                         "timings": t, "usage": {"completion_tokens": 7}}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -98,6 +114,7 @@ try:
     check("fork worker starts with the lead's messages", worker["messages"][:len(lead_at_fork["messages"])] == lead_at_fork["messages"])
     check("fork worker has the lead's tools", worker["tools"] == lead_first["tools"] and any(t["function"]["name"] == "fork" for t in worker["tools"]))
     check("reasoning default xhigh", lead_first["chat_template_kwargs"]["reasoning_effort"] == "xhigh")
+    check("model calls are streamed (for the live view)", all(o.get("stream") and o.get("return_progress") for o in SEEN))
     # stop a session whose command never returns
     sid = _call(BASE, "POST", "/v1/sessions", {"instruction": "sleep please", "workspace": work})["id"]
     ev = _call(BASE, "GET", f"/v1/sessions/{sid}/next?wait=10")

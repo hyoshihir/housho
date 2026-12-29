@@ -14,6 +14,7 @@ python3 tests/housho_gate_test.py            # gateway rules on a scripted upstr
 (`context`: new / continued / fork / started again, `evaluated_prompt_tokens`, `reused_context_tokens`, draft counts).
 Agent sessions (`/v1/sessions`, the harness protocol of housho-serve) run in `scripts/housho_gate_agent.py`; see
 "Agent sessions" below.
+The live view (`GET /ui`, `GET /v1/live`) and `"warm": true` work as on housho-serve; see "Live view and warm" below.
 
 All numbers: one run each, 2026-12-28, llama.cpp `a730967`, UD-IQ4_XS + `dflash-Muse-Glimmer-1.5-30B-Q4_K_M`,
 4 slots, 64k context, greedy, reasoning `low`. Raw data in [benchmarks/rtx4090/gate/](../benchmarks/rtx4090/gate/).
@@ -104,6 +105,27 @@ Reasoning `xhigh` (housho's default for Muse Glimmer), one run each:
 With agents 3 the model did the small task itself (as the prompt advises for small or coupled work). Told to fork,
 it forked 2 workers: they evaluated 2.5k prompt tokens and took 48.9k from the lead's context (2 slot copies in the
 llama-server log). Draft acceptance in the agent runs: 0.54-0.58.
+
+## Live view and warm
+
+![live view on llama.cpp](gate-live-ui.png)
+
+`http://<host>:20561/ui` is housho-serve's live page (read from `src/server/live_ui.inc` at start, so both stay the
+same). `scripts/housho_gate_live.py` builds `/v1/live` and the page's `/v1/stats` fields from llama-server's `/slots`
+(busy or not, tokens in the slot, tokens generated, task id) and `/metrics` (prompt tokens per batch, generated
+tokens per finished task, `llama_decode()` calls as steps; the serve script passes `--metrics`), GPU numbers from
+`nvidia-smi`, and the gateway's own requests (owner, start, time to first token). One cell is one slot; an idle slot
+that keeps a context is "保持". The gateway streams its agents' model calls and asks for `return_progress` on streamed
+chat requests, so prefill progress and the text being written show for those (the progress chunks are not relayed
+unless the client asked for them). Requests are matched to slots by order (llama-server numbers tasks in arrival
+order); requests sent to llama-server directly can shift this. There is no "memory wait" or "shared-prefix wait"
+state: llama-server does not report them.
+
+`"warm": true` (housho-code sends it when it resumes or takes over a session): the messages end with an assistant
+message; the gateway renders them followed by two different user turns (`/apply-template`), and evaluates what both
+start with (the text the next request starts with) with `/completion`, `n_predict` 0. Measured (one run): 8,005
+tokens warmed in 2.25 s; the next turn evaluated 9 tokens, reused 8,005, first token 0.03 s. The same warm request
+again answers `{"warm": "already"}` at once.
 
 ## Relation to Strata (OSDI '26)
 

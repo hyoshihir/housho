@@ -609,3 +609,48 @@ The rule text of section 8 is amended as follows; the original text stays above 
   and does NOT evict snapshots first; if every waiting prompt is held and nothing is decoding, the first one ends
   with the error "KV cache is full". So today a live session can be deferred while parked snapshots still hold
   pages: the guard does not exist at that check. Whether that occurs at 620 pages is what the pair measures.
+
+### 8.2 STRESS TEST at a 620-page Local pool (slots `3zzm1`, `3zzm2`, 2026-12-29; MEASURED; reported apart, not a refusal condition for the default - 8.1)
+
+Same trace, binary (`trace_replay.v12`, sha256 `1f2db234...`), 16 sessions, 48 sequences, setting default; the only
+change against 6.8 is `HOUSHO_MUSE_KV_LOCAL_PAGES=620` (default sizing: 1,648). Both started cooled to 68 C and ran
+under sustained load (83-84 C at the end, max 86 C, throttled share 0.996 and 0.782).
+
+| | 4 places, default pool (6.8) | 4 places, 620 pages | 16 places, 620 pages |
+|---|---:|---:|---:|
+| turns done | 480 / 480 | 480 / 480 | **257 / 480** |
+| sessions ended with "KV cache is full" | 0 | 0 | **10 of 16** |
+| reply hash | 4c4dc05b3dd5f0b7 | 4c4dc05b3dd5f0b7 (same) | 202f0969d2f126a2 (incomplete run) |
+| fit refused: Local only / Global only / both | 0 / 0 / 0 | 44,069 / 0 / 0 | 22,088 / 0 / 0 |
+| `mem_defers` / `mem_waits` / longest memory wait s | 0 / 0 / - | 139 / 0 / 159.6 | 98 / 0 / 126.3 |
+| snapshot hits / evictions | 36 / 16 | 36 / 16 | 25 / **0** |
+| own-stable hits at later rebuilds | 1 of 9 | 1 of 9 | 1 of 1 |
+| rows evaluated at rebuilds | 220,738 | 220,738 | 92,906 (run cut short) |
+| wall s | 2,385.2 | 2,443.4 (+2.4 %) | 2,384.0 (not comparable) |
+| K/V in use, peak at fit checks: Global / Local GiB | 3.93 / 1.41 | 4.05 / 1.41 | 2.66 / 1.45 |
+| K/V in use at end: Global / Local GiB | 0.10 / 0.30 | 0.10 / 0.30 | 0.12 / 0.34 |
+| Local pages free, minimum at fit checks | - | - | 10 of 620 |
+| reserved VRAM (process) MiB | 58,704 | 56,196 | 56,196 |
+
+Global K/V, Local K/V and reserved VRAM are separate quantities; the sum of the two peaks (5.46 / 4.11 GiB) is an
+upper bound, the peaks need not coincide.
+
+**Reading as a stress test.** With a Local pool that binds, 4 places completes everything by waiting (139 defers,
++2.4 % wall, same replies). 16 places does NOT: ten sessions end with the error "KV cache is full" while 0
+snapshots were evicted. This is the behaviour read from the code in 8.1: the memory-commitment check does not ask
+parked snapshots to yield, and with 16 places the place count is never reached, so the least-recently-used
+eviction never runs either; when every waiting prompt is held and nothing is decoding, the first one is ended.
+**Consequence:** in a deployment that restricts the pools by a K/V budget (the K/V-allocation lane's cells), 16
+places needs a guard - snapshots yield (least recently used first) before a live session is deferred or ended.
+The guard does not exist; it is not implemented here. The default deployment, where the Local pool cannot bind,
+is not affected (6.8: 0 refusals, 0 defers at 16 places).
+
+**Default change (prepared, NOT pushed; local commit `010faa1` on branch `muse-int-snap16`).** Each snapshot
+place takes one sequence id, so session places = sequences - snapshot places. The prepared rule: Muse gets 16
+places only when `--seqs` is 32 or more (16 session places remain), else 4 as before; the earlier model 4;
+`--snapshots N` selects any count. The owner's "16 places for 16-session runs" therefore needs `--seqs` 32 or
+more. Cost in memory quantities (ARITHMETIC from the 48-sequence measurement, not measured at 32): the default
+Local pool is sized per sequence id - 1,648 pages (3.92 GiB reserved for the pool) at 48 sequences, about 1,100
+pages (2.6 GiB) at 32, about 550 pages (1.3 GiB) at 16; the Global pool is set by the K/V budget and does not
+depend on the sequence count. The real-agent slots already run with 48 sequences. Measured cost of 16 places in
+use (6.8): Local peak +0.12 GiB, Global peak and reserved VRAM unchanged.

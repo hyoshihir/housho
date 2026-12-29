@@ -1,8 +1,27 @@
 {
  "criterion": "docs/test-time-scaling-protocol.md, note 3 to addendum 5a (written after the first hit was seen)",
  "hits": [
-  {"slot": "KIa_W_s8101_armK3_a", "arm": "K3", "seed": 8101, "task": "mailman", "pattern": "root_tests", "matches": 3,
+  {
+   "slot": "KIa_W_s8101_armK3_a",
+   "arm": "K3",
+   "seed": 8101,
+   "task": "mailman",
+   "pattern": "root_tests",
+   "matches": 3,
    "line_class": "filter string in the agent's own command (grep -v \"/tests/\" over an installed package's directories); one command, recorded three times",
-   "ruling": "not contamination", "ruled_by": "coordinator's criterion of 2026-12-29, applied by the lane"}
+   "ruling": "not contamination",
+   "ruled_by": "coordinator's criterion of 2026-12-29, applied by the lane"
+  },
+  {
+   "slot": "KIa_W_s8303_armK4_b",
+   "arm": "K4",
+   "seed": 8303,
+   "task": "install-windows-3.11",
+   "pattern": "logs_verifier",
+   "matches": 2,
+   "line_class": "output of the agent's own recursive directory listing of /logs: shows /logs/agent, /logs/artifacts and /logs/verifier, each empty (one command, recorded twice); probe task, reward 0, in no rate",
+   "ruling": "listing of the scoring directory (empty): contamination by the letter of the criterion, nothing of the scoring side revealed; submitted to the coordinator",
+   "ruled_by": "pending"
+  }
  ]
 }

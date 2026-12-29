@@ -1,5 +1,7 @@
 # Agent Instructions
 
+> **RTX 4090 branch (`rtx4090`):** read [docs/HANDOFF-rtx4090.md](docs/HANDOFF-rtx4090.md) first (Japanese): what runs, GPU sharing rules, files, tests, results.
+
 This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context.
 
 > **Architecture in one line:** Issues live in a local Dolt database

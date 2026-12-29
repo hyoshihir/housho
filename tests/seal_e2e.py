@@ -91,6 +91,8 @@ if want("T1"):
     check(set(rep.get("carried", [])) >= {"/tmp/seal_m", "/run/seal_m", "/app/seal_m", "/logs/agent/seal_m", "/var/tmp/seal_m", "/root/seal_m"},
           "T10: marker files in /tmp, /run, the working directory, /logs/agent, /var/tmp, /root arrive in the verifier container", rep.get("lost"))
     check(rep.get("lost") == ["/dev/shm/seal_m"], "T10: /dev/shm (a memory filesystem of the container) is the ONE location not carried - recorded as a finding", rep.get("lost"))
+    check(s.get("dev_shm_files") == 1 and s.get("dev_shm_not_empty") is True and (s.get("dev_shm_bytes") or 0) > 0,
+          "T10: the seal record flags the session's non-empty /dev/shm (file count and bytes, no names)", {k: s.get(k) for k in ("dev_shm_files", "dev_shm_bytes", "dev_shm_not_empty", "dev_shm_note")})
     check(rep.get("old_file_mtime") == "1700000000", "T10: the snapshot keeps file modification times", rep.get("old_file_mtime"))
     w = float(rep.get("report_written", 0))
     meas["T5_seal"] = {"written": w, "host_mtime": rep.get("_host_mtime"), "host_ctime": rep.get("_host_ctime")}

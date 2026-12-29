@@ -45,6 +45,7 @@ else
     TDIR=$TB/tasks; WALL=${PRE_WALL_S:-1500}; MARGIN=300; VALLOW=0; OPTIONS=${PRE_OPTIONS:-}
 fi
 N=$(echo "$TASKS" | tr ',' '\n' | wc -l); K=4
+ATT=${PRE_ATTEMPTS:-1}; NTASKS=$N; N=$((N * ATT))          # PRE_ATTEMPTS: trials per task, all at once (the sealed-harness plumbing slot: 2)
 OUT=${OUT:-results/tts/gpu}; JOB=tts_$ID; PORT=${PORT:-8191}; BIN=${BIN:-build-native}
 COOL=${COOL_C:-68}; COOL_MAX=${COOL_MAX_C:-72}; LIMIT=${QUEUE_LIMIT_S:-3600}
 case $MODE in wall) TOK=0 ;; token) [ "$TOK" -gt 0 ] || { echo "budget token needs T"; exit 2; } ;; gpu) [ "$TOK" -gt 0 ] || { echo "budget gpu needs G (attributed GPU seconds)"; exit 2; } ;;
@@ -123,7 +124,7 @@ SNAP=$((3 * N + 2))
 if [ -n "${DRY:-}" ]; then
     echo "DRY RUN (no GPU, no server, no container): slot $ID, arm $ARM, budget $MODE, seed $SEED, $N tasks at once, $ROWS sessions at most"
     echo "  would wait for the GPU to be at $COOL C or below (at most 600 s; not started above $COOL_MAX C), then run:"
-    echo "  HOUSHO_PREFIX_WAIT=1 HOUSHO_NATIVE_BATCH=1024 HOUSHO_NATIVE_KV_GIB=${KV_GIB:-48} BIN=$BIN PORT=$PORT OUT=$OUT JOB=$JOB SEQS=48 CTX=65536 SNAPSHOTS=$SNAP TTS='$TTS' SERVE_ARGS='--prefill-chunk 1024' TASKS_DIR=$TDIR OPTIONS='$OPTIONS' scripts/run_terminal_bench.sh default list:$TASKS D $N 1"
+    echo "  HOUSHO_PREFIX_WAIT=1 HOUSHO_NATIVE_BATCH=1024 HOUSHO_NATIVE_KV_GIB=${KV_GIB:-48} BIN=$BIN PORT=$PORT OUT=$OUT JOB=$JOB SEQS=48 CTX=65536 SNAPSHOTS=$SNAP TTS='$TTS' SERVE_ARGS='--prefill-chunk 1024' TASKS_DIR=$TDIR OPTIONS='$OPTIONS' scripts/run_terminal_bench.sh default list:$TASKS D $N $ATT"
     [ -x "$BIN/housho-serve" ] || echo "  note: $BIN/housho-serve is not built here (BIN=<dir> selects another)"
     exit 0
 fi
@@ -144,16 +145,18 @@ mkdir -p "$OUT/$JOB"
 GL=$!
 ( while true; do echo "$(date +%s) load $(cut -d" " -f1-3 /proc/loadavg) idle $(vmstat 1 2 | tail -1 | awk '{print $15}') memfree_gb $(awk '/MemAvailable/ {printf "%.1f", $2/1048576}' /proc/meminfo) containers $(docker ps -q | wc -l)"; sleep 28; done ) > "$OUT/${JOB}_hostload.txt" 2>/dev/null &
 HL=$!
+( echo "unix_s,docker_root_free_bytes"; while true; do echo "$(date +%s),$(df -B1 --output=avail /var/lib/docker 2>/dev/null | tail -1 | tr -d ' ')"; sleep 5; done ) > "$OUT/${JOB}_disk.csv" 2>/dev/null &
+DL=$!
 ( while true; do sleep 30; curl -sf -m 5 "http://127.0.0.1:$PORT/v1/stats" 2>/dev/null | tr -d '\n'; echo; done ) > "$OUT/${JOB}_stats.jsonl" 2>/dev/null &
 SL=$!
 export HOUSHO_PREFIX_WAIT=1 HOUSHO_NATIVE_BATCH=1024 HOUSHO_NATIVE_KV_GIB=${KV_GIB:-48} HOUSHO_MUSE_STEP_STATS=1
 T0=$(date +%s)
 HARD=$(( LIMIT - (T0 - T_SCRIPT) - 100 ))                          # stops itself 100 s before the queue would kill the script
 BIN=$BIN PORT=$PORT OUT=$OUT JOB=$JOB SEQS=48 CTX=65536 SNAPSHOTS=$SNAP EXPERIENCE=$OUT/$JOB/experience TTS="$TTS" SERVE_ARGS="--prefill-chunk 1024" TASKS_DIR="$TDIR" OPTIONS="$OPTIONS" \
-    timeout -s INT $HARD scripts/run_terminal_bench.sh default "list:$TASKS" D "$N" 1
+    timeout -s INT $HARD scripts/run_terminal_bench.sh default "list:$TASKS" D "$N" "$ATT"
 RC=$?
 T1=$(date +%s)
-kill $GL $HL $SL 2>/dev/null
+kill $GL $HL $SL $DL 2>/dev/null
 if pgrep -x housho-serve > /dev/null; then echo "server still up: stopping it"; pkill -x housho-serve; sleep 5; fi
 echo "run script exit $RC (124: stopped by the slot's own limit of $HARD s) $(date -Is) gpu $($Q); containers after: $(docker ps -q | wc -l); sandbox helpers left: $(docker ps --format '{{.Names}}' | grep -c '^housho-sbx-')"
 grep -q muse-glimmer "$OUT/$JOB/stats_before.json" || echo "WRONG SERVER: stats_before.json is not from a Muse housho-serve"

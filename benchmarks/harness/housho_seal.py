@@ -12,6 +12,8 @@ What it changes, and nothing else (no task definition, limit, verifier or Docker
   verifier      a NEW container of the same Compose project and the same generated overrides (limits, environment,
                 network) is started from the snapshot image; Harbor's unchanged shared-mode verifier code then runs
                 against it. /logs/verifier is created only there.
+  /dev/shm      is memory of the container and is NOT in a snapshot; the number of files and bytes under it at the seal
+                are recorded (no names) and a non-empty one is flagged in the record (dev_shm_not_empty).
   refusals      an agent that itself created /logs/verifier or /tests: the session is INVALID, no verifier runs (a class
                 of its own). A snapshot that cannot be taken (disk guard, failure): no verifier runs, the value is
                 MISSING, never a zero. In both cases every later call raises, so Harbor records an exception, no reward.
@@ -233,6 +235,12 @@ if DockerEnvironment is not None:
                         rec["scoring_paths_before_pause"] = await self._present()
                     except Exception as e:           # informative only; the changed-path list below decides
                         rec["scoring_paths_before_pause"] = f"not read: {e}"[:200]
+                    try:                             # /dev/shm is NOT carried by a snapshot: count and bytes (no names), so a non-empty one is flagged
+                        r = await DockerEnvironment.exec(self, "find /dev/shm -xdev -type f 2>/dev/null | wc -l; du -sb /dev/shm 2>/dev/null | cut -f1", user="root", timeout_sec=30)
+                        v = [int(x) for x in (r.stdout or "").split() if x.isdigit()]
+                        rec.update(dev_shm_files=v[0] if v else None, dev_shm_bytes=v[1] if len(v) > 1 else None, dev_shm_not_empty=bool(v and v[0] > 0))
+                    except Exception as e:
+                        rec.update(dev_shm_files=None, dev_shm_bytes=None, dev_shm_not_empty=None, dev_shm_note=f"not read: {e}"[:200])
                     self.seal_state = "sealing"
                     rc, _, err = await _docker("pause", cid, timeout=60)
                     if rc != 0:
@@ -285,6 +293,8 @@ if DockerEnvironment is not None:
                         return rec
                     self._seal_image = image
                     rec["snapshot_image"] = image
+                    st = os.statvfs(root.strip() if root.strip() else "/")
+                    rec["free_disk_bytes_after_commit"] = st.f_bavail * st.f_frsize
                     t = time.time()
                     rc, _, err = await _docker("rm", "-f", cid, timeout=120)
                     if rc != 0:

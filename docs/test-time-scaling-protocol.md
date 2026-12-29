@@ -1422,3 +1422,30 @@ dependence", not as proof.
 Settled the same day by test T5 of the design note (both environments): the download keeps the in-container
 modification time cut to the whole second. Check (a) therefore holds, with a false-alarm margin of up to 1 s
 (a file can look older than it is, never newer); 0 found in 180 sessions stands.
+
+### Addendum 5c (2026-12-29, registered BEFORE queuing): one plumbing slot through the sealed harness
+
+Owner's ruling relayed by the coordinator: ONE GPU slot (about 35 minutes) through the sealed harness
+(`docs/tts-harness-verifier-isolation-design.md`) is allowed, as the precondition for turning the class on by
+default. Nothing else is approved: K-Ib and later, K5 and K6 wait.
+
+* **What runs.** Slot `6s01_tts_KS_seal_plumbing` (lane 6): six sessions at once, two each of bn-fit-modify,
+  mteb-retrieve and rstan-to-pystan - the three tasks solved by every arm at every seed of K-Ia -, one arm with
+  K3's settings (present rule, appended notice), `HOUSHO_SEAL=1`, wall budget 1,700 s, seed 9404, the frozen
+  binary of K-Ia (SHA-256 3c420125...4cf03a), official sampling, the same cool-down rule (start at 68 C or
+  below; start temperature recorded). Both sessions of a task carry the same seed; they are two plumbing
+  samples, not two independent draws.
+* **What it must show.** (i) A reward of 1 arrives through the sealed path on a benchmark task. (ii) Per
+  session: writable-layer bytes, seal seconds (pause, size, commit, terminate, verifier-container start), free
+  disk before and after the commit, the scoring-path checks at start and at the seal, the cut-at-budget fields,
+  the `/dev/shm` count. (iii) For six concurrent real sessions: the peak extra disk (Docker root sampled every
+  5 s through the slot, and the records).
+* **What it is not.** A plumbing run. Its solved count is NOT compared with K-Ia, enters no table of any arm
+  and is no result about K3 or any arm. Results of the sealed harness are never pooled with those of the
+  present one and are not official.
+* **Guards.** The disk guard stays (10 GB must remain free, at most 6 GB per layer; a refused snapshot is a
+  MISSING value, not a zero); commits serialised; nothing on the host is deleted or pruned. If the guard fires,
+  a session is invalid, a seal fails or anything else is anomalous: stop and report before anything further.
+* **Checks after the slot.** The contamination check of note 2 / note 7 as on every K-Ia slot (a hit is now an
+  anomaly by design); every session's seal record; nothing with our label left; the turn account.
+

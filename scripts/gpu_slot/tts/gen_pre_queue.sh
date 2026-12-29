@@ -57,5 +57,8 @@ case $B in
     K1) i=0; for x in 8101:K1 8101:K3 8101:K4 8101:K4L 8202:K3 8202:K4 8202:K4L 8202:K1 8303:K4 8303:K4L 8303:K1 8303:K3; do sd=${x%%:*}; a=${x##*:};
             i=$((i + 1)); wrap 6k$(printf %02d $i)_tts_K1a_W_s${sd}_arm$a.sh "PRE_SET=devwide PRE_TASKS=mailman,custom-memory-heap-crash,rstan-to-pystan,fix-ocaml-gc,mteb-retrieve,path-tracing PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "KIa_W_s${sd}_arm${a}_a $a wall $sd"
             i=$((i + 1)); wrap 6k$(printf %02d $i)_tts_K1a_W_s${sd}_arm$a.sh "PRE_SET=devwide PRE_TASKS=build-pov-ray,compile-compcert,protein-assembly,bn-fit-modify,dna-assembly,install-windows-3.11 PRE_WALL_S=$4 PRE_TSTAR=$5" "KIa_W_s${sd}_arm${a}_b $a wall $sd"; done ;;
+    # KS (addendum 5c): ONE plumbing slot through the sealed harness (HOUSHO_SEAL=1), arm K3's settings, three tasks solved by every
+    # arm at every seed of K-Ia, two sessions each. In no table of any arm; never compared with K-Ia.
+    KS) wrap 6s01_tts_KS_seal_plumbing.sh "HOUSHO_SEAL=1 PRE_ATTEMPTS=2 PRE_SET=devwide PRE_TASKS=bn-fit-modify,mteb-retrieve,rstan-to-pystan PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "KS_seal_plumbing K3 wall 9404" ;;
     *) echo "unknown block $B"; exit 2 ;;
 esac

@@ -84,6 +84,12 @@ def check_required_caveats(path: Path, text: str) -> None:
         errors.append(f"{path.name}: missing mechanical gate unmeasured-shapes scope caveat")
     if "3,024" not in text or "1,123" not in text or "826" not in text or "381" not in text:
         errors.append(f"{path.name}: missing 10-min steady-state representative values (3,024/1,123, 826/381)")
+    if "2,721" not in text or "66.4%" not in text:
+        errors.append(f"{path.name}: missing prominent combined P0+P1+P2 vs Baseline match figure (2,721/4,096, 66.4%)")
+    if "+0.0%" not in text:
+        errors.append(f"{path.name}: missing Llama3-70B g=128 no-speedup (+0.0%) case")
+    if "not universal thresholds" not in low:
+        errors.append(f"{path.name}: missing shared-load non-universal gate threshold caveat")
 
     forbidden = [
         r"match identically \(`first_div = -1`",

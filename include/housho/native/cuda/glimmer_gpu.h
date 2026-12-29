@@ -30,6 +30,8 @@ public:
     };
 
     GlimmerGpu(const SafeTensors & st, const Options & opt);
+    // Synthetic-weight full 52-layer engine for E2E kernel/thermal benchmarking on hosts without the 58 GB checkpoint.
+    static std::unique_ptr<GlimmerGpu> create_synthetic(const Options & opt);
     ~GlimmerGpu();
     GlimmerGpu(const GlimmerGpu &) = delete;
     GlimmerGpu & operator=(const GlimmerGpu &) = delete;
@@ -51,6 +53,7 @@ public:
     double last_step_ms() const;                   // GPU time of the last step (events), without the host copies
 
 private:
+    GlimmerGpu(const Options & opt, bool synthetic);
     struct Impl;
     std::unique_ptr<Impl> p_;
 };

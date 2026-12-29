@@ -460,6 +460,53 @@ int main(int argc, char ** argv) {
             cudaFree(d_gu); cudaFree(d_a1); cudaFree(d_a2);
         }
 
+        // --- Mechanical P0/P1 Gate Predicate Consistency Test ---
+        // Locks every empirically measured (n, pos) and (B, ctx) crossover point against glimmer_use_prefill_fa2 /
+        // glimmer_use_decode_gqa so future gate edits cannot silently reintroduce short-ctx / small-batch regressions.
+        printf("\n=== P0/P1 Gate Predicate Consistency Check ===\n");
+        {
+            struct P0Pt { int n; int pos; bool expect_fa2; };
+            const P0Pt p0_pts[] = {
+                {1, 0, false}, {15, 2560, false},
+                {16, 0, false}, {16, 64, false}, {16, 128, false}, {16, 192, false}, {16, 256, false}, {16, 384, true}, {16, 512, true}, {16, 2560, true},
+                {24, 0, false}, {24, 64, false}, {24, 128, false}, {24, 384, true},
+                {32, 0, false}, {32, 64, false}, {32, 128, true}, {32, 256, true}, {32, 512, true},
+                {48, 0, false}, {48, 64, false}, {48, 128, true}, {48, 512, true},
+                {64, 0, true},  {64, 64, true},  {64, 512, true},  {512, 0, true}, {512, 2560, true},
+            };
+            int p0_fail = 0;
+            for (const auto & pt : p0_pts) {
+                const bool got = glimmer_use_prefill_fa2(pt.n, pt.pos);
+                if (got != pt.expect_fa2) {
+                    fprintf(stderr, "  GATE FAIL P0(n=%d, pos=%d): got=%d expect=%d\n", pt.n, pt.pos, got, pt.expect_fa2);
+                    p0_fail++;
+                }
+            }
+            struct P1Pt { int B; int ctx; bool expect_gqa; };
+            const P1Pt p1_pts[] = {
+                {1, 32, false}, {1, 100, false}, {1, 256, false}, {1, 512, true}, {1, 1024, true}, {1, 3000, true},
+                {2, 32, false}, {2, 100, false}, {2, 256, false}, {2, 512, true}, {2, 1024, true}, {2, 3000, true},
+                {4, 32, false}, {4, 100, false}, {4, 256, true},  {4, 512, true}, {4, 1024, true}, {4, 3000, true},
+                {8, 32, false}, {8, 100, false}, {8, 256, true},  {8, 512, true}, {8, 1024, true}, {8, 3000, true},
+                {16, 0, true},  {16, 100, true}, {16, 3000, true},
+                {32, 0, true},  {32, 100, true}, {32, 3000, true},
+                {64, 100, true}, {64, 3000, true},
+            };
+            int p1_fail = 0;
+            for (const auto & pt : p1_pts) {
+                const bool got = glimmer_use_decode_gqa(pt.B, pt.ctx);
+                if (got != pt.expect_gqa) {
+                    fprintf(stderr, "  GATE FAIL P1(B=%d, ctx=%d): got=%d expect=%d\n", pt.B, pt.ctx, got, pt.expect_gqa);
+                    p1_fail++;
+                }
+            }
+            if (p0_fail || p1_fail) bad += p0_fail + p1_fail;
+            printf("  P0 gate points: %zu checked (%d fail) | P1 gate points: %zu checked (%d fail) -> %s\n",
+                   sizeof(p0_pts) / sizeof(p0_pts[0]), p0_fail,
+                   sizeof(p1_pts) / sizeof(p1_pts[0]), p1_fail,
+                   (p0_fail + p1_fail) == 0 ? "ok" : "FAIL");
+        }
+
         if (do_bench && bad == 0) {
             printf("\n=== 11-rep Interleaved Benchmark (per-layer & 52-layer = 13*FULL + 39*SWA) ===\n");
             const int S_def = (prop.multiProcessorCount <= 64) ? 2 : 4;

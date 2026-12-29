@@ -257,3 +257,47 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
   - `P2_long_1536 (SWA+ring)`: `max_diff = 0.0550`, `rel L2 = 2.29e-3`, `Top5 = 5/5`, `Top10 = 10/10`, **`256/256` (`first_div = -1`)**.
 
 ![P1 Gate Calibration & P2 GX10 Half-Traffic Savings](fig_p2_and_gates.png)
+
+### 13. Full 52-Layer E2E Separated P0 / P1 / P2 Ablation (A100 GPU 7 & GX10, Idle 0%)
+
+Measured through the exact production `GlimmerGpu::step` engine (`GlimmerGpu::create_synthetic`, 7-rep median `[IQR]`, CUDA Graphs enabled for decode, idle 0% GPUs):
+
+| Platform & Config | `prefill n=512 c0` | `3×512 (1,536 tok)` | `prefill n=512 c2560` | `B=1 c100` | `B=16 c3000` | `B=32 c3000` |
+|---|---:|---:|---:|---:|---:|---:|
+| **A100** Baseline `(0,0,0)` | `199.34 ms` (2,568) | `821.78 ms` | `482.83 [482.79–482.84] ms` (1,060) | `15.86 ms` | `32.59 ms` (491) | `47.50 [47.49–47.51] ms` (674) |
+| **A100** `+P0 (1,0,0)` | `161.68 ms` (**-37.7**) | `491.70 ms` (**-330.1**) | `169.87 [169.85–169.89] ms` (**-313.0**) | `15.82 ms` | `32.64 ms` | `47.46 ms` (0) |
+| **A100** `+P0+P1 (1,1,0)` | `161.73 ms` | `491.91 ms` | `170.04 ms` | `15.81 ms` | **`20.99 ms` (-11.7)** | **`27.62 [27.62–27.62] ms` (-19.8, 1.72x)** |
+| **A100** **`+P0+P1+P2 (1,1,1)`** | **`157.47 ms` (-4.3, 3,251)** | **`481.19 ms` (-10.7)** | **`166.75 [166.71–166.76] ms` (-3.3, 3,071)** | `15.83 ms` | **`20.94 ms` (764)** | **`27.52 [27.51–27.52] ms` (1,163)** |
+| **GX10** Baseline `(0,0,0)` | `681.95 ms` (751) | `2,372.25 ms` | `1,081.02 [1,078.5–1,081.3] ms` (474) | `59.20 ms` | `88.81 ms` (180) | `119.50 [119.48–119.58] ms` (268) |
+| **GX10** `+P0 (1,0,0)` | `632.38 ms` (**-49.6**) | `1,900.54 ms` (**-471.7**) | `641.37 [641.20–642.02] ms` (**-439.7, 1.69x**) | `58.61 ms` | `88.78 ms` | `119.74 ms` (0) |
+| **GX10** `+P0+P1 (1,1,0)` | `632.12 ms` | `1,902.74 ms` | `643.73 ms` | `58.61 ms` | **`69.22 ms` (-19.6)** | **`83.32 [83.30–83.39] ms` (-36.4, 1.43x)** |
+| **GX10** **`+P0+P1+P2 (1,1,1)`** | **`605.79 ms` (-26.3, 845)** | **`1,825.84 ms` (-76.9)** | **`617.06 [616.78–617.15] ms` (-26.7, 830)** | `58.70 ms` | **`69.25 ms` (231)** | **`83.45 [83.35–83.46] ms` (384)** |
+
+*(Mechanical gate test: `glimmer_use_prefill_fa2` and `glimmer_use_decode_gqa` in `glimmer_attn.h` are verified across 60 measured points — 28 P0 + 32 P1, 0 fail — in `glimmer_attn_check`.)*
+
+![Full 52-Layer Separated P0/P1/P2 E2E Ablation](fig_e2e_ablation.png)
+
+### 14. 10-Minute (600s) Full-Model Thermal Steady-State Soak (A100 GPU 7 & GX10, Idle Start)
+
+Continuous full-model loop (`1× prefill n=512 c2560` + `4× decode B=32 c3000` per cycle, `P0+P1+P2` all enabled), sampling speed + `nvidia-smi` (temp, SM clock, power, util) every 30 s from `T=0` to `T=600 s`:
+
+| Platform (Idle Start) | Cycles (600s) | Temp (`T=0 → Plateau`) | SM Clock (`T=0 → 600s`) | Power | Prefill (`first60 → last60`) | Decode (`first60 → last60`) |
+|---|---:|---|---|---|---|---|
+| **A100 GPU 7** (`sm_80`, Driver `580.178.04`, CUDA `12.9.86`) | 2,107 | `47 °C → 76–78 °C` (plateau `T~210s`) | `1410 → 1380–1410 MHz` | `279–294 W` (pre) / `130–170 W` (dec) | `165.47 → 169.29 ms` (`3,094 → 3,024 tok/s`, **`+2.31%`**) | `28.04 → 28.50 ms` (`1,141 → 1,123 tok/s`, **`+1.66%`**) |
+| **GX10 / GB10** (`sm_121`, Driver `580.159.03`, CUDA `13.0.88`) | 627 | `49 °C → 68–71 °C` (plateau `T~330s`) | `2574 → 2528–2509 MHz` | `62.4–67.0 W` | `619.32 → 619.95 ms` (`826.7 → 825.9 tok/s`, **`+0.10%`**) | `84.15 → 84.10 ms` (`380.3 → 380.5 tok/s`, **`-0.07%`**) |
+
+Both GPUs reached true thermal steady state well before `T=600s` (A100 at ~3.5 min, GX10 at ~5.5 min) with zero thermal throttling; after reaching plateau, A100 held completely flat (`169.2–169.3 ms` prefill / `28.34–28.43 ms` decode across `T=330..600s`) and GX10 held within `±0.1%` across all 10 minutes.
+
+![10-Minute Full-Model Thermal Steady-State Soak](fig_thermal_600s.png)
+
+### 15. Real-Text Long-Form Generation Consistency (`1,024` Prompt Tokens → `512` Greedy Tokens)
+
+Using a real tokenized technical document (`GETTING_STARTED.md + README.md`, 1,024 tokens, outside the 3 regression prompts) on the real `Muse-Glimmer-1.5-30B` INT4 checkpoint (A100 GPU 7):
+
+| Comparison | `MaxLogitDiff` | `Rel L2` | `Top5` / `Top10` | `512`-Token Greedy Match (`first_div`) |
+|---|---:|---:|---:|---:|
+| `P0+P1 (P2=0)` vs `Baseline (0,0,0)` | `0.2373` | `3.524e-3` | `4/5` / `10/10` | `218 / 512` (`first_div = 213`) |
+| `P0+P1+P2 (1,1,1)` vs `Baseline (0,0,0)` | `0.2765` | `4.039e-3` | `5/5` / `9/10` | **`512 / 512` (`first_div = -1`)** |
+| `P0+P1+P2 (1,1,1)` vs `P0+P1 (1,1,0)` (P2 isolated) | `0.3940` | `4.475e-3` | `4/5` / `9/10` | `218 / 512` (`first_div = 213`) |
+
+*Finding:* On real natural text, both BF16-MMA attention (`P0/P1`, `MaxDiff=0.2373`) and BF16-intermediate `P2` (`MaxDiff=0.3940` vs `P0+P1`) stay within BF16 rounding (`RelL2 ~ 3.5–4.5e-3`, `Top10 9–10/10`), yet can flip a close top-1 tie over 512-token greedy rollouts (step 213 here; `P0+P1+P2` happened to remain on Baseline's side of that tie for all 512 tokens). Runtime switches `HOUSHO_GLIMMER_{PREFILL_FA2,DECODE_GQA,P2_OPT}=0` remain available whenever strict FP32-path matching is required.

@@ -1107,6 +1107,25 @@ struct GlimmerGpu::Impl {
         return l;
     }
 
+    // Synthetic non-zero linear projection with identical layout/bytes to real weights (for E2E timing/thermal tests).
+    Linear make_linear_synthetic(int out, int in, bool i4) {
+        Linear l;
+        l.out = out, l.in = in, l.i4 = i4;
+        if (!i4) {
+            l.w = alloc<bf16>((size_t) out * in);
+            ck(cudaMemset(l.w, 0x3C, (size_t) out * in * 2), "syn w");
+            return l;
+        }
+        i4_alloc(l.q, out, in, opt.group);
+        const size_t groups = (size_t) (out / 16) * (in / opt.group) * 16;
+        ck(cudaMemset(l.q.q, 0x5A, (size_t) out * in / 2), "syn q");
+        ck(cudaMemset(l.q.scale, 0x20, groups * 2), "syn scale");
+        ck(cudaMemset(l.q.zero, 8, groups), "syn zero");
+        bytes += l.q.bytes();
+        i4_owned.push_back(l.q);
+        return l;
+    }
+
     // Y[n][out] (float32) = X[n][in] (bf16) * W[out][in]^T
     void gemm(const Linear & l, const bf16 * X, int n, float * Y) {
         if (!l.i4) {
@@ -1242,6 +1261,92 @@ GlimmerGpu::GlimmerGpu(const SafeTensors & st, const Options & opt) : p_(new Imp
     ck(cudaHostAlloc(&m.h_arg, T * sizeof(int), pflags), "pinned arg");
 }
 
+std::unique_ptr<GlimmerGpu> GlimmerGpu::create_synthetic(const Options & opt) {
+    struct Maker : GlimmerGpu {
+        Maker(const Options & o) : GlimmerGpu(o, true) {}
+    };
+    return std::make_unique<Maker>(opt);
+}
+
+GlimmerGpu::GlimmerGpu(const Options & opt, bool /*synthetic*/) : p_(new Impl) {
+    Impl & m = *p_;
+    m.opt = opt;
+    if (opt.max_tokens < 1 || opt.n_seq < 1 || opt.ctx_max < 1) throw std::runtime_error("glimmer: bad options");
+    ck(cudaSetDevice(opt.device), "cudaSetDevice");
+    const auto & dev = device_info(opt.device);
+    m.num_sms = dev.num_sms;
+    if (const char * e = getenv("HOUSHO_GLIMMER_ATTN_SPLIT")) m.attn_split_override = std::max(0, atoi(e));
+    if (const char * e = getenv("HOUSHO_GLIMMER_PREFILL_FA2")) m.prefill_fa2 = (atoi(e) != 0);
+    if (const char * e = getenv("HOUSHO_GLIMMER_DECODE_GQA")) m.decode_gqa = (atoi(e) != 0);
+    if (const char * e = getenv("HOUSHO_GLIMMER_P2_OPT")) m.p2_opt = (atoi(e) != 0);
+    if (const char * e = getenv("HOUSHO_I4_DEQUANT_THRESHOLD")) {
+        m.i4_dequant_threshold = std::max(I4_MAX_TOKENS, atoi(e));
+    } else {
+        m.i4_dequant_threshold = dev.is_gx10() ? 512 : 160;
+    }
+    ck(cudaStreamCreate(&m.stream), "stream");
+    ck(cudaEventCreate(&m.ev0), "event");
+    ck(cudaEventCreate(&m.ev1), "event");
+    ckb(cublasCreate(&m.cublas), "create");
+    ckb(cublasSetStream(m.cublas, m.stream), "setstream");
+    m.cublas_ws = m.alloc<char>(64u << 20);
+    ckb(cublasSetWorkspace(m.cublas, m.cublas_ws, 64u << 20), "workspace");
+    m.slots_swa = C::window + std::max(opt.max_tokens, opt.swa_slack);
+
+    m.emb = m.alloc<bf16>((size_t) V * H);
+    ck(cudaMemset(m.emb, 0x3C, (size_t) V * H * 2), "syn emb");
+    m.lm_head = m.make_linear_synthetic(V, H, opt.int4 && opt.lm_head_int4);
+    m.w_final = m.alloc<bf16>(H);
+    ck(cudaMemset(m.w_final, 0x3C, (size_t) H * 2), "syn norm");
+
+    m.layers.resize(C::n_layer);
+    for (int l = 0; l < C::n_layer; ++l) {
+        Impl::Layer & y = m.layers[l];
+        y.w_in = m.alloc<bf16>(H); ck(cudaMemset(y.w_in, 0, (size_t) H * 2), "syn n");
+        y.w_pa = m.alloc<bf16>(H); ck(cudaMemset(y.w_pa, 0, (size_t) H * 2), "syn n");
+        y.w_pf = m.alloc<bf16>(H); ck(cudaMemset(y.w_pf, 0, (size_t) H * 2), "syn n");
+        y.w_po = m.alloc<bf16>(H); ck(cudaMemset(y.w_po, 0, (size_t) H * 2), "syn n");
+        y.wqkvg = m.make_linear_synthetic(QKVG, H, opt.int4);
+        y.wo = m.make_linear_synthetic(H, QD, opt.int4);
+        y.wgu = m.make_linear_synthetic(2 * FF, H, opt.int4);
+        y.wdown = m.make_linear_synthetic(H, FF, opt.int4);
+        const size_t slots = C::is_full(l) ? (size_t) opt.ctx_max : (size_t) m.slots_swa;
+        y.kc = m.alloc<bf16>((size_t) opt.n_seq * slots * KD);
+        y.vc = m.alloc<bf16>((size_t) opt.n_seq * slots * KD);
+        ck(cudaMemset(y.kc, 0, (size_t) opt.n_seq * slots * KD * 2), "memset");
+        ck(cudaMemset(y.vc, 0, (size_t) opt.n_seq * slots * KD * 2), "memset");
+    }
+
+    if (opt.int4) {
+        m.scratch_elems = (size_t) 2 * FF * H;
+        m.scratch = m.alloc<bf16>(m.scratch_elems);
+    }
+    const size_t T = opt.max_tokens;
+    m.x = m.alloc<float>(T * H);
+    m.tmp = m.alloc<float>(T * H);
+    m.qkvg = m.alloc<float>(T * QKVG);
+    m.q = m.alloc<float>(T * QD);
+    m.gu = m.alloc<float>(T * 2 * FF);
+    m.hb = m.alloc<bf16>(T * H);
+    m.attb = m.alloc<bf16>(T * QD);
+    m.pacc = m.alloc<float>(std::max<size_t>(4 * T, 128) * NH * HD);
+    m.pml = m.alloc<float>(std::max<size_t>(4 * T, 128) * NH * 2);
+    m.actb = m.alloc<bf16>(T * FF);
+    m.hfin = m.alloc<bf16>(T * H);
+    m.logits_d = m.alloc<float>(T * (size_t) V);
+    m.d_tok = m.alloc<int>(T);
+    m.d_pos = m.alloc<int>(T);
+    m.d_seq = m.alloc<int>(T);
+    m.d_rows = m.alloc<int>(T);
+    m.d_arg = m.alloc<int>(T);
+    const unsigned int pflags = dev.pinned_alloc_flags();
+    ck(cudaHostAlloc(&m.h_tok, T * sizeof(int), pflags), "pinned tok");
+    ck(cudaHostAlloc(&m.h_pos, T * sizeof(int), pflags), "pinned pos");
+    ck(cudaHostAlloc(&m.h_seq, T * sizeof(int), pflags), "pinned seq");
+    ck(cudaHostAlloc(&m.h_rows, T * sizeof(int), pflags), "pinned rows");
+    ck(cudaHostAlloc(&m.h_arg, T * sizeof(int), pflags), "pinned arg");
+}
+
 GlimmerGpu::~GlimmerGpu() {
     if (!p_) return;
     Impl & m = *p_;
@@ -1298,15 +1403,14 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
             while (re < n && items[re].seq == items[rs].seq && items[re].pos == items[re - 1].pos + 1) ++re;
             const int rlen = re - rs;
             const int p0 = items[rs].pos;
-            const bool run_fa2 = (rlen >= 64) || (rlen >= 32 && p0 >= 128) || (rlen >= 16 && p0 >= 384);
+            const bool run_fa2 = glimmer_use_prefill_fa2(rlen, p0);
             if (run_fa2) has_fa2_run = true;
             runs.push_back({rs, rlen, run_fa2});
             rs = re;
         }
     }
     // Empirically calibrated P1 GQA decode gate (eliminates fixed-cost overhead on short-ctx small-B):
-    // B=1..2 ctx=32..256 loses on both A100 (0.68x-0.78x) and GX10 (0.81x-0.98x); B=4..8 ctx=32..100 loses on A100 (0.75x-0.92x).
-    const bool use_gqa = m.decode_gqa && (n >= 16 || (n >= 4 && max_pos >= 256) || max_pos >= 512);
+    const bool use_gqa = m.decode_gqa && glimmer_use_decode_gqa(n, max_pos);
 
     auto choose_split = [&](int count, bool gqa) -> int {
         const int max_s = (int) (std::max<size_t>(4 * (size_t) m.opt.max_tokens, 128) / (size_t) std::max(1, count));
@@ -1352,7 +1456,7 @@ void GlimmerGpu::step(const std::vector<GlimmerItem> & items) {
                 if (r.use_fa2) {
                     glimmer_attn_prefill_fa2(m.q, m.qkvg, m.d_pos, m.d_seq, y.kc, y.vc, r.start, r.len, full, slots, m.attb, m.stream);
                 } else {
-                    const bool r_gqa = m.decode_gqa && (r.len >= 16 || (r.len >= 4 && items[r.start + r.len - 1].pos >= 256) || items[r.start + r.len - 1].pos >= 512);
+                    const bool r_gqa = m.decode_gqa && glimmer_use_decode_gqa(r.len, items[r.start + r.len - 1].pos);
                     const int Sr = choose_split(r.len, r_gqa);
                     if (r_gqa) {
                         glimmer_attn_decode_gqa(m.q + (size_t) r.start * QD, m.qkvg + (size_t) r.start * QKVG,

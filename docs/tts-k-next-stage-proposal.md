@@ -41,6 +41,19 @@ ARITHMETIC / SIMULATION, HYPOTHESIS. Nothing here changes a default, and no arm 
    verdict before the stage is complete; readings (as run / adjudicated / strict); contamination check on every
    slot (a hit is now an anomaly by design); slot order rotated; start temperature recorded, cold starts marked;
    development and evaluation tasks separate; the 51 evaluation tasks untouched.
+8. **Screening data are never stage data - enforced by the run log.** Every trial planned or run under the sealed
+   harness is written to `results/tts/seal/trial_registry.jsonl` (task, arm, seed, harness, purpose = plumbing |
+   screen | stage, slot, trial id) by the slot generator before a slot exists and by the slot itself at its end.
+   Seeds come from disjoint ranges: plumbing 9000-9999, **screen 10000-19999, stage 20000-29999**. The generator
+   refuses a slot whose seed is outside its purpose's range, a stage slot whose (task, seed) is registered as
+   screening data, and a repeat of a registered trial; the report script refuses to tabulate a stage that holds a
+   slot whose purpose is not "stage", a trial id that the registry holds with another purpose or not at all, or
+   sealed and unsealed slots together (`scripts/tts_trial_registry.py`; `tests/trial_registry_test.py`, 20 checks).
+9. **Concurrency is planned, not found out.** The session list and the concurrency of every slot are computed by
+   `scripts/tts_disk_plan.py` when the slot is generated, from `results/tts/seal/disk_table.json`, and written
+   into the slot record (`slot_plan.json`) with the table's SHA-256; a slot does not start with other tasks than
+   planned or with less free disk than planned peak + guard + margin. Tasks whose planned peak does not fit alone
+   are excluded in advance and listed (missing by design, not zeros).
 
 ## 2. Design proposal (for the owner, with the budget question; amended 2026-12-29 after the owner's rulings)
 
@@ -128,6 +141,8 @@ the disk table, see the design note, section 8, and [results/tts/seal/disk_plan.
 So option A is 10-15 GPU hours with enough disk and 15-26 with the disk as it is; the difference is disk, not
 method. Which arms run is the owner's choice; K4L is not proposed again (below K3 at every seed in K-Ia; no
 claim made).
+
+**For the disk decision** (read-only listing, nothing removed): [results/tts/seal/docker_objects.md](../results/tts/seal/docker_objects.md).
 
 **Open for the owner:** (1) GPU budget for A. (2) Disk: at 28.8 GB free the first screening pass runs two at
 once. Docker's own summary on this host reports 39 GB of images and 28.9 GB of build cache as reclaimable; that

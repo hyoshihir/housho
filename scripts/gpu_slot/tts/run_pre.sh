@@ -121,6 +121,11 @@ PYTHONPATH=benchmarks/harness python3 -I -c "
 import json, sys; sys.path.insert(0, 'benchmarks/harness'); from housho_tts import Tts
 cfg = json.loads(sys.argv[1]); Tts('http://x', 'x', None, '/app', {}, cfg); print('tts option accepted:', json.dumps(cfg))" "$TTS" || exit 3
 SNAP=$((3 * N + 2))
+# Sealed harness: a slot runs only with its plan (concurrency and sessions decided in advance from the disk table) and its registered purpose.
+if [ "${HOUSHO_SEAL:-0}" = 1 ] && [ "$ID" != KS_seal_plumbing ]; then
+    [ -f "${PRE_SLOT_PLAN:-}" ] || { echo "sealed slot without a slot plan (PRE_SLOT_PLAN): not started"; exit 8; }
+    python3 -I scripts/tts_slot_plan_check.py "$PRE_SLOT_PLAN" "$TASKS" "$(df -B1 --output=avail /var/lib/docker | tail -1 | tr -d ' ')" || exit 8
+fi
 if [ -n "${DRY:-}" ]; then
     echo "DRY RUN (no GPU, no server, no container): slot $ID, arm $ARM, budget $MODE, seed $SEED, $N tasks at once, $ROWS sessions at most"
     echo "  would wait for the GPU to be at $COOL C or below (at most 600 s; not started above $COOL_MAX C), then run:"
@@ -141,6 +146,7 @@ T0C=$(nvidia-smi -i 0 --query-gpu=temperature.gpu --format=csv,noheader)
 if [ "$T0C" -gt "$COOL_MAX" ]; then echo "the GPU did not cool to $COOL_MAX C in 600 s ($T0C C): not started"; exit 7; fi
 echo "cooled: $($Q) after $(( $(date +%s) - T_SCRIPT )) s"; sha256sum "$BIN/housho-serve"
 mkdir -p "$OUT/$JOB"
+[ -f "${PRE_SLOT_PLAN:-}" ] && cp "$PRE_SLOT_PLAN" "$OUT/$JOB/slot_plan.json"
 ( echo "unix_s,temperature_c,clock_sm_mhz,power_w,utilization,memory_used"; while true; do echo "$(date +%s),$($Q | tr -d ' ')"; sleep 10; done ) > "$OUT/${JOB}_gpu.csv" 2>/dev/null &
 GL=$!
 ( while true; do echo "$(date +%s) load $(cut -d" " -f1-3 /proc/loadavg) idle $(vmstat 1 2 | tail -1 | awk '{print $15}') memfree_gb $(awk '/MemAvailable/ {printf "%.1f", $2/1048576}' /proc/meminfo) containers $(docker ps -q | wc -l)"; sleep 28; done ) > "$OUT/${JOB}_hostload.txt" 2>/dev/null &
@@ -157,6 +163,7 @@ BIN=$BIN PORT=$PORT OUT=$OUT JOB=$JOB SEQS=48 CTX=65536 SNAPSHOTS=$SNAP EXPERIEN
 RC=$?
 T1=$(date +%s)
 kill $GL $HL $SL $DL 2>/dev/null
+[ -f "$OUT/$JOB/slot_plan.json" ] && python3 -I scripts/tts_trial_registry.py record "$OUT/$JOB"
 if pgrep -x housho-serve > /dev/null; then echo "server still up: stopping it"; pkill -x housho-serve; sleep 5; fi
 echo "run script exit $RC (124: stopped by the slot's own limit of $HARD s) $(date -Is) gpu $($Q); containers after: $(docker ps -q | wc -l); sandbox helpers left: $(docker ps --format '{{.Names}}' | grep -c '^housho-sbx-')"
 grep -q muse-glimmer "$OUT/$JOB/stats_before.json" || echo "WRONG SERVER: stats_before.json is not from a Muse housho-serve"

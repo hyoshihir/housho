@@ -1,0 +1,39 @@
+{
+ "purpose": "plumbing",
+ "arm": "dry-no-model",
+ "seed": 9501,
+ "harness": "sealed",
+ "slot": "6p01_tts_plumbing_s9501_armdry-no-model_1",
+ "concurrency": 2,
+ "tasks": [
+  "mteb-retrieve",
+  "bn-fit-modify"
+ ],
+ "planned_peak_bytes": 12421592239,
+ "sessions": [
+  {
+   "task": "mteb-retrieve",
+   "L": 290292718,
+   "V": 10165780581,
+   "L_source": "measured x 1.5",
+   "V_source": "measured x 1.5",
+   "alone": 10746366017
+  },
+  {
+   "task": "bn-fit-modify",
+   "L": 634391205,
+   "V": 696736530,
+   "L_source": "measured x 1.5",
+   "V_source": "measured x 1.5",
+   "alone": 1965518940
+  }
+ ],
+ "free_bytes_at_planning": 28804423680,
+ "guard_bytes": 10000000000,
+ "margin_bytes": 1000000000,
+ "budget_bytes": 17804423680,
+ "safety": 1.5,
+ "excluded_in_advance": [],
+ "disk_table": "results/tts/seal/disk_table.json",
+ "disk_table_sha256": "32ea0dbb7dd98fbd191fc31f3e7413d7381bd0438587c0d13d0d54eaec356897"
+}

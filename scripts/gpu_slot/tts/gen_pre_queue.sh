@@ -60,5 +60,29 @@ case $B in
     # KS (addendum 5c): ONE plumbing slot through the sealed harness (HOUSHO_SEAL=1), arm K3's settings, three tasks solved by every
     # arm at every seed of K-Ia, two sessions each. In no table of any arm; never compared with K-Ia.
     KS) wrap 6s01_tts_KS_seal_plumbing.sh "HOUSHO_SEAL=1 PRE_ATTEMPTS=2 PRE_SET=devwide PRE_TASKS=bn-fit-modify,mteb-retrieve,rstan-to-pystan PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "KS_seal_plumbing K3 wall 9404" ;;
+    # SEALED (design note, section 8; proposal, section 1): slots of the sealed harness. Concurrency and session list of every slot come
+    # from the disk planner BEFORE anything is written; every trial is registered with its purpose first (a stage slot whose (task, seed)
+    # is screening data, a seed outside its purpose's range, or a repeat is REFUSED and nothing is queued).
+    #   SEAL_PURPOSE=screen|stage|plumbing SEAL_ARM=K1 SEAL_SEED=10001 SEAL_TASKS=a,b,c gen_pre_queue.sh <queue dir> <bin dir> SEALED <W*> <T*>
+    SEALED) P=${SEAL_PURPOSE:?purpose}; A=${SEAL_ARM:?arm}; SD=${SEAL_SEED:?seed}; TS=${SEAL_TASKS:?tasks}; TAB=${SEAL_TABLE:-$W/results/tts/seal/disk_table.json}
+        FREE=${SEAL_FREE_BYTES:-$(df -B1 --output=avail /var/lib/docker | tail -1 | tr -d ' ')}; PD=${SEAL_PLAN_DIR:-$QD/../slot_plans}; mkdir -p "$PD"
+        PLAN=$(python3 -I "$W/scripts/tts_disk_plan.py" --table "$TAB" --free-gb "$(python3 -c "print($FREE / 1e9)")" --tasks "$TS" --json) || exit 3
+        SHA=$(sha256sum "$TAB" | cut -d' ' -f1)
+        NS=$(echo "$PLAN" | python3 -c "import json, sys; print(len(json.load(sys.stdin)['slots']))")
+        echo "$PLAN" | python3 -c "import json, sys; p = json.load(sys.stdin); [print('EXCLUDED IN ADVANCE (its planned peak does not fit alone):', e['task'], round(e['alone'] / 1e9, 1), 'GB') for e in p['excluded']]"
+        [ "$NS" -gt 0 ] || { echo "no slot can be planned at $FREE bytes free"; exit 3; }
+        ALL=$(echo "$PLAN" | python3 -c "import json, sys; print(','.join(x['task'] for s in json.load(sys.stdin)['slots'] for x in s['sessions']))")
+        python3 -I "$W/scripts/tts_trial_registry.py" plan --slot "${P}_s${SD}_arm$A" --purpose "$P" --arm "$A" --seed "$SD" --tasks "$ALL" || exit 4
+        for i in $(seq 1 "$NS"); do n=6p$(printf %02d "$i")_tts_${P}_s${SD}_arm${A}_$i
+            echo "$PLAN" | python3 -c "
+import json, sys
+p = json.load(sys.stdin); s = p['slots'][$i - 1]
+json.dump({'purpose': '$P', 'arm': '$A', 'seed': $SD, 'harness': 'sealed', 'slot': '$n', 'concurrency': s['concurrency'], 'tasks': [x['task'] for x in s['sessions']], 'planned_peak_bytes': s['planned_peak_bytes'],
+           'sessions': s['sessions'], 'free_bytes_at_planning': p['free_bytes'], 'guard_bytes': p['guard_bytes'], 'margin_bytes': p['margin_bytes'], 'budget_bytes': p['budget_bytes'], 'safety': p['safety'],
+           'excluded_in_advance': p['excluded'], 'disk_table': '$TAB', 'disk_table_sha256': '$SHA'}, open('$PD/$n.json', 'w'), indent=1)
+print(','.join(x['task'] for x in s['sessions']))" > "$PD/$n.tasks"
+            wrap "$n.sh" "HOUSHO_SEAL=1 PRE_SLOT_PLAN=$PD/$n.json PRE_SET=devwide PRE_TASKS=$(cat "$PD/$n.tasks") PRE_WALL_S=${4:?W*} PRE_TSTAR=${5:?T*}" "${P}_s${SD}_arm${A}_$i $A wall $SD"
+            echo "  slot $n: $(cat "$PD/$n.tasks" | tr ',' ' ' | wc -w) at once, planned peak $(python3 -c "import json; print(round(json.load(open('$PD/$n.json'))['planned_peak_bytes'] / 1e9, 1))") GB, table $(echo $SHA | cut -c1-12)"
+        done ;;
     *) echo "unknown block $B"; exit 2 ;;
 esac

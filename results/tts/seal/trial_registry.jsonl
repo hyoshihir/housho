@@ -1,0 +1,11 @@
+{"arm": "K3", "harness": "sealed", "purpose": "plumbing", "seed": 9404, "slot": "tts_KS_seal_plumbing", "status": "run", "task": "bn-fit-modify", "trial": "bn-fit-modify__9ZtbewN"}
+{"arm": "K3", "harness": "sealed", "purpose": "plumbing", "seed": 9404, "slot": "tts_KS_seal_plumbing", "status": "run", "task": "bn-fit-modify", "trial": "bn-fit-modify__KmbAyw3"}
+{"arm": "K3", "harness": "sealed", "purpose": "plumbing", "seed": 9404, "slot": "tts_KS_seal_plumbing", "status": "run", "task": "mteb-retrieve", "trial": "mteb-retrieve__CboTbgT"}
+{"arm": "K3", "harness": "sealed", "purpose": "plumbing", "seed": 9404, "slot": "tts_KS_seal_plumbing", "status": "run", "task": "mteb-retrieve", "trial": "mteb-retrieve__d8CjGy8"}
+{"arm": "K3", "harness": "sealed", "purpose": "plumbing", "seed": 9404, "slot": "tts_KS_seal_plumbing", "status": "run", "task": "rstan-to-pystan", "trial": "rstan-to-pystan__NfTr98M"}
+{"arm": "K3", "harness": "sealed", "purpose": "plumbing", "seed": 9404, "slot": "tts_KS_seal_plumbing", "status": "run", "task": "rstan-to-pystan", "trial": "rstan-to-pystan__URaqwvF"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "plumbing_s9501_armdry-no-model", "status": "planned", "task": "mteb-retrieve"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "plumbing_s9501_armdry-no-model", "status": "planned", "task": "bn-fit-modify"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "plumbing_s9501_armdry-no-model", "status": "planned", "task": "rstan-to-pystan"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "dry_6p01_tts_plumbing_s9501_armdry-no-model_1", "status": "run", "task": "bn-fit-modify", "trial": "bn-fit-modify__E7XgwAb"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "dry_6p01_tts_plumbing_s9501_armdry-no-model_1", "status": "run", "task": "mteb-retrieve", "trial": "mteb-retrieve__p8AEZ8m"}

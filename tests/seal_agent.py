@@ -38,6 +38,10 @@ class ScriptedAgent(BaseAgent):
                 await side.on_stop("timeout")
             stopper = asyncio.create_task(stop())
         try:
+            trial_task = Path(self.logs_dir).parent.name.split("__")[0]
+            mb = int((s.get("write_mb_by_task") or {}).get(trial_task, 0))
+            if mb:                                   # a synthetic agent layer of the size measured for this task (dry runs of the planner)
+                await side.execute(f"dd if=/dev/urandom of=/var/tmp/housho_dry_layer bs=1M count={mb} 2>/dev/null", 900)
             for cmd, timeout in s.get("steps", []):
                 t = time.time()
                 code, out = await side.execute(cmd, timeout)

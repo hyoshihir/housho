@@ -1,0 +1,49 @@
+{
+ "slot": "6p01_tts_plumbing_s9501_armdry-no-model_1",
+ "purpose": "plumbing",
+ "tasks": [
+  "mteb-retrieve",
+  "bn-fit-modify"
+ ],
+ "concurrency": 2,
+ "disk_table_sha256": "32ea0dbb7dd98fbd191fc31f3e7413d7381bd0438587c0d13d0d54eaec356897",
+ "agent": "scripted, does nothing; writes the table's agent layer",
+ "synthetic_layer_bytes": {
+  "mteb-retrieve": 193528479,
+  "bn-fit-modify": 422927470
+ },
+ "harbor_exit": 0,
+ "wall_s": 70.9,
+ "samples": 20,
+ "sample_period_s": 5,
+ "free_before_bytes": 28804374528,
+ "free_min_bytes": 20794286080,
+ "free_after_bytes": 28803854336,
+ "planned_peak_bytes": 12421592239,
+ "measured_peak_bytes": 8010088448,
+ "measured_over_planned": 0.645,
+ "guard_bytes": 10000000000,
+ "margin_above_guard_at_minimum_bytes": 10794286080,
+ "guard_fired": false,
+ "seals": [
+  {
+   "trial": "bn-fit-modify__E7XgwAb",
+   "state": "sealed",
+   "writable_layer_bytes": 422576128,
+   "commit_s": 0.527,
+   "seal_s": 2.137,
+   "free_disk_bytes_before_commit": 28188336128,
+   "snapshot_removed": true
+  },
+  {
+   "trial": "mteb-retrieve__p8AEZ8m",
+   "state": "sealed",
+   "writable_layer_bytes": 192937984,
+   "commit_s": 0.324,
+   "seal_s": 2.522,
+   "free_disk_bytes_before_commit": 27997458432,
+   "snapshot_removed": true
+  }
+ ],
+ "objects_with_our_label_left": 0
+}

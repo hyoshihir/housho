@@ -8,7 +8,7 @@ Reads slot.json (conditions and the sessions' own counters, no text) and trials.
 server's ledger sums) of the slots `tts_KIa_*`. It never opens a verifier directory, a test log, a session trace or a
 task statement. A trial without a reward is MISSING; a counter that was not returned is blank and left out of sums
 (the number of trials it is known for is printed). The two probe tasks are reported apart and enter no rate."""
-import argparse, csv, glob, json, os
+import argparse, csv, glob, json, os, sys
 
 ARMS = {"K1": "K1 present rule, rebuild", "K3": "K3 present rule, appended notice", "K4": "K4 detector 8 / 6, appended notice", "K4L": "K4L detector 6 / 4 (latch inert), appended notice"}
 PRIMARY = [("K1", "K3"), ("K3", "K4"), ("K3", "K4L")]
@@ -18,6 +18,8 @@ NOTE = ("PRELIMINARY: development tasks, one trial per task, arm and seed. The p
         "depending on its size). A result without a difference is NOT evidence that the arms are equal; speed is not ability.")
 SEEDS_REGISTERED = (8101, 8202, 8303)
 
+
+PATTERN = "tts_KIa_*"          # the slot directories that are tabulated (and checked against the trial registry)
 
 def fnum(v):
     return None if v in (None, "") else float(v)
@@ -97,7 +99,7 @@ def inflight(d, trial, wall):
 def overruns(root):
     """Every session of the stage and of the screen that took more than 5 s from the stop request to its end."""
     out = []
-    for d in sorted(glob.glob(os.path.join(root, "tts_KIa_*"))) + sorted(glob.glob(os.path.join(root, "tts_R[12]*"))):
+    for d in sorted(glob.glob(os.path.join(root, PATTERN))) + sorted(glob.glob(os.path.join(root, "tts_R[12]*"))):
         try:
             slot = json.load(open(os.path.join(d, "slot.json"))); rw = {r["trial"]: r["reward"] for r in csv.DictReader(open(os.path.join(d, "trials.csv")))}
         except Exception:
@@ -114,7 +116,7 @@ def overruns(root):
 def load(root, hits=None):
     hits = hits or {}
     slots, trials = [], []
-    for d in sorted(glob.glob(os.path.join(root, "tts_KIa_*"))):
+    for d in sorted(glob.glob(os.path.join(root, PATTERN))):
         try:
             slot = json.load(open(os.path.join(d, "slot.json")))
             rows = list(csv.DictReader(open(os.path.join(d, "trials.csv"))))
@@ -262,10 +264,18 @@ def cell(v, f="{:,.0f}"):
 
 
 def main():
+    global PATTERN
     ap = argparse.ArgumentParser()
     ap.add_argument("root", nargs="?", default="results/tts/gpu")
     ap.add_argument("--out", default="results/tts/k")
+    ap.add_argument("--pattern", default=PATTERN, help="slot directories of the stage under the root")
     a = ap.parse_args()
+    # Enforced by the run log (scripts/tts_trial_registry.py): slots of the sealed harness are tabulated only as registered STAGE
+    # trials, never screening or plumbing data, and never together with slots of the present harness.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tts_trial_registry
+    PATTERN = a.pattern
+    tts_trial_registry.check_stage([d for d in sorted(glob.glob(os.path.join(a.root, PATTERN))) if os.path.isdir(d)])
     hits = load_hits(os.path.join(a.out, "adjudication.json"))
     slots, raw = load(a.root, hits)
     trials, strict_trials = reading(raw, False), reading(raw, True)

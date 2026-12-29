@@ -339,3 +339,36 @@ its Docker environment). A session stopped by such a quota would be a session th
 would not have stopped. If the owner wants it nevertheless, the declared 10 GB is the natural value, and its
 hits would have to be reported as a class of their own.
 
+## 9. Planned slots and the trial registry (2026-12-29; CPU and Docker only, no GPU, nothing queued)
+
+**Planner wired in.** Block `SEALED` of `scripts/gpu_slot/tts/gen_pre_queue.sh` calls `scripts/tts_disk_plan.py`
+with the free space of the Docker root at generation time, registers the trials, and writes one wrapper per planned
+slot plus its plan (purpose, arm, seed, sessions with their expected layer and verifier bytes, concurrency, planned
+peak, guard, margin, table path and SHA-256). `run_pre.sh` refuses a sealed slot without a plan, with other tasks
+than planned, or with less free disk than planned peak + guard + margin (`scripts/tts_slot_plan_check.py`), copies
+the plan into the slot record and registers the trial ids at the end. The plumbing slot of addendum 5c predates
+this and is exempt by name.
+
+**Dry run of one planned slot** (`scripts/tts_slot_dry_run.py`; scripted agent that does nothing except write a
+file of the size of the task's measured agent layer; sealed class; no model). Generated for mteb-retrieve,
+bn-fit-modify and rstan-to-pystan at 28.80 GB free: two slots, {mteb-retrieve, bn-fit-modify} two at once and
+{rstan-to-pystan} alone (planned peak 9.0 GB). The first was run:
+
+| | Bytes |
+|---|---|
+| Planned peak (table 32ea0dbb7dd9, measured x 1.5) | 12.42 GB |
+| The same sum without the factor 1.5 (ARITHMETIC) | 8.28 GB |
+| MEASURED peak, 20 samples at 5 s (28.80 GB free before, 20.79 GB at the minimum, 28.80 GB after) | 8.01 GB = 0.645 of planned |
+| Free space above the 10 GB guard at the minimum | 10.79 GB; guard not fired |
+
+Both sessions sealed (layers 0.42 and 0.19 GB, commit 0.53 and 0.32 s, seal 2.1 and 2.5 s), snapshots removed, no
+object with our label left; wall 71 s. One run; a 5-second sample can miss a shorter peak; a verifier on a solved
+state may write more than on an untouched one. Record: `results/tts/seal/slot_plan_example.json`,
+`results/tts/seal/slot_plan_dry_run.json`. Rewards of a do-nothing run mean nothing and are not tabulated.
+
+**Trial registry** (`results/tts/seal/trial_registry.jsonl`): the six sessions of the plumbing slot (seed 9404)
+were entered afterwards from the slot record; the dry run above is entered as plumbing, seed 9501, arm
+"dry-no-model" (three planned, two run). Earlier scripted-agent tests (T1-T12, the 12-task verifier dry run) ran no
+model and are not in it. Refusals and their tests: pre-registration text, item 8
+([tts-k-next-stage-proposal.md](tts-k-next-stage-proposal.md)). The K-Ia report is unchanged by the check (slots of
+the present harness carry no plan; re-run, no difference in `results/tts/k/`).

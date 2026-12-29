@@ -9,3 +9,5 @@
 {"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "plumbing_s9501_armdry-no-model", "status": "planned", "task": "rstan-to-pystan"}
 {"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "dry_6p01_tts_plumbing_s9501_armdry-no-model_1", "status": "run", "task": "bn-fit-modify", "trial": "bn-fit-modify__E7XgwAb"}
 {"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "dry_6p01_tts_plumbing_s9501_armdry-no-model_1", "status": "run", "task": "mteb-retrieve", "trial": "mteb-retrieve__p8AEZ8m"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "dry_6p01_tts_plumbing_s9501_armdry-no-model_1", "status": "run", "task": "bn-fit-modify", "trial": "bn-fit-modify__cSr8uhf"}
+{"arm": "dry-no-model", "harness": "sealed", "purpose": "plumbing", "seed": 9501, "slot": "dry_6p01_tts_plumbing_s9501_armdry-no-model_1", "status": "run", "task": "mteb-retrieve", "trial": "mteb-retrieve__ULUj8Mt"}

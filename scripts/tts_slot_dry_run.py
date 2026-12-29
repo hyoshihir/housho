@@ -68,6 +68,7 @@ def main():
            "guard_fired": any(s["state"] == "failed" for s in seals), "seals": seals, "objects_with_our_label_left": len(left)}
     json.dump(res, open(a.result or os.path.join(out, job + "_result.json"), "w"), indent=1)
     subprocess.run([sys.executable, "-I", os.path.join(W, "scripts", "tts_trial_registry.py"), "record", os.path.join(out, job)])
+    subprocess.run([sys.executable, "-I", os.path.join(W, "scripts", "tts_slot_disk_record.py"), os.path.join(out, job), os.path.join(out, job + "_disk.csv"), "--table", p["disk_table"]])
     print(json.dumps({k: v for k, v in res.items() if k != "seals"}, indent=1)); print(json.dumps(seals))
 
 

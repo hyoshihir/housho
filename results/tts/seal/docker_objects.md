@@ -49,6 +49,8 @@ HYPOTHESIS). 22.76 GB, 22.48 GB unique: takens-embedding-lean 10.65, layout-conf
 0.17, interleaved-vigenere 0.13 GB. **The next stage needs none of them** (it runs on Terminal-Bench 2.0 tasks).
 Their layers are build-cache records as well (the "shared" records of C): removing the images alone frees little
 until the cache is pruned too. Whether another lane still uses them is not known to this lane.
+**Not a removal candidate** (owner's ruling, 2026-12-29): name and date do not distinguish them from other work;
+they stay out of every removal figure until ownership and non-use are confirmed.
 
 ## C. Build cache (457 records, 86.53 GB; Docker: 28.9 GB reclaimable)
 
@@ -76,15 +78,41 @@ Its removal would make the next build of any Terminal-Bench 4.1 task image start
 * NOT ours, not to be touched by this lane: 23 images (105.8 GB, 51.1 GB unique; among them one of 28.9 GB), 9
   containers (one running), 5 volumes (49.44 GB, all in use), the build cache of November 2025.
 
-## E. What removal would free, net of re-pulls (ARITHMETIC on Docker's figures; the owner's decision, nothing done)
+## E. What removal would free, net of re-pulls (ARITHMETIC on Docker's figures; NOTHING is removed - the owner has not approved any deletion)
 
 | If removed | Frees about | Cost |
 |---|---|---|
-| private build cache (C) | 28.9 GB | cold rebuild of Terminal-Bench 4.1 task images later (other lanes) |
-| `tbpre-*` images (B), with the cache | 22.5 GB more | rebuild of the nine development images if the preliminary stage is ever run again |
+| nothing | 0: 28.8 GB free, first screening pass of option A planned at 14 slots | - |
+| private build cache (C): 240 records | 28.9 GB by arithmetic -> about 57.7 GB free, 8 slots; shared layers may free less | cold rebuild of Terminal-Bench 4.1 task images later (other lanes) |
 | the five task images not needed (A) | 4.3 GB | re-pull if a later stage takes them |
 | the 17 needed task images (A) | 0 net | 36.7 GB would be pulled again before the screen |
-| all three first rows | 55.7 GB: 28.8 -> about 84 GB free | as above |
+| `tbpre-*` images (B) | not a candidate | ownership and non-use not confirmed |
 
-At 60 GB free or more the screen of option A is planned at 5 slots a pass; at 57.7 GB free (the cache alone removed)
-the planner gives 8 slots for the first pass of the 27 candidates, against 14 at 28.8 GB (`disk_plan.md`; table as it is).
+The earlier row "cache, `tbpre-*` and the five images: about 84 GB, 5 slots" is WITHDRAWN.
+
+## F. Procedure for the build cache, PREPARED AND NOT EXECUTED (waits for the owner's personal approval, relayed explicitly)
+
+Dry listing taken 2026-12-29 with `scripts/tts_build_cache_listing.py before <dir>` (read-only; the script holds no
+prune call): of 457 records, the TARGET is **240 records, 28.90 GB** - exactly the records that are private (not
+shared with any image), reclaimable (not in use) and created 2026-12-18 to 12-25 UTC (204 regular, 36 local-source;
+last used 3-11 days ago). KEPT: 217 records, 57.63 GB - all 109 records of November 2025 and every record shared
+with an image (the `tbpre-*` layers among them). No kept record has a target as its parent; 18 targets have a kept
+parent, which stays.
+
+1. **Before.** `python3 -I scripts/tts_build_cache_listing.py before <dir>` again, immediately before: saves
+   `docker system df -v`, `docker buildx du --verbose` (id, created, last used, size, shared, reclaimable, parents,
+   usage count per record), every image with its layers, every container with its image, the free bytes of the
+   Docker root, `target_ids.txt` and `keep_ids.txt`. The target list is the one approved, not a fresh guess: if it
+   differs from the listing shown to the owner, stop.
+2. **Removal, one record per call, by exact id:**
+   `while read -r id; do docker buildx prune --force --filter "id=$id"; done < <dir>/target_ids.txt`
+   Why this cannot touch anything else: the `id` filter matches one record (checked read-only:
+   `docker buildx du --filter id=<id>` lists exactly that record; two `id` filters in one call are rejected with
+   "filters expect only one value"), no `--all`, no age or size option, no image, container or volume command. A
+   creation-time filter does not exist, and the age filter `until=` selects by last use and takes the November 2025
+   records first (checked read-only: `docker buildx du --filter until=240h` lists them) - it is NOT used. Not
+   testable without pruning, hence checked in step 3: whether a call also drops records beyond the one named.
+3. **After.** `python3 -I scripts/tts_build_cache_listing.py after <dir>`: saves the same listings again and reports
+   target records removed and left, records NOT on the target list that are gone (must be none; the script exits 1
+   if any), and "actually freed" = free bytes of the Docker root after minus before, beside the 28.9 GB arithmetic.
+   A removed cache record cannot be restored, only rebuilt.

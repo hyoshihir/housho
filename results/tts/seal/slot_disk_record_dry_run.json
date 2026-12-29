@@ -1,0 +1,39 @@
+{
+ "slot": "6p01_tts_plumbing_s9501_armdry-no-model_1",
+ "purpose": "plumbing",
+ "concurrency": 2,
+ "disk_table_sha256_planned_with": "32ea0dbb7dd98fbd191fc31f3e7413d7381bd0438587c0d13d0d54eaec356897",
+ "planned_peak_bytes": 12421592239,
+ "measured_peak_bytes": 7089958912,
+ "samples": 20,
+ "sample_period_s": 5,
+ "measured_over_planned": 0.571,
+ "peak_underestimated": false,
+ "sessions": [
+  {
+   "trial": "bn-fit-modify__cSr8uhf",
+   "task": "bn-fit-modify",
+   "seal_state": "sealed",
+   "agent_layer_bytes": 422576128,
+   "verifier_write_bytes": 464490918,
+   "planned_agent_layer_bytes": 634391205,
+   "planned_verifier_write_bytes": 696736530,
+   "agent_layer_over_planned": 0.666,
+   "verifier_write_over_planned": 0.667
+  },
+  {
+   "trial": "mteb-retrieve__ULUj8Mt",
+   "task": "mteb-retrieve",
+   "seal_state": "sealed",
+   "agent_layer_bytes": 192937984,
+   "verifier_write_bytes": 6777186955,
+   "planned_agent_layer_bytes": 290292718,
+   "planned_verifier_write_bytes": 10165780581,
+   "agent_layer_over_planned": 0.665,
+   "verifier_write_over_planned": 0.667
+  }
+ ],
+ "table_updates": [],
+ "disk_table_sha256_before": "32ea0dbb7dd98fbd191fc31f3e7413d7381bd0438587c0d13d0d54eaec356897",
+ "disk_table_sha256_after": "32ea0dbb7dd98fbd191fc31f3e7413d7381bd0438587c0d13d0d54eaec356897"
+}

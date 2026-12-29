@@ -54,6 +54,15 @@ ARITHMETIC / SIMULATION, HYPOTHESIS. Nothing here changes a default, and no arm 
    into the slot record (`slot_plan.json`) with the table's SHA-256; a slot does not start with other tasks than
    planned or with less free disk than planned peak + guard + margin. Tasks whose planned peak does not fit alone
    are excluded in advance and listed (missing by design, not zeros).
+10. **Planned against measured disk, every slot.** Each sealed slot writes `disk_record.json`: planned peak,
+   measured peak (free space of the Docker root, 5-second samples) and their ratio, and per session the agent-layer
+   bytes and the verifier-write bytes (the verifier's layer at its end) beside the planned values. Update rule,
+   fixed before use: where a measured value of a task exceeds the value planned for it (table x 1.5, or the
+   default), the table entry is set to the measured value; nothing else changes the table. Every update is logged
+   (`results/tts/seal/disk_table_log.jsonl`: slot, task, old, new, table SHA-256 before and after); a slot whose
+   measured peak exceeds its planned peak is logged too; a slot planned with an older table does not start if the
+   new table puts it above its planned peak (`scripts/tts_slot_disk_record.py`; `tests/disk_record_test.py`, 15
+   checks). The ratios are reported per slot with the results.
 
 ## 2. Design proposal (for the owner, with the budget question; amended 2026-12-29 after the owner's rulings)
 

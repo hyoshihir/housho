@@ -372,3 +372,12 @@ were entered afterwards from the slot record; the dry run above is entered as pl
 model and are not in it. Refusals and their tests: pre-registration text, item 8
 ([tts-k-next-stage-proposal.md](tts-k-next-stage-proposal.md)). The K-Ia report is unchanged by the check (slots of
 the present harness carry no plan; re-run, no difference in `results/tts/k/`).
+
+**Planned against measured, recorded per slot** (added the same day). The seal record now carries the verifier
+container's writable layer at its end (`verifier_write_bytes_at_end`); `run_pre.sh` writes `disk_record.json` after
+every sealed slot and applies the update rule (pre-registration text, item 10). The dry slot above, run a second
+time with it: planned 12.42 GB, MEASURED 7.09 GB (ratio 0.571; the first run 8.01 GB, 0.645 - two runs, 5-second
+samples); per task, measured over planned: bn-fit-modify layer 0.666, verifier 0.667; mteb-retrieve layer 0.665,
+verifier 0.667 (6.78 GB written) - i.e. the table's values reproduced, so no update and the same hash
+(`results/tts/seal/slot_disk_record_dry_run.json`). The registry holds the two further dry sessions.
+

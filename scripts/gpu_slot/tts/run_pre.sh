@@ -164,6 +164,8 @@ RC=$?
 T1=$(date +%s)
 kill $GL $HL $SL $DL 2>/dev/null
 [ -f "$OUT/$JOB/slot_plan.json" ] && python3 -I scripts/tts_trial_registry.py record "$OUT/$JOB"
+# planned against measured disk of the slot, per task too; the disk table is raised where a measurement exceeded its plan (logged, new hash)
+[ -f "$OUT/$JOB/slot_plan.json" ] && python3 -I scripts/tts_slot_disk_record.py "$OUT/$JOB" "$OUT/${JOB}_disk.csv" ${SEAL_TABLE:+--table "$SEAL_TABLE"}
 if pgrep -x housho-serve > /dev/null; then echo "server still up: stopping it"; pkill -x housho-serve; sleep 5; fi
 echo "run script exit $RC (124: stopped by the slot's own limit of $HARD s) $(date -Is) gpu $($Q); containers after: $(docker ps -q | wc -l); sandbox helpers left: $(docker ps --format '{{.Names}}' | grep -c '^housho-sbx-')"
 grep -q muse-glimmer "$OUT/$JOB/stats_before.json" || echo "WRONG SERVER: stats_before.json is not from a Muse housho-serve"

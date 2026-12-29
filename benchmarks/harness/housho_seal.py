@@ -309,6 +309,7 @@ if DockerEnvironment is not None:
                     self.seal_state = "sealed"
                     r = await self._run_docker_compose_command(["ps", "-q", "main"], check=False)
                     vcid = ((r.stdout or "").strip().splitlines() or [""])[-1]
+                    self._seal_vcid = vcid
                     await DockerEnvironment.ensure_dirs(self, [self._seal_verifier_dir])
                     rec.update(verifier_container_start_s=round(time.time() - t, 3), verifier_container=await self._inspect(vcid))
                     a, v = rec["agent_container"], rec["verifier_container"]
@@ -342,6 +343,16 @@ if DockerEnvironment is not None:
                     await _docker("rm", "-f", self._seal_cid, timeout=120)
                 if self.seal_state in ("invalid", "failed"):
                     self._seal_starting = True       # let Harbor's own teardown calls through; there is no container left to reach
+                vcid = getattr(self, "_seal_vcid", None)
+                if self.seal_state == "sealed" and vcid:                     # what the verifier wrote, for the disk table (at its end: a file
+                    try:                                                     # it deleted before is not seen; the slot's 5 s samples are)
+                        t = time.time()
+                        rc, out, _ = await _docker("inspect", "--size", "-f", "{{.SizeRw}}", vcid, timeout=600)
+                        if rc == 0 and out.strip().isdigit():
+                            self._seal_rec.update(verifier_write_bytes_at_end=int(out.strip()), verifier_size_s=round(time.time() - t, 3))
+                            self._write()
+                    except Exception:
+                        pass
                 await super().stop(delete)
             finally:
                 if self._seal_image is not None:

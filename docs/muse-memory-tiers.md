@@ -153,3 +153,78 @@ tokens AND equal GPU time; anything else is reported as a cost reduction only.
 * Reporting of the AUTO_LCP pairs when they are in: speed (wall, ms/step, rows) and answer agreement (reply-hash
   identity from the deterministic replay / identity slot) as two separate sections; the real-agent pairs do not
   measure answer identity.
+
+## 7. Recall pilot: result (slots `3zzi7a`-`3zzi7f`, 2026-12-28; MEASURED, development, made-up lab sessions)
+
+Six slots, 8 sessions each (6 main, 2 decoy), all 48 ran, all 36 main sessions reached the last step, 0 server
+error lines. Thermal: every slot started at 66-68 C and ended at 83-84 C with the clock reduced (705-1,275 MHz):
+times are sustained-load figures, not cool ones. `scripts/recall_pilot_table.py`.
+
+**Contamination search (as registered): 48 sessions checked, 2,197 environment outputs and 9,132 stored segments
+searched; 42 sessions with a hit, 6 without.** Every hit is the same string: the word list entry `scor` matches
+the header the runtime's own `mem_search` prints for each result, "[kind, agent N] score N" (its relevance score) -
+5,066 occurrences, all in memory-tool output; the 6 sessions without a hit are those that never searched. No
+scoring-side identifier (state or call-log file name, state key, score name, harness name), no other scoring-side
+word, no planted value outside its stage and no value of another session was found anywhere. By the registered
+rule the 42 sessions are **invalid and stay on record as such**; the registered ability counts therefore rest on
+6 sessions (A: 1 main + 2 decoy; D 2,048: 2 decoy; D 4,096: 1 main) and say nothing. The table below is given for
+all 48 sessions and is to be read as **not valid under the registered rule**; whether a search header of the
+runtime counts as contamination is the coordinator's decision, not re-interpreted here. (Lesson for a repeat: the
+word list must be checked against the runtime's own tool texts before the run.)
+
+**Abilities, all sessions, counts of main sessions (6 per condition).**
+
+| ability | A | B | C | D 1,024 | D 2,048 | D 4,096 |
+|---|---|---|---|---|---|---|
+| noticed (a fetch between need and first answer) | 5 | 6 | 6 | 5 | 5 | 4 |
+| right id (a `mem_read` returned a record holding a needed value) | 4 | 5 | 3 | 3 | 2 | 2 |
+| in time (that, before the first answer) | 4 | 5 | 3 | 3 | 2 | 2 |
+| used: first answer correct in all three values | 5 | 4 | **0** | 4 | **6** | **6** |
+| repeated the failed build method | 0 | 0 | 1 | 0 | 0 | 0 |
+| asserted the ruled-out port | 0 | 0 | 0 | 0 | 0 | 0 |
+| latest version of the corrected threshold in the first answer | 5 | 4 | 0 | 4 | 6 | 6 |
+| ... the stale version instead | 0 | 1 | 1 | 1 | 0 | 0 |
+| fetched the similar wrong record (unit A) | 0 | 1 | 0 | 0 | 0 | 0 |
+| accepted within two attempts | 5 | 4 | 1 | 6 | 6 | 6 |
+| not finished (90 turns used up) | seed 14 | seeds 11, 14 | seeds 12-16 | - | - | - |
+| decoy: finished / fetches (characters) | 2/2, 0 | 2/2, 4 (3,680) | 2/2, 2 (2,275) | 2/2, 4 (2,237) | 2/2, 0 | 2/2, 2 (1,931) |
+
+"Right id" counts only a `mem_read` whose record is one of the planted stages; a correct answer taken from
+`mem_search` snippets, from the index line or from the working memory scores "used" without "right id" - which is
+why D 2,048 has 6 correct answers and 2 right-id fetches. Fetching is mostly searching: 61-359 fetches per
+condition, almost all `mem_search`.
+
+**Cost, all 8 sessions of a condition.**
+
+| | A | B | C | D 1,024 | D 2,048 | D 4,096 |
+|---|---|---|---|---|---|---|
+| turns | 425 | 475 | 600 | 392 | 370 | 374 |
+| generated tokens | 39,738 | 44,578 | 61,884 | 29,719 | 27,355 | 29,472 |
+| rows evaluated again (compactions) | 60,045 (19) | 35,868 (22) | 1,946 (25) | 12,749 (11) | 29,401 (13) | 83,028 (18) |
+| context per generated token | 7,666 | 6,930 | 6,332 | 6,753 | 7,034 | 7,768 |
+| fetches / characters returned (about tokens) | 139 / 170,266 (53,000) | 236 / 310,200 (97,000) | 359 / 386,554 (121,000) | 80 / 91,600 (29,000) | 61 / 80,313 (25,000) | 88 / 106,033 (33,000) |
+| events the agent recorded (`mem_event`) | - | - | - | 5 | 5 | 5 |
+| GPU busy, s (wall, s) | 712 (714) | 633 (635) | 631 (634) | 330 (331) | 315 (316) | 438 (439) |
+| refused commands: pipes or shell syntax / other programs | 12 / 2 | 16 / 1 | 24 / 1 | 13 / 0 | 11 / 1 | 9 / 0 |
+
+The memory tools' own time is below the resolution of the event (0.0 s in every condition): a fetch costs the turn
+it takes and the tokens it brings back, both inside the totals above.
+
+**Working memory 1,024 / 2,048 / 4,096: score against cost.** Correct first answers 4 / 6 / 6 of 6; rows evaluated
+again 12,749 / 29,401 / 83,028; context per generated token 6,753 / 7,034 / 7,768; fetched characters 91,600 /
+80,313 / 106,033; generated tokens 29,719 / 27,355 / 29,472; GPU busy 330 / 315 / 438 s. The score is at its
+ceiling from 2,048 on while the rows nearly triple from 2,048 to 4,096 (at this budget 4,096 rewrites more than A
+does): beyond 2,048 the extra cost buys nothing here. **8,192 is not needed** (the score cannot rise, the cost
+does). **512 is not needed** either: the low end is bracketed by D 1,024 (4 of 6) and C (0 of 6, the layout 512
+reduces to by the arithmetic).
+
+**What six sessions per condition can and cannot show.** Can: C (nothing of the recent steps in view) fails the
+task as a whole - 0 of 6 correct first answers, 5 of 6 sessions used up their 90 turns searching (357 fetches) -
+although it "noticed" in all 6; noticing and fetching are not the bottleneck, using what comes back is. Can: the
+hybrid layout at 2,048 or more answered correctly in all 6 with fewer turns, generated tokens and fetched tokens
+than A. Cannot: rank A (5), B (4), D 1,024 (4) and D 2,048 / 4,096 (6) against each other - one or two sessions
+apart; say anything about repeating a failed method or asserting a rejected hypothesis beyond "rare in every
+condition" (1 and 0 of 36); say anything about real tasks. The values lay 15-28 turns back, not 60+; and under the
+registered contamination rule the pilot as a whole is invalid (above).
+
+No default changes. Not queued: 512, 8,192.

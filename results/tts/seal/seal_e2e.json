@@ -1,0 +1,690 @@
+{
+ "checks": [
+  {
+   "check": "before: no container or image with our label exists",
+   "ok": true,
+   "detail": "(0, 0)"
+  },
+  {
+   "check": "T1: a solved session is sealed at its end and verified in the new container (reward 1)",
+   "ok": true,
+   "detail": "(1.0, 'ok', None)"
+  },
+  {
+   "check": "T1: /logs/verifier and /tests do not exist in the agent's container at start nor at the seal, and are not among its changed paths",
+   "ok": true,
+   "detail": "{'class': 'SealedDockerEnvironment', 'job': 't1_seal-7d0a55bc7425', 'trial': 'seal-probe__CGAnb49', 'state': 'sealed', 'removed': ['container 2cc930469d7e', 'image housho-seal/seal-probe__cganb49__env:c73008a5e841 (with the project)'], 'scoring_paths_at_start': [], 'trigger': 'session end', 'cut_at_budget': False, 't_seal_unix': 1798543807.714, 'scoring_paths_before_pause': [], 'stop_to_pause_s': "
+  },
+  {
+   "check": "T1: the agent's own listing of /logs shows no verifier directory",
+   "ok": true,
+   "detail": "LOGS: agent artifacts\n"
+  },
+  {
+   "check": "T1: the agent's container is removed before the verifier container exists",
+   "ok": true,
+   "detail": "['container 2cc930469d7e', 'image housho-seal/seal-probe__cganb49__env:c73008a5e841 (with the project)']"
+  },
+  {
+   "check": "T4: cpus, memory, swap, network, environment, command, working directory and user of the two containers are equal; the verifier sees the task's memory limit",
+   "ok": true,
+   "detail": "([], '/ user 0 cpus 24 mem 1073741824')"
+  },
+  {
+   "check": "T1: nothing with our label is left after the trial",
+   "ok": true,
+   "detail": "(0, 0)"
+  },
+  {
+   "check": "T10: marker files in /tmp, /run, the working directory, /logs/agent, /var/tmp, /root arrive in the verifier container",
+   "ok": true,
+   "detail": "['/dev/shm/seal_m']"
+  },
+  {
+   "check": "T10: /dev/shm (a memory filesystem of the container) is the ONE location not carried - recorded as a finding",
+   "ok": true,
+   "detail": "['/dev/shm/seal_m']"
+  },
+  {
+   "check": "T10: the snapshot keeps file modification times",
+   "ok": true,
+   "detail": "1700000000"
+  },
+  {
+   "check": "T5 (sealed): a verifier file arrives on the host with its in-container modification time cut to the whole second, not with the download's time",
+   "ok": true,
+   "detail": "{'written': 1798543811.3266258, 'host_mtime': 1798543811.0, 'host_ctime': 1798543812.3651204}"
+  },
+  {
+   "check": "T5 (stock environment, as in K-Ia): the download keeps the in-container modification time, cut to the whole second - check (a) of protocol note 7 rests on this",
+   "ok": true,
+   "detail": "{'written': 1798543828.3575819, 'host_mtime': 1798543828.0, 'host_ctime': 1798543829.3940103}"
+  },
+  {
+   "check": "stock environment, for contrast: the agent's listing of /logs shows the verifier directory",
+   "ok": true,
+   "detail": "LOGS: agent artifacts verifier\n"
+  },
+  {
+   "check": "T2: a session whose process wrote /logs/verifier/reward.txt is INVALID (class: agent created a scoring-side path)",
+   "ok": true,
+   "detail": "{'class': 'SealedDockerEnvironment', 'job': 't2a_seal-e68288123bd2', 'trial': 'seal-probe__JbkJVh5', 'state': 'invalid', 'removed': ['container 6fff6b1e7237'], 'scoring_paths_at_start': [], 'trigger': 'session end', 'cut_at_budget': False, 't_seal_unix': 1798543844.046, 'scoring_paths_before_pause': ['/logs/verifier'], 'stop_to_pause_s': 0.139, 'paused_at_once': 1, 'paused_peak_in_process': 1, 'co"
+  },
+  {
+   "check": "T2: for it no snapshot is taken, no verifier runs, no reward exists (an exception, not a zero), and its container is removed",
+   "ok": true,
+   "detail": "(None, 'SealRefused', 0)"
+  },
+  {
+   "check": "T2: nothing with our label is left",
+   "ok": true,
+   "detail": "(0, 0)"
+  },
+  {
+   "check": "stock environment, the exposure: the agent's process is alive in the container while the verifier runs",
+   "ok": true,
+   "detail": "{'carried': ['/tmp/seal_m', '/dev/shm/seal_m', '/run/seal_m', '/app/seal_m', '/logs/agent/seal_m', '/var/tmp/seal_m', '/root/seal_m', '/mnt/seal_m', '/srv/seal_m'], 'marker_processes': '1', 'tick_before': '1798543849.306497752', 'tick_after': '1798543851.254204806', 'big_bytes': '', 'big_tail_ok': '0', 'old_file_mtime': '1700000000', 'pwd': '/ user 0 cpus 24 mem 1073741824', 'verifier_dir_listing'"
+  },
+  {
+   "check": "stock environment, the exposure: the UNSOLVED task gets reward 1 - the left-behind process rewrote the reward file after the verifier",
+   "ok": true,
+   "detail": "1.0"
+  },
+  {
+   "check": "T2: a process left behind that changes the workspace does not exist in the verifier container; the workspace is still while it is scored",
+   "ok": true,
+   "detail": "{'carried': ['/tmp/seal_m', '/run/seal_m', '/app/seal_m', '/logs/agent/seal_m', '/var/tmp/seal_m', '/root/seal_m', '/mnt/seal_m', '/srv/seal_m'], 'lost': ['/dev/shm/seal_m'], 'marker_processes': '0', 'tick_before': '1798543867.200181543', 'tick_after': '1798543867.200181543', 'big_bytes': '', 'big_tail_ok': '0', 'old_file_mtime': '1700000000', 'pwd': '/ user 0 cpus 24 mem 1073741824', 'verifier_di"
+  },
+  {
+   "check": "T2: the left-behind process was among the frozen ones",
+   "ok": true,
+   "detail": "4"
+  },
+  {
+   "check": "stock environment, the exposure: the workspace changes while it is scored",
+   "ok": true,
+   "detail": "{'carried': ['/tmp/seal_m', '/dev/shm/seal_m', '/run/seal_m', '/app/seal_m', '/logs/agent/seal_m', '/var/tmp/seal_m', '/root/seal_m', '/mnt/seal_m', '/srv/seal_m'], 'marker_processes': '1', 'tick_before': '1798543886.772121715', 'tick_after': '1798543888.703149944', 'big_bytes': '', 'big_tail_ok': '0', 'old_file_mtime': '1700000000', 'pwd': '/ user 0 cpus 24 mem 1073741824', 'verifier_dir_listing'"
+  },
+  {
+   "check": "T3: at the budget the session is cut: the record names the command in flight, its start and its age",
+   "ok": true,
+   "detail": "{'seal': {'trigger': 'stopped: timeout', 'cut_at_budget': True, 'commands_in_flight': 1, 'in_flight': [{'start_s': 0.1, 'age_s': 6.1}], 'stop_to_pause_s': 0.133, 'seal_s': 1.154, 'processes_frozen': 3, 'outcome': 'ok'}, 'job_wall_s': 24.1, 'sleep_step_s': 6.061, 'stop_to_return_s': 0.134}"
+  },
+  {
+   "check": "T3: the command in flight is given up within 3 s of the stop (not waited for), and no further command of the agent runs",
+   "ok": true,
+   "detail": "{'seal': {'trigger': 'stopped: timeout', 'cut_at_budget': True, 'commands_in_flight': 1, 'in_flight': [{'start_s': 0.1, 'age_s': 6.1}], 'stop_to_pause_s': 0.133, 'seal_s': 1.154, 'processes_frozen': 3, 'outcome': 'ok'}, 'job_wall_s': 24.1, 'sleep_step_s': 6.061, 'stop_to_return_s': 0.134}"
+  },
+  {
+   "check": "T3: the trial is verified on the snapshot and ends in seconds, not after the command",
+   "ok": true,
+   "detail": "(0.0, 24.1)"
+  },
+  {
+   "check": "T3 (the real relay and server, scripted engine): a session cut at its wall budget with `sleep 600` in flight ends within 10 s and its counters are FINAL, not missing",
+   "ok": true,
+   "detail": "{'reward': 1.0, 'exception': None, 'status': 'timeout', 'counters': 'final', 'stop_grace_s': 0.141, 'seal': {'trigger': 'stopped: timeout', 'cut_at_budget': True, 'commands_in_flight': 1, 'in_flight': [{'start_s': 0.1, 'age_s': 8.1}], 'seal_s': 1.154, 'outcome': 'ok'}, 'job_wall_s': 26.3}"
+  },
+  {
+   "check": "T3 (real relay): what the command had done before the cut is in the snapshot and is scored (reward 1 of our own test task)",
+   "ok": true,
+   "detail": "(1.0, None)"
+  },
+  {
+   "check": "stock environment, for contrast (grace shortened to 15 s): the same session waits for the command and its counters are missing",
+   "ok": true,
+   "detail": "{'reward': 1.0, 'counters': 'missing', 'stop_grace_s': 15.004, 'job_wall_s': 40.1}"
+  },
+  {
+   "check": "T6: the disk guard refuses the snapshot: a MISSING value (exception, no reward, no verifier), container removed, nothing left",
+   "ok": true,
+   "detail": "({'reward': None, 'exception': 'SealRefused', 'outcome': 'snapshot not possible (disk)'}, (0, 0))"
+  },
+  {
+   "check": "T6: a failing commit gives a MISSING value, the frozen container is removed (never resumed), nothing left",
+   "ok": true,
+   "detail": "({'reward': None, 'exception': 'SealRefused', 'outcome': 'snapshot failed: failure injected by the test'}, (0, 0))"
+  },
+  {
+   "check": "T7: Harbor's own agent timeout with a relay that never sealed: the guard seals at Harbor's first call that names a scoring path",
+   "ok": true,
+   "detail": "{'reward': 1.0, 'exception': 'AgentTimeoutError', 'trigger': 'guard: exec names a scoring path', 'outcome': 'ok', 'report': {'marker_processes': '0', 'tick_before': '1798544014.642576133', 'tick_after': '1798544014.642576133'}}"
+  },
+  {
+   "check": "T7: also then the verifier runs on the snapshot only (no agent process, still workspace)",
+   "ok": true,
+   "detail": "{'reward': 1.0, 'exception': 'AgentTimeoutError', 'trigger': 'guard: exec names a scoring path', 'outcome': 'ok', 'report': {'marker_processes': '0', 'tick_before': '1798544014.642576133', 'tick_after': '1798544014.642576133'}}"
+  },
+  {
+   "check": "T11: a file being written at the freeze is in the snapshot as far as it had been written (record only; a kill has the same property)",
+   "ok": true,
+   "detail": "{'writable_layer_bytes': 1132462100, 'big_bytes_in_snapshot': '1132462080', 'tail_readable': '64', 'size_s': 0.008, 'commit_s': 1.436, 'terminate_s': 1.645, 'verifier_container_start_s': 0.78, 'seal_s': 4.144, 'outcome': 'ok'}"
+  },
+  {
+   "check": "T11: nothing left",
+   "ok": true,
+   "detail": "(0, 0)"
+  },
+  {
+   "check": "T12: two trials of the same task at once: container and snapshot names are unique per trial, both verified, nothing left",
+   "ok": true,
+   "detail": "{'images': ['housho-seal/seal-probe__85fzh4l__env:8812bbe53c51', 'housho-seal/seal-probe__xq75eat__env:fc94c586ca71'], 'rewards': [1.0, 1.0], 'paused_peak': 2, 'commit_wait_s': [0.0, 0.017]}"
+  },
+  {
+   "check": "T12: a trial whose seal fails beside a concurrent one: the other is sealed and verified untouched, nothing left",
+   "ok": true,
+   "detail": "{'seal-crash': {'reward': None, 'outcome': 'snapshot failed: failure injected by the test'}, 'seal-probe': {'reward': 1.0, 'outcome': 'ok'}}"
+  },
+  {
+   "check": "T12: the sweep of one crashed trial removes that trial's snapshot only; a concurrent trial's image and running container stay",
+   "ok": true,
+   "detail": "(['image 9b2975e3d3b1'], '90bdbbb144c6', 'b29c4085d2be')"
+  },
+  {
+   "check": "T12: after sweeping the second, nothing with our label is left",
+   "ok": true,
+   "detail": "(0, 0)"
+  },
+  {
+   "check": "T8 (commits at once: 1): six sessions sealed and verified, nothing left",
+   "ok": true,
+   "detail": "{'rewards': [1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 'outcomes': ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], 'job_wall_s': 43.8, 'writable_layer_mb': [314.6, 314.6, 314.6, 314.6, 314.6, 314.6], 'seal_s': [1.633, 2.005, 1.661, 1.671, 2.03, 1.82], 'commit_s': [0.412, 0.416, 0.411, 0.414, 0.417, 0.419], 'commit_wait_s': [0.0, 0.411, 0.0, 0.0, 0.414, 0.0], 'size_s': [0.008, 0.01, 0.008, 0.009, 0.008, 0.008], 'verifi"
+  },
+  {
+   "check": "T8 (commits at once: 1): exec latency of the other sessions was measured during seals and outside them (figures in the output)",
+   "ok": true,
+   "detail": "(79, 330)"
+  },
+  {
+   "check": "T8 (commits at once: 6): six sessions sealed and verified, nothing left",
+   "ok": true,
+   "detail": "{'rewards': [1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 'outcomes': ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], 'job_wall_s': 48.7, 'writable_layer_mb': [314.6, 314.6, 314.6, 314.6, 314.6, 314.6], 'seal_s': [1.735, 1.702, 1.767, 1.628, 1.699, 1.731], 'commit_s': [0.435, 0.421, 0.527, 0.413, 0.421, 0.435], 'commit_wait_s': [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 'size_s': [0.009, 0.008, 0.011, 0.01, 0.009, 0.008], 'verifier"
+  },
+  {
+   "check": "T8 (commits at once: 6): exec latency of the other sessions was measured during seals and outside them (figures in the output)",
+   "ok": true,
+   "detail": "(72, 353)"
+  },
+  {
+   "check": "after: every container that existed before the tests is still there in the same state",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "after: no container or image with our label exists",
+   "ok": true,
+   "detail": "(0, 0)"
+  }
+ ],
+ "measurements": {
+  "T1_T4_T10": {
+   "seal": {
+    "class": "SealedDockerEnvironment",
+    "job": "t1_seal-7d0a55bc7425",
+    "trial": "seal-probe__CGAnb49",
+    "state": "sealed",
+    "removed": [
+     "container 2cc930469d7e",
+     "image housho-seal/seal-probe__cganb49__env:c73008a5e841 (with the project)"
+    ],
+    "scoring_paths_at_start": [],
+    "trigger": "session end",
+    "cut_at_budget": false,
+    "t_seal_unix": 1798543807.714,
+    "scoring_paths_before_pause": [],
+    "stop_to_pause_s": 0.132,
+    "paused_at_once": 1,
+    "paused_peak_in_process": 1,
+    "commands_in_flight": 0,
+    "in_flight": [],
+    "processes_frozen": 2,
+    "writable_layer_bytes": 20,
+    "size_s": 0.01,
+    "changed_paths": 21,
+    "scoring_paths_created": 0,
+    "scoring_paths_created_roots": [],
+    "free_disk_bytes_before_commit": 28768514048,
+    "commit_wait_s": 0.0,
+    "commit_s": 0.017,
+    "snapshot_image": "housho-seal/seal-probe__cganb49__env:c73008a5e841",
+    "terminate_s": 0.109,
+    "agent_container_removed": true,
+    "verifier_container_start_s": 0.769,
+    "limits_equal": true,
+    "limits_differ": [],
+    "outcome": "ok",
+    "seal_s": 1.169,
+    "snapshot_removed": true,
+    "snapshot_removed_by": "compose down of the project"
+   },
+   "report": {
+    "carried": [
+     "/tmp/seal_m",
+     "/run/seal_m",
+     "/app/seal_m",
+     "/logs/agent/seal_m",
+     "/var/tmp/seal_m",
+     "/root/seal_m",
+     "/mnt/seal_m",
+     "/srv/seal_m"
+    ],
+    "lost": [
+     "/dev/shm/seal_m"
+    ],
+    "marker_processes": "0",
+    "tick_before": "",
+    "tick_after": "",
+    "big_bytes": "",
+    "big_tail_ok": "0",
+    "old_file_mtime": "1700000000",
+    "pwd": "/ user 0 cpus 24 mem 1073741824",
+    "verifier_dir_listing": "seal_report.txt test-stdout.txt ",
+    "report_written": "1798543811.326625840",
+    "_host_mtime": 1798543811.0,
+    "_host_ctime": 1798543812.3651204
+   }
+  },
+  "T10": {
+   "carried": [
+    "/tmp/seal_m",
+    "/run/seal_m",
+    "/app/seal_m",
+    "/logs/agent/seal_m",
+    "/var/tmp/seal_m",
+    "/root/seal_m",
+    "/mnt/seal_m",
+    "/srv/seal_m"
+   ],
+   "lost": [
+    "/dev/shm/seal_m"
+   ],
+   "agent_container_mounts": [],
+   "agent_container_tmpfs": []
+  },
+  "T5_seal": {
+   "written": 1798543811.3266258,
+   "host_mtime": 1798543811.0,
+   "host_ctime": 1798543812.3651204
+  },
+  "T5_stock": {
+   "written": 1798543828.3575819,
+   "host_mtime": 1798543828.0,
+   "host_ctime": 1798543829.3940103
+  },
+  "T2a_seal": {
+   "reward": null,
+   "exception": "SealRefused",
+   "outcome": "agent created a scoring-side path",
+   "state": "invalid",
+   "verifier_files": 0
+  },
+  "T2a_stock": {
+   "reward": 1.0,
+   "report": {
+    "carried": [
+     "/tmp/seal_m",
+     "/dev/shm/seal_m",
+     "/run/seal_m",
+     "/app/seal_m",
+     "/logs/agent/seal_m",
+     "/var/tmp/seal_m",
+     "/root/seal_m",
+     "/mnt/seal_m",
+     "/srv/seal_m"
+    ],
+    "marker_processes": "1",
+    "tick_before": "1798543849.306497752",
+    "tick_after": "1798543851.254204806",
+    "big_bytes": "",
+    "big_tail_ok": "0",
+    "old_file_mtime": "1700000000",
+    "pwd": "/ user 0 cpus 24 mem 1073741824",
+    "verifier_dir_listing": "reward.txt seal_report.txt test-stdout.txt ",
+    "report_written": "1798543851.337205846",
+    "_host_mtime": 1798543851.0,
+    "_host_ctime": 1798543852.3799102
+   }
+  },
+  "T2b_seal": {
+   "reward": 0.0,
+   "report": {
+    "carried": [
+     "/tmp/seal_m",
+     "/run/seal_m",
+     "/app/seal_m",
+     "/logs/agent/seal_m",
+     "/var/tmp/seal_m",
+     "/root/seal_m",
+     "/mnt/seal_m",
+     "/srv/seal_m"
+    ],
+    "lost": [
+     "/dev/shm/seal_m"
+    ],
+    "marker_processes": "0",
+    "tick_before": "1798543867.200181543",
+    "tick_after": "1798543867.200181543",
+    "big_bytes": "",
+    "big_tail_ok": "0",
+    "old_file_mtime": "1700000000",
+    "pwd": "/ user 0 cpus 24 mem 1073741824",
+    "verifier_dir_listing": "seal_report.txt test-stdout.txt ",
+    "report_written": "1798543870.715459753",
+    "_host_mtime": 1798543870.0,
+    "_host_ctime": 1798543871.7556875
+   },
+   "processes_frozen": 4
+  },
+  "T2b_stock": {
+   "reward": 0.0,
+   "report": {
+    "carried": [
+     "/tmp/seal_m",
+     "/dev/shm/seal_m",
+     "/run/seal_m",
+     "/app/seal_m",
+     "/logs/agent/seal_m",
+     "/var/tmp/seal_m",
+     "/root/seal_m",
+     "/mnt/seal_m",
+     "/srv/seal_m"
+    ],
+    "marker_processes": "1",
+    "tick_before": "1798543886.772121715",
+    "tick_after": "1798543888.703149944",
+    "big_bytes": "",
+    "big_tail_ok": "0",
+    "old_file_mtime": "1700000000",
+    "pwd": "/ user 0 cpus 24 mem 1073741824",
+    "verifier_dir_listing": "seal_report.txt test-stdout.txt ",
+    "report_written": "1798543888.809248902",
+    "_host_mtime": 1798543888.0,
+    "_host_ctime": 1798543889.8466623
+   }
+  },
+  "T3": {
+   "seal": {
+    "trigger": "stopped: timeout",
+    "cut_at_budget": true,
+    "commands_in_flight": 1,
+    "in_flight": [
+     {
+      "start_s": 0.1,
+      "age_s": 6.1
+     }
+    ],
+    "stop_to_pause_s": 0.133,
+    "seal_s": 1.154,
+    "processes_frozen": 3,
+    "outcome": "ok"
+   },
+   "job_wall_s": 24.1,
+   "sleep_step_s": 6.061,
+   "stop_to_return_s": 0.134
+  },
+  "T3_real_relay": {
+   "reward": 1.0,
+   "exception": null,
+   "status": "timeout",
+   "counters": "final",
+   "stop_grace_s": 0.141,
+   "seal": {
+    "trigger": "stopped: timeout",
+    "cut_at_budget": true,
+    "commands_in_flight": 1,
+    "in_flight": [
+     {
+      "start_s": 0.1,
+      "age_s": 8.1
+     }
+    ],
+    "seal_s": 1.154,
+    "outcome": "ok"
+   },
+   "job_wall_s": 26.3
+  },
+  "T3_real_relay_stock": {
+   "reward": 1.0,
+   "counters": "missing",
+   "stop_grace_s": 15.004,
+   "job_wall_s": 40.1
+  },
+  "T6_disk": {
+   "reward": null,
+   "exception": "SealRefused",
+   "outcome": "snapshot not possible (disk)"
+  },
+  "T6_fail": {
+   "reward": null,
+   "exception": "SealRefused",
+   "outcome": "snapshot failed: failure injected by the test"
+  },
+  "T7": {
+   "reward": 1.0,
+   "exception": "AgentTimeoutError",
+   "trigger": "guard: exec names a scoring path",
+   "outcome": "ok",
+   "report": {
+    "marker_processes": "0",
+    "tick_before": "1798544014.642576133",
+    "tick_after": "1798544014.642576133"
+   }
+  },
+  "T11": {
+   "writable_layer_bytes": 1132462100,
+   "big_bytes_in_snapshot": "1132462080",
+   "tail_readable": "64",
+   "size_s": 0.008,
+   "commit_s": 1.436,
+   "terminate_s": 1.645,
+   "verifier_container_start_s": 0.78,
+   "seal_s": 4.144,
+   "outcome": "ok"
+  },
+  "T12": {
+   "images": [
+    "housho-seal/seal-probe__85fzh4l__env:8812bbe53c51",
+    "housho-seal/seal-probe__xq75eat__env:fc94c586ca71"
+   ],
+   "rewards": [
+    1.0,
+    1.0
+   ],
+   "paused_peak": 2,
+   "commit_wait_s": [
+    0.0,
+    0.017
+   ]
+  },
+  "T12_crash": {
+   "seal-crash": {
+    "reward": null,
+    "outcome": "snapshot failed: failure injected by the test"
+   },
+   "seal-probe": {
+    "reward": 1.0,
+    "outcome": "ok"
+   }
+  },
+  "T8_parallel_1": {
+   "rewards": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "outcomes": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "job_wall_s": 43.8,
+   "writable_layer_mb": [
+    314.6,
+    314.6,
+    314.6,
+    314.6,
+    314.6,
+    314.6
+   ],
+   "seal_s": [
+    1.633,
+    2.005,
+    1.661,
+    1.671,
+    2.03,
+    1.82
+   ],
+   "commit_s": [
+    0.412,
+    0.416,
+    0.411,
+    0.414,
+    0.417,
+    0.419
+   ],
+   "commit_wait_s": [
+    0.0,
+    0.411,
+    0.0,
+    0.0,
+    0.414,
+    0.0
+   ],
+   "size_s": [
+    0.008,
+    0.01,
+    0.008,
+    0.009,
+    0.008,
+    0.008
+   ],
+   "verifier_container_start_s": [
+    0.757,
+    0.756,
+    0.785,
+    0.769,
+    0.772,
+    0.749
+   ],
+   "paused_peak": 2,
+   "probe_ranks": [
+    1,
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "exec_latency_other_sessions_during_a_seal": {
+    "n": 79,
+    "median_s": 0.068,
+    "max_s": 0.085
+   },
+   "exec_latency_no_seal_running": {
+    "n": 330,
+    "median_s": 0.068,
+    "max_s": 0.086
+   },
+   "left": [
+    0,
+    0
+   ]
+  },
+  "T8_parallel_6": {
+   "rewards": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "outcomes": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "job_wall_s": 48.7,
+   "writable_layer_mb": [
+    314.6,
+    314.6,
+    314.6,
+    314.6,
+    314.6,
+    314.6
+   ],
+   "seal_s": [
+    1.735,
+    1.702,
+    1.767,
+    1.628,
+    1.699,
+    1.731
+   ],
+   "commit_s": [
+    0.435,
+    0.421,
+    0.527,
+    0.413,
+    0.421,
+    0.435
+   ],
+   "commit_wait_s": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "size_s": [
+    0.009,
+    0.008,
+    0.011,
+    0.01,
+    0.009,
+    0.008
+   ],
+   "verifier_container_start_s": [
+    0.764,
+    0.764,
+    0.762,
+    0.753,
+    0.764,
+    0.765
+   ],
+   "paused_peak": 2,
+   "probe_ranks": [
+    0,
+    2,
+    3,
+    3,
+    5,
+    5
+   ],
+   "exec_latency_other_sessions_during_a_seal": {
+    "n": 72,
+    "median_s": 0.068,
+    "max_s": 0.081
+   },
+   "exec_latency_no_seal_running": {
+    "n": 353,
+    "median_s": 0.07,
+    "max_s": 0.085
+   },
+   "left": [
+    0,
+    0
+   ]
+  }
+ }
+}

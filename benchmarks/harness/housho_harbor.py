@@ -152,10 +152,15 @@ class HoushoAgent(BaseAgent):
         r = await environment.exec("pwd")
         workdir = (r.stdout or "/").strip().splitlines()[-1] if r.return_code == 0 else "/"
 
+        # With the sealing environment (housho_seal.py, default off) the agent's commands go through its agent side:
+        # the environment is sealed at the end of the session or at the wall budget. Otherwise a plain relay, as before.
+        from housho_seal import AgentSide
+        side = AgentSide(environment, workdir)
+
         async def execute(command, timeout_s):
-            r = await environment.exec(command, cwd=workdir, timeout_sec=int(timeout_s))
-            out = (r.stdout or "") + (r.stderr or "")
-            return r.return_code, out[-200000:]
+            return await side.execute(command, timeout_s)
+        if side.sealer is not None:
+            execute.on_stop = side.on_stop
 
         def account(res):
             gen = int(res.get("generated_tokens", 0) or 0)
@@ -249,6 +254,7 @@ class HoushoAgent(BaseAgent):
                     await asyncio.shield(asyncio.to_thread(boxes["sb"].close))
                 if boxes["log"] or boxes["failed"]:
                     (Path(self.logs_dir) / "housho_sandboxes.json").write_text(json.dumps({"failed": boxes["failed"], "ops": boxes["log"]}, indent=1))
+                await asyncio.shield(side.close())
             (Path(self.logs_dir) / "housho_session.json").write_text(json.dumps({"mode": self.mode, "options": self.session_options, "tts": self.tts,
                                                                                  "result": {k: v for k, v in result.items() if k != "tts"}, "trace": trace}, indent=1))
             return
@@ -260,5 +266,6 @@ class HoushoAgent(BaseAgent):
                 await asyncio.shield(asyncio.to_thread(boxes["sb"].close))
             if boxes["log"] or boxes["failed"]:
                 (Path(self.logs_dir) / "housho_sandboxes.json").write_text(json.dumps({"failed": boxes["failed"], "ops": boxes["log"]}, indent=1))
+            await asyncio.shield(side.close())
         account(result)
         (Path(self.logs_dir) / "housho_session.json").write_text(json.dumps({"mode": self.mode, "options": self.session_options, "result": result, "trace": trace}, indent=1))

@@ -63,6 +63,11 @@ echo "harbor run: $SUBSET, mode $MODE, $N concurrent tasks, $K attempts -> $OUT/
 # HOUSHO_NET_POOL=<private range, e.g. 10.213.0.0/16>: every trial network gets a /27 of it instead of a subnet of
 # the daemon's default pools (31 networks in all). Unset: Harbor's stock Docker environment. docs/docker-network-scaling.md
 HARBOR_ENV=docker; [ -n "${HOUSHO_NET_POOL:-}" ] && HARBOR_ENV=housho_netpool:PooledDockerEnvironment
+# HOUSHO_SEAL=1 (default off): verifier isolation, docs/tts-harness-verifier-isolation-design.md. Results obtained with
+# it are our own development evaluation and are never pooled with results of the stock environment.
+if [ "${HOUSHO_SEAL:-0}" = 1 ]; then
+    HARBOR_ENV=housho_seal:SealedDockerEnvironment; [ -n "${HOUSHO_NET_POOL:-}" ] && HARBOR_ENV=housho_seal:SealedPooledDockerEnvironment
+fi
 PYTHONPATH=benchmarks/harness harbor run -p "$TASKS" "${INCLUDE[@]}" -a housho_harbor:HoushoAgent -m ${HARBOR_MODEL:-$DEF_LABEL} \
     --ak server=http://127.0.0.1:$PORT --ak mode=$MODE --ak max_turns=500 ${OPTIONS:+--ak "options=$OPTIONS"} ${TTS:+--ak "tts=$TTS"} -n "$N" -k "$K" -e "$HARBOR_ENV" -y -o "$OUT" --job-name "$JOB/harbor" \
     > "$OUT/$JOB/harbor.log" 2>&1

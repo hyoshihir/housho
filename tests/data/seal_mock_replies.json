@@ -1,0 +1,4 @@
+[
+ {"match": "Create the file /app/solved", "text": " to=self<|message|>Run it.<|eom|><|start|>assistant to=run<|message|><atem:function_calls>\n<atem:invoke name=\"run\">\n<atem:parameter name=\"command\">mkdir -p /app && touch /app/solved && sleep 600</atem:parameter>\n</atem:invoke>\n</atem:function_calls>", "end": "<|eot|>"},
+ {"match": "cut at budget", "text": " to=user<|message|>Stopped.", "end": "<|eot|>"}
+]

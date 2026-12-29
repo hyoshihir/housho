@@ -82,6 +82,7 @@ async def run_session_async(base, instruction, execute, deadline_s=None, progres
     t0 = time.time()
     last_progress = t0
     running = set()
+    hooks = []
 
     async def one(ev):
         try:
@@ -100,6 +101,12 @@ async def run_session_async(base, instruction, execute, deadline_s=None, progres
         come, the result read from the running session is returned and marked: its counters are MISSING, not zero."""
         t_stop = time.time()
         grace = float(os.environ.get("HOUSHO_STOP_GRACE_S", "90"))
+        # execute.on_stop, if the relay set one (the sealing environment, default off): the environment is stopped at
+        # once, so a command in flight is given up instead of waited for. Started here, awaited by the caller's finally.
+        hook = getattr(execute, "on_stop", None)
+        if hook is not None:
+            t = asyncio.create_task(hook(why))
+            hooks.append(t)
         try:
             await call("POST", f"/v1/sessions/{sid}/stop", {})
             while time.time() - t_stop < grace:
@@ -139,6 +146,11 @@ async def run_session_async(base, instruction, execute, deadline_s=None, progres
                 info = await call("GET", f"/v1/sessions/{sid}")
                 return ev["result"], info.get("trace", [])
     finally:
+        for t in hooks:                          # the seal runs to its end whatever happened to the session
+            try:
+                await asyncio.shield(t)
+            except Exception:
+                pass
         for t in running:
             t.cancel()
         try:

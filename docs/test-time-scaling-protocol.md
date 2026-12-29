@@ -1419,3 +1419,6 @@ the download keeping the in-container modification time; the evidence for that i
 times precede host status-change times by up to 1.2 s) and is to be settled by a CPU test listed in
 `docs/tts-harness-verifier-isolation-design.md`. Until then check (a) is reported as "0 found, with this
 dependence", not as proof.
+Settled the same day by test T5 of the design note (both environments): the download keeps the in-container
+modification time cut to the whole second. Check (a) therefore holds, with a false-alarm margin of up to 1 s
+(a file can look older than it is, never newer); 0 found in 180 sessions stands.

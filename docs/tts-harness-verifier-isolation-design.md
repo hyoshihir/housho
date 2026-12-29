@@ -1,7 +1,8 @@
-# Design note: verifier isolation for the development-evaluation harness (FOR REVIEW; nothing implemented)
+# Design note: verifier isolation for the development-evaluation harness (reviewed; implemented DEFAULT OFF; tested without a GPU)
 
-2026-12-29. Lane: test-time scaling (`tts-eval`). Status: **design only**. No code of this note exists, no run
-has used it, stage K-Ia ran entirely on the present harness. Marks: MEASURED = read from our records or from the
+2026-12-29. Lane: test-time scaling (`tts-eval`). Status: sections 1-6 are the note as reviewed (design); the
+coordinator's rulings and the implementation with its test results are in **section 7**. The class is default
+off, no GPU run has used it, stage K-Ia ran entirely on the present harness. Marks: MEASURED = read from our records or from the
 installed Harbor source at the cited line; INFERRED = concluded, not read; OPEN = a decision for the owner.
 
 ## 1. Why
@@ -176,9 +177,11 @@ not something to work around.
   one table with results of the present harness (K-Ia, the screen, earlier stages) and never called official.**
   The verifier then runs in a container that is a commit of the agent's, not the agent's - a different
   procedure from the benchmark's own, and said so wherever a number appears.
-* The 51 evaluation tasks are not run. Disclosure: to count configuration keys I read the `task.toml` of all
-  89 definitions (limits, timeouts, image names; no task text, tests or solutions), which includes evaluation
-  tasks; details were printed only for the 12 development tasks.
+* The 51 evaluation tasks are not run and were not read. Correction of the first version of this note, which
+  said the 89 definitions "include evaluation tasks": they are the Terminal-Bench 2.0 dataset - the 87 tasks of
+  our development pool and the 2 excluded from it for similarity to evaluation tasks
+  (`benchmarks/experience/training_set.json`). I read limits, timeouts, image names and metadata of these 89; no
+  task text, tests or solutions.
 
 ## 5. Test plan (after review; CPU and Docker only, no GPU)
 
@@ -216,3 +219,72 @@ used. It would first be seen in a GPU plumbing slot on tasks solved by every arm
 5. **Budget semantics:** with the cut, a session can no longer finish a command that started before 1,700 s.
    K-Ia had 4 solved sessions among its 7 overruns; such sessions would now be cut. Rates under the new harness
    will be lower for that reason alone - one more reason the two are not comparable.
+
+## 7. Rulings, implementation and test results (2026-12-29; CPU and Docker only)
+
+**Rulings of the coordinator on section 6.** (1) Agent-created `/logs/verifier` or `/tests`: session invalid,
+verifier not run, a class of its own. (4) The freezer (`docker pause`) is accepted as the realisation of "stop,
+then terminate"; reported to the owner as a deviation in form, not in effect. (3) Nothing on the host is deleted
+or pruned; measurement, guard (missing value) and serialised commits. (2) and (5) are with the owner; nothing
+built presumes the answer: the live-state class exists as a list only
+([results/tts/seal/live_state_by_tag.md](../results/tts/seal/live_state_by_tag.md); rule and keywords written
+before use; 8 of 87 development-pool tasks; it has a visible false positive - bn-fit-modify, by the word
+"network" in "bayesian-network" - and does not list qemu-startup; it was NOT tuned after its output was seen),
+and no comparison set is redefined.
+
+**Implementation.** `benchmarks/harness/housho_seal.py` (environment class `SealedDockerEnvironment`, the
+relay's `AgentSide`, a label-bound sweep); three small hooks in `housho_harbor.py`, `housho_client.py` and
+`scripts/run_terminal_bench.sh` (`HOUSHO_SEAL=1`; default off, inert without it). Phase boundary, established
+by test: our relay seals at the end of its session or at the wall budget; if it never does (Harbor's own agent
+timeout), the class seals at Harbor's first call that names a scoring path - in practice the verifier's removal
+of stale reward files - and refuses every later call of a trial whose seal did not succeed. Deviations from
+sections 3.1-3.5 as written: none in substance; the command in flight ends because its container is frozen and
+removed, and the relay answers the server with a fixed marker text.
+
+**Tests** (`tests/seal_e2e.py`, through the real `harbor run` on this repository's own test task
+`tests/data/seal_tasks/seal-probe`, image `python:3.12-slim`; the full suite 41 of 43 on its first complete pass
+and 43 of 43 on the second, after one correction of a test's expectation, see T5; the stored record is the second pass; numbers in [results/tts/seal/seal_e2e.json](../results/tts/seal/seal_e2e.json);
+MEASURED, one to four passes each, a small image and synthetic writes):
+
+| # | Result |
+|---|---|
+| T1 | Scoring paths absent at start and at the seal; the agent's own listing of `/logs` shows `agent artifacts` (stock environment: `agent artifacts verifier`). Agent container removed before the verifier container exists. |
+| T2 | A left-behind process that writes `/logs/verifier/reward.txt`: session INVALID, no snapshot, no verifier, no reward. One that only changes the workspace: absent in the verifier container, workspace still while scored. **Stock environment, same scenarios: the process is alive during verification, the workspace changes while scored, and the UNSOLVED test task gets reward 1** (the process rewrote the reward file after the verifier). This is our own test task; it shows the exposure is real, not that any recorded session used it (the K-Ia search found 0 writes into `/logs`). |
+| T3 | `sleep 600` in flight at the budget: given up 0.16 s after the stop; trial verified on the snapshot, job done in 24 s. With the real relay and server (scripted engine): counters FINAL, session ended 0.15 s after the stop; stock environment with the grace shortened to 15 s: counters missing. |
+| T4 | cpus, memory, swap, network, environment, command, working directory, user equal in both containers (also on three real task images in the dry run). |
+| T5 | The download keeps the in-container modification time **cut to the whole second** (both environments). My first expectation (within 0.5 s) passed once by luck and failed on the second pass; the expectation was wrong and was corrected, then passed 3 of 3. For check (a) of protocol note 7: a file can only look up to 1 s OLDER than it is, never newer, so an agent-written file would still be caught; the error direction is a false alarm. |
+| T6 | Disk guard and an injected commit failure: missing value (exception, no reward, no verifier), frozen container removed without being resumed, nothing left. |
+| T7 | Harbor's agent timeout with a relay that never sealed: the guard seals (`guard: exec names a scoring path`), verification on the snapshot only, reward recorded with `AgentTimeoutError` as Harbor does today. |
+| T8 | Six sessions, 315 MB changed each, two passes: commit 0.39-0.53 s, whole seal 1.6-2.6 s, verifier container start 0.74-0.92 s. Peak paused containers at once: 4 and 2 (commits serialised), 3 and 2 (parallel) - it depends on how the sessions' ends fall, and serialising commits does not limit pauses. Exec latency of the OTHER sessions: median 0.064-0.068 s (max 0.085 s) while a seal ran against 0.068-0.070 s (max 0.086 s) with none: no delay visible. |
+| T9 | Existing suites with the class off: tts 31/31, stall 40/40, ladder 25/25, af 48/48 (twice). |
+| T10 | **Not carried: `/dev/shm`** (the container's memory filesystem, 64 MB). Carried: `/tmp`, `/run`, the working directory, `/logs/agent`, `/var/tmp`, `/root`, `/mnt`, `/srv`; file modification times kept. Real task containers (three, dry run): no mounts, no tmpfs entries, the same 64 MB `/dev/shm`. A task whose result is left in `/dev/shm` would lose it - a FINDING for the owner before any GPU use; whether any development task does that cannot be read from configuration. |
+| T11 | A file being written at the freeze (2.58 GB in one pass, 1.13 GB in the other): the snapshot holds exactly what had reached the filesystem (to the 4 KiB block, readable to its end); commit 3.3 s and 1.4 s, whole seal 5.1 s and 4.1 s. Record only. |
+| T12 | Two trials of one task at once: container and snapshot names unique per trial (session id + random suffix), labels per job and trial. A seal that fails beside a concurrent trial leaves the other untouched. The sweep of one trial removes that trial's snapshot only; a concurrent trial's image and running container stay. |
+
+Every container that existed before the tests was there in the same state afterwards; nothing with our label
+was left. Harbor's own teardown of the project already removes the snapshot image; the class records that.
+
+**GPU-free dry run** (real `harbor run`, a do-nothing agent, development tasks bn-fit-modify, compile-compcert,
+mteb-retrieve, three at once): reward 0.0 with the verifier having run on all three under both environments;
+sealed: outcome ok, scoring paths absent, limits equal, seal 1.2-1.9 s, also on the 12.6 GB image. Verifier
+output was not opened; rewards and our own records only.
+
+**Not measured, stated:** the writable-layer size and seal time of REAL agent sessions (a do-nothing agent
+changes 0 bytes). Arithmetic from the synthetic figures above (about 0.8 GB/s for the commit): a 5 GB layer
+would take about 6 s; disk is the constraint, not time - 27 GB free, guard at 10 GB free and 6 GB per layer.
+A reward of 1 on a benchmark task through the new path has not been seen (no solving agent without a GPU).
+
+**Earlier statements whose wording the correction about `/logs/verifier` changes** (it is created inside the
+container by Harbor, mode 777, and never was a host bind mount in our runs):
+
+1. Protocol addendum 5a note 2: "bind-mounted in the agent's container" - corrected by note 8.
+2. My report of the seed 8101 contamination check and of the second pattern hit to the coordinator: "the
+   trial's own log directories are bind-mounted" - same correction.
+3. The owner's specification as relayed, exposure (1): "the scoring log directory mounted in the agent container"
+   - read: "present and writable in the agent container".
+4. Check (a) of note 7 ("no file of the verifier directory older than the agent's end"): it compares host copies
+   made by a download; valid because the download keeps modification times to the second (T5), with a
+   false-alarm margin of up to 1 s.
+5. The first version of this note, section 4: "includes evaluation tasks" - wrong, corrected above.
+Unchanged: every count and rate of K-Ia, the two pattern hits and their rulings.
+

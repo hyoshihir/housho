@@ -1449,3 +1449,11 @@ default. Nothing else is approved: K-Ib and later, K5 and K6 wait.
 * **Checks after the slot.** The contamination check of note 2 / note 7 as on every K-Ia slot (a hit is now an
   anomaly by design); every session's seal record; nothing with our label left; the turn account.
 
+**Result of addendum 5c (2026-12-29, one slot, 18.0 min; a plumbing run, in no table):** reward 1 through the
+sealed path in 6 of 6 sessions; all six seals "ok", scoring paths absent at start and at the seal, `/dev/shm`
+empty, limits equal, counters final. Writable layers 0.19-2.89 GB, commit 0.27-8.4 s, whole seal 2.2-11.2 s.
+Docker root: 28.82 GB free at the start, 12.49 GB at the lowest. The guard did not fire. NOT shown by this
+slot: the cut at the budget on a real session (none reached it). Numbers:
+[results/tts/seal/ks_plumbing.md](../results/tts/seal/ks_plumbing.md). The class stays DEFAULT OFF until the
+coordinator says otherwise.
+

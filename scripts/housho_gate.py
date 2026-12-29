@@ -155,7 +155,7 @@ class H(BaseHTTPRequestHandler):
                 wait = int(urllib.parse.parse_qs(u.query).get("wait", ["30"])[0])
                 return self.reply(200, s.next_event(wait))
             return self.reply(200, s.info())
-        if u.path == "/ui":
+        if u.path in ("/", "/ui"):
             b = UI_PAGE.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

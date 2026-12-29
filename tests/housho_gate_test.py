@@ -158,7 +158,7 @@ try:
     req = urllib.request.Request(f"http://127.0.0.1:{GW}/ui")
     with urllib.request.urlopen(req, timeout=10) as r:
         page = r.read().decode()
-    check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "/v1/live" in page and "llama.cpp" in page)
+    check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "fetch('v1/live'" in page and "llama.cpp" in page)
 finally:
     gw.terminate(); srv.shutdown()
 print("ALL PASSED" if not fails else f"{fails} FAILED")

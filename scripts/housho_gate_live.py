@@ -27,7 +27,9 @@ def ui_page():
         return "<!doctype html><meta charset=utf-8><title>housho live</title><p>src/server/live_ui.inc not found</p>"
     return (html.replace("<title>housho live</title>", "<title>housho live (llama.cpp)</title>")
                 .replace("<h1>housho live</h1>", "<h1>housho live <small style=\"color:var(--mut)\">llama.cpp + DFlash</small></h1>")
-                .replace("本並列(--seqs)", "本並列(スロット)"))
+                .replace("本並列(--seqs)", "本並列(スロット)")
+                # relative, so that the page also works behind a proxy that serves it under a path prefix
+                .replace("fetch('/v1/", "fetch('v1/"))
 
 
 class Job:

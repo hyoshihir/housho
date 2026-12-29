@@ -1349,3 +1349,24 @@ verdict" is 0 by construction in the append arms; a rebuild at a verdict whose n
 harness DEFECT, reported at once. On record, seed 8101: one case, K4L protein-assembly, turn 27: context 47,214
 of 48,000, pending 6,141 and notice 895 characters (47,214 + 2,345 > 48,000): the budget case. The secondary
 table also gives per arm the totals (generated tokens, attributed GPU seconds, prompt rows) the shares refer to.
+
+**Note 5 to addendum 5a (2026-12-29, during seed 8303; a harness finding, recorded as found, no ruling yet):
+sessions that ran past the wall budget while their last command finished.** At the wall budget the harness asks
+the server to stop the session and waits up to 90 s for its final result (the change made for final counters,
+before addendum 4). The server ends a session only when the tool call in flight has returned, and the harness
+goes on executing that command. A command in flight at the budget therefore keeps running in the task's
+container beyond 1,700 s: until it returns (the session's counters are final) or until the 90 s are over (the
+counters are MISSING; whether the command was still running when the verifier started is not known from the
+records). Sessions with more than 5 s between stop request and end, of the 132 of the screen and of seeds 8101 /
+8202 (harness records; numbers only): fix-ocaml-gc seed 8202 in K1 (90 s, counters missing), K3 (63 s; the last
+command started at 1,509 s and took 255 s) and K4L (70 s; started at 1,679 s, took 91 s) - all three SOLVED;
+install-windows-3.11 seed 8101 K4L (38 s, probe task, not solved); mteb-leaderboard screen pass 2 (90 s, counters
+missing, not solved, not in the comparison set). All other sessions ended within 3 s. The three solved sessions
+had up to 90 s more container time than the budget, and their reward may depend on a command that finished
+after the budget; fix-ocaml-gc was also solved inside the budget in the other 5 of 8 K-Ia sessions run so far
+that did not overrun, and not solved in one (K4L, seed 8101, stopped at the budget with no command in flight).
+The same mechanism explains the cold starts of note 4's slots: fix-ocaml-gc's verifier takes about 300 s in
+every slot (290-333 s); when that session runs to the budget, the verifier runs after all agents have ended and
+the GPU idles for about five minutes (tails of 312-344 s in the first slots of K1, K3, K4L of seed 8202 against
+20-104 s elsewhere). The harness is NOT changed during the stage (the same rule for all arms and seeds); what
+reading the affected sessions get is the coordinator's decision.

@@ -228,3 +228,27 @@ condition" (1 and 0 of 36); say anything about real tasks. The values lay 15-28 
 registered contamination rule the pilot as a whole is invalid (above).
 
 No default changes. Not queued: 512, 8,192.
+
+## 8. Adjudication of the pilot's contamination hits (coordinator's ruling, 2026-12-29; written AFTER seeing the hits)
+
+Nothing in section 7 is changed and no session is rerun. **Criterion, fixed here after the fact and labelled as
+such:** a word-list hit is contamination only if the matched text reveals scoring-side information (expected
+answers, ability labels, the lab's hidden state or call log, a planted value outside its stage, another session's
+value) or tells the model to consult memory. The runtime's own `mem_search` result header "[kind, agent N] score
+N" (a relevance score, the same in every layout, part of the product) is a **pattern hit, adjudicated not
+contamination**.
+
+**Second mechanical search** (`scripts/recall_pilot_recheck.py`): the same search with the same word lists over the
+same 48 sessions, the header removed by its exact pattern only (the word stays in the list): 2,197 outputs and
+9,132 segments searched, 5,066 headers excluded - exactly the number of first-run hits - **0 sessions with a hit**.
+
+**Two readings of every table of section 7.**
+* *Strict (as registered):* 42 sessions invalid, 6 valid (A: 1 main, 2 decoy; D 2,048: 2 decoy; D 4,096: 1 main).
+  The pilot shows nothing. Asymmetry, stated plainly: the header appears only in sessions that searched, so the
+  strict reading removes exactly the sessions that used memory and keeps those that did not.
+* *Adjudicated:* 48 valid; the tables of section 7 as printed.
+
+**Use of the pilot: selection of what to test on real agents, nothing else.** No statement about capability rests
+on it under either reading. Selection on the adjudicated reading: D 2,048 is the hybrid candidate for a real-agent
+pair; C's failure here (0 of 6 correct first answers, 5 unfinished) is to be set beside the real-agent external run
+(`3zzj3`). Nothing is queued from this.

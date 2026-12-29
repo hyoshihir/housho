@@ -11,14 +11,35 @@ Slots 16 of 24, seeds with slots [8101, 8202], script time 8.42 h (cool-down inc
 | K4 detector 8 / 6, appended notice | 8101, 8202 | 15 / 20 (0) | 7/10, 8/10 | 0.75 | 1.458 | 10.29 | 7.69 | 263,797 | 1,024,759 |
 | K4L detector 6 / 4 (latch inert), appended notice | 8101, 8202 | 14 / 20 (0) | 7/10, 7/10 | 0.70 | 1.483 | 9.44 | 6.81 | 269,967 | 1,217,294 |
 
-Pattern hits of the contamination search on record: 1 (K3 seed 8101 mailman: root_tests, not contamination). The table above is the PRIMARY reading (adjudicated). STRICT reading (every session with a pattern hit invalid):
+The table above is the PRIMARY reading (as run; pattern hits adjudicated). Other readings (an invalid session is neither solved nor unsolved and is left out of every sum of its arm):
+* contamination-strict: every session with a pattern hit of the contamination search is invalid. Hits on record: 1 (K3 seed 8101 mailman: root_tests, not contamination)
+* budget-strict: every session whose container work ran more than 5 s past the 1,700 s budget is invalid, whatever its reward (the equal-wall condition was not met for it). Sessions: K4L seed 8101 install-windows-3.11; K1 seed 8202 fix-ocaml-gc; K3 seed 8202 fix-ocaml-gc; K4L seed 8202 fix-ocaml-gc
+* both strict: both of the above.
 
-| Arm | Solved / attempted (invalid, missing) | by seed | Rate | Solved / attributed GPU h |
-|---|---|---|---|---|
-| K1 | 14 / 20 (0, 0) | 7/10, 7/10 | 0.70 | 9.56 |
-| K3 | 15 / 19 (1, 0) | 7/9, 8/10 | 0.79 | 10.42 |
-| K4 | 15 / 20 (0, 0) | 7/10, 8/10 | 0.75 | 10.29 |
-| K4L | 14 / 20 (0, 0) | 7/10, 7/10 | 0.70 | 9.44 |
+| Reading | Arm | Solved / attempted (invalid, missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Rows evaluated again (share) | GPU s of rebuilds (share) | Generated in stalled stretches (share) |
+|---|---|---|---|---|---|---|---|---|---|
+| contamination-strict | K1 | 14 / 20 (0, 0) | 7/10, 7/10 | 0.70 | 1.465 | 9.56 | 417,599 (0.342) | 597.9 (0.120) | 114,470 (0.456) |
+| contamination-strict | K3 | 15 / 19 (1, 0) | 7/9, 8/10 | 0.79 | 1.336 | 11.23 | 204,220 (0.215) | 298.2 (0.062) | 133,886 (0.563) |
+| contamination-strict | K4 | 15 / 20 (0, 0) | 7/10, 8/10 | 0.75 | 1.458 | 10.29 | 207,369 (0.202) | 297.4 (0.057) | 111,642 (0.423) |
+| contamination-strict | K4L | 14 / 20 (0, 0) | 7/10, 7/10 | 0.70 | 1.483 | 9.44 | 280,721 (0.231) | 398.6 (0.075) | 74,306 (0.275) |
+| budget-strict | K1 | 13 / 19 (1, 0) | 7/10, 6/9 | 0.68 | 1.381 | 9.41 | 417,599 (0.342) | 597.9 (0.120) | 114,470 (0.456) |
+| budget-strict | K3 | 15 / 19 (1, 0) | 8/10, 7/9 | 0.79 | 1.337 | 11.22 | 203,542 (0.213) | 295.9 (0.061) | 122,323 (0.517) |
+| budget-strict | K4 | 15 / 20 (0, 0) | 7/10, 8/10 | 0.75 | 1.458 | 10.29 | 207,369 (0.202) | 297.4 (0.057) | 111,642 (0.423) |
+| budget-strict | K4L | 13 / 19 (1, 0) | 7/10, 6/9 | 0.68 | 1.374 | 9.46 | 256,977 (0.232) | 364.5 (0.074) | 59,663 (0.235) |
+| both strict | K1 | 13 / 19 (1, 0) | 7/10, 6/9 | 0.68 | 1.381 | 9.41 | 417,599 (0.342) | 597.9 (0.120) | 114,470 (0.456) |
+| both strict | K3 | 14 / 18 (2, 0) | 7/9, 7/9 | 0.78 | 1.233 | 11.35 | 192,115 (0.216) | 281.5 (0.063) | 122,323 (0.557) |
+| both strict | K4 | 15 / 20 (0, 0) | 7/10, 8/10 | 0.75 | 1.458 | 10.29 | 207,369 (0.202) | 297.4 (0.057) | 111,642 (0.423) |
+| both strict | K4L | 13 / 19 (1, 0) | 7/10, 6/9 | 0.68 | 1.374 | 9.46 | 256,977 (0.232) | 364.5 (0.074) | 59,663 (0.235) |
+
+Sessions that ran more than 5 s past the wall budget (stage and screen; the harness waits up to 90 s for the command in flight; with the grace expired the counters are MISSING and it is NOT KNOWN whether the command was still running when the verifier started - the verifier runs in the SAME container, Harbor mode `shared`):
+
+| Slot | Arm | Seed | Task | Overrun s | Command in flight: start s / duration s | Counters | Reward | In the comparison set |
+|---|---|---|---|---|---|---|---|---|
+| KIa_W_s8101_armK4L_b | K4L | 8101 | install-windows-3.11 | 38 | 1,683 / 55 | final | 0.0 | no |
+| KIa_W_s8202_armK1_a | K1 | 8202 | fix-ocaml-gc | 90 |  /  (not recorded: it did not return) | missing | 1.0 | yes |
+| KIa_W_s8202_armK3_a | K3 | 8202 | fix-ocaml-gc | 63 | 1,509 / 255 | final | 1.0 | yes |
+| KIa_W_s8202_armK4L_a | K4L | 8202 | fix-ocaml-gc | 70 | 1,679 / 91 | final | 1.0 | yes |
+| R2c_s7707 | SA | 7707 | mteb-leaderboard | 90 |  /  (not recorded: it did not return) | missing | 0.0 | no |
 
 Secondary (sessions with final counters only; no rule):
 
@@ -36,13 +57,13 @@ Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = 
 | Arm | Seed | Solved | bn-fit-modify | build-pov-ray | compile-compcert | custom-memory-heap-crash | fix-ocaml-gc | mailman | mteb-retrieve | path-tracing | protein-assembly | rstan-to-pystan | probe: dna-assembly / install-windows-3.11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | K1 | 8101 | 7 of 10 | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
-| K1 | 8202 | 7 of 10 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 1 | 0 / 0 |
-| K3 | 8101 | 8 of 10; strict 7 of 9 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
-| K3 | 8202 | 8 of 10 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
+| K1 | 8202 | 7 of 10; budget-strict 6 of 9; both strict 6 of 9 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 1 | 0 / 0 |
+| K3 | 8101 | 8 of 10; contamination-strict 7 of 9; both strict 7 of 9 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
+| K3 | 8202 | 8 of 10; budget-strict 7 of 9; both strict 7 of 9 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
 | K4 | 8101 | 7 of 10 | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
 | K4 | 8202 | 8 of 10 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
 | K4L | 8101 | 7 of 10 | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 0 / 0 |
-| K4L | 8202 | 7 of 10 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 1 | 0 / 0 |
+| K4L | 8202 | 7 of 10; budget-strict 6 of 9; both strict 6 of 9 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 1 | 0 / 0 |
 
 Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit (no tool call, mid-session) / other (an ANOMALY if not 0):
 

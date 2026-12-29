@@ -56,15 +56,53 @@ def load_hits(path):
         return {}
 
 
-def reading(trials, strict):
-    """primary: a session ruled contamination is invalid. strict: every session with a pattern hit is invalid. An invalid
-    session has no reward in the tables (it is counted as invalid, never as unsolved)."""
+OVERRUN_S = 5.0     # budget-strict: container work more than this long past the wall budget (stop request -> session end)
+
+
+def reading(trials, strict, budget_strict=False):
+    """primary: a session ruled contamination is invalid. contamination-strict: every session with a pattern hit is invalid.
+    budget-strict: every session whose container work ran more than 5 s past the wall budget is invalid, whatever its reward.
+    An invalid session has no reward in the tables (counted as invalid, never as unsolved) and is left out of the secondary sums."""
     out = []
     for t in trials:
         t = dict(t)
-        t["invalid"] = int(bool(t["pattern_hit"]) and (strict or t["hit_ruling"] != "not contamination"))
-        if t["invalid"]: t["solved"] = None
+        t["invalid"] = int((bool(t["pattern_hit"]) and (strict or t["hit_ruling"] != "not contamination")) or (budget_strict and (t["overrun_s"] or 0) > OVERRUN_S))
+        if t["invalid"]: t["solved"] = None; t["counters_final"] = 0
         out.append(t)
+    return out
+
+
+def inflight(d, trial, wall):
+    """The command in flight at the budget, if the harness's command record has it (it has it only when the command returned):
+    start and duration in seconds. Numbers only."""
+    def walk(o):
+        if isinstance(o, list):
+            if o and isinstance(o[0], dict) and "dur_s" in o[0]: yield o
+            for x in o: yield from walk(x)
+        elif isinstance(o, dict):
+            for v in o.values(): yield from walk(v)
+    try:
+        tr = max(walk(json.load(open(os.path.join(d, "harbor", trial, "agent", "housho_session.json")))), key=len, default=[])
+        last = tr[-1]
+        return (round(last["t"]), round(last["dur_s"], 1)) if last["t"] + (last.get("dur_s") or 0) > wall else (None, None)
+    except Exception:
+        return (None, None)
+
+
+def overruns(root):
+    """Every session of the stage and of the screen that took more than 5 s from the stop request to its end."""
+    out = []
+    for d in sorted(glob.glob(os.path.join(root, "tts_KIa_*"))) + sorted(glob.glob(os.path.join(root, "tts_R[12]*"))):
+        try:
+            slot = json.load(open(os.path.join(d, "slot.json"))); rw = {r["trial"]: r["reward"] for r in csv.DictReader(open(os.path.join(d, "trials.csv")))}
+        except Exception:
+            continue
+        for a in slot.get("trials") or []:
+            s0 = (a.get("sessions") or [{}])[0]
+            if (s0.get("stop_grace_s") or 0) > OVERRUN_S:
+                st, du = inflight(d, a["trial"], slot["wall_budget_s"])
+                out.append({"slot": slot["slot"], "arm": str(slot["arm5"]), "seed": slot["seed"], "task": a["trial"].split("__")[0], "overrun_s": s0["stop_grace_s"], "counters": s0.get("counters"),
+                            "command_in_flight_start_s": st, "command_in_flight_duration_s": du, "reward": rw.get(a["trial"]), "in_comparison_set": int(str(slot["arm5"]).startswith("K") and a["trial"].split("__")[0] not in PROBE)})
     return out
 
 
@@ -110,7 +148,7 @@ def load(root, hits=None):
             trials.append({
                 "slot": slot["slot"], "seed": slot["seed"], "arm": str(slot["arm5"]), "task": r["task"], "probe": int(r["task"] in PROBE),
                 "pattern_hit": (hits.get((slot["slot"], r["task"])) or {}).get("pattern", ""), "hit_ruling": (hits.get((slot["slot"], r["task"])) or {}).get("ruling", ""),
-                "reward": reward, "solved": None if reward is None else int(reward >= 1), "exception": r.get("exception") or "",
+                "reward": reward, "solved": None if reward is None else int(reward >= 1), "exception": r.get("exception") or "", "overrun_s": s0.get("stop_grace_s"),
                 "final_status": a.get("final_status"), "wall_used_s": bud.get("wall_used_s"), "counters_final": int(final),
                 "generated": tot.get("generated_tokens"), "prompt_rows": tot.get("prompt_rows"), "gpu_row_share_s": tot.get("gpu_row_share_s"),
                 "turns": s0.get("turns") if final else None,
@@ -142,7 +180,8 @@ def agg(slots, trials):
     out = {}
     for arm in ARMS:
         ss = [s for s in slots if str(s["arm5"]) == arm]
-        ts = [t for t in trials if t["arm"] == arm and not t["probe"]]
+        allts = [t for t in trials if t["arm"] == arm and not t["probe"]]
+        ts = [t for t in allts if not t.get("invalid")]
         pr = [t for t in trials if t["arm"] == arm and t["probe"]]
         if not ss:
             continue
@@ -153,10 +192,10 @@ def agg(slots, trials):
         gpu = sm(ts, "gpu_row_share_s")
         dev_h = sum(s["slot_wall_s"] for s in ss) / 3600
         out[arm] = {
-            "slots": [s["slot"] for s in ss], "seeds": seeds, "trials": len(ts), "attempted": len(att), "solved": len(sol), "invalid": sum(t.get("invalid", 0) for t in ts),
-            "missing": len(ts) - len(att) - sum(t.get("invalid", 0) for t in ts),
-            "missing_trials": [f"{t['task']} (seed {t['seed']})" for t in ts if t["solved"] is None and not t.get("invalid")],
-            "invalid_trials": [f"{t['task']} (seed {t['seed']}, {t['pattern_hit']}: {t['hit_ruling']})" for t in ts if t.get("invalid")],
+            "slots": [s["slot"] for s in ss], "seeds": seeds, "trials": len(ts), "attempted": len(att), "solved": len(sol), "invalid": len(allts) - len(ts),
+            "missing": len(ts) - len(att),
+            "missing_trials": [f"{t['task']} (seed {t['seed']})" for t in ts if t["solved"] is None],
+            "invalid_trials": [f"{t['task']} (seed {t['seed']})" for t in allts if t.get("invalid")],
             "solved_by_seed": {sd: [sum(t["solved"] for t in att if t["seed"] == sd), sum(1 for t in att if t["seed"] == sd)] for sd in seeds},
             "rate": ratio(len(sol), len(att)),
             "by_task": {k: [sum(t["solved"] for t in att if t["task"] == k), sum(1 for t in att if t["task"] == k)] for k in sorted({t["task"] for t in ts})},
@@ -224,6 +263,8 @@ def main():
     hits = load_hits(os.path.join(a.out, "adjudication.json"))
     slots, raw = load(a.root, hits)
     trials, strict_trials = reading(raw, False), reading(raw, True)
+    READINGS = {"contamination-strict": strict_trials, "budget-strict": reading(raw, False, True), "both strict": reading(raw, True, True)}
+    over = overruns(a.root)
     os.makedirs(a.out, exist_ok=True)
     if trials:
         with open(os.path.join(a.out, "trials.csv"), "w", newline="") as f:
@@ -235,16 +276,18 @@ def main():
         for s in slots: w.writerow([s.get(k) for k in keys] + [(s.get("gpu") or {}).get(k) for k in gk])
     tab = agg(slots, trials)
     band, vs = verdicts(tab)
-    stab = agg(slots, strict_trials)
-    sband, svs = verdicts(stab)
-    differ = any(stab[a_]["solved"] != tab[a_]["solved"] or stab[a_]["attempted"] != tab[a_]["attempted"] for a_ in tab)
-    for v, sv in zip(vs, svs):
-        if v["verdict"] != sv["verdict"] or sband != band:
-            v["verdict"] = "DEPENDS ON THE ADJUDICATION (primary: " + v["verdict"] + "; strict: " + sv["verdict"] + ")"
+    rtab = {k: agg(slots, v) for k, v in READINGS.items()}
+    rver = {k: verdicts(v) for k, v in rtab.items()}
+    stab = rtab["contamination-strict"]; sband = rver["contamination-strict"][0]
+    differ = any(rt[a_]["solved"] != tab[a_]["solved"] or rt[a_]["attempted"] != tab[a_]["attempted"] for rt in rtab.values() for a_ in tab)
+    for i, v in enumerate(vs):
+        others = {k: rver[k][1][i]["verdict"] for k in rver}
+        if any(o != v["verdict"] for o in others.values()) or any(rver[k][0] != band for k in rver):
+            v["verdict"] = "DEPENDS ON THE READING, not passed (primary: " + v["verdict"] + "; " + "; ".join(f"{k}: {o}" for k, o in others.items()) + ")"
     seeds_done = sorted({s["seed"] for s in slots})
     summary = {"note": NOTE, "slots": len(slots), "slots_registered": 24, "seeds_with_slots": seeds_done, "script_hours": round(sum(s.get("script_s") or 0 for s in slots) / 3600, 3),
-               "k1_rate_in_band": band, "k1_rate_in_band_strict": sband, "arms": tab, "arms_strict_reading": stab if differ else "same as primary", "primary": vs,
-               "pattern_hits": list(hits.values())}
+               "k1_rate_in_band": band, "k1_rate_in_band_by_reading": {k: rver[k][0] for k in rver}, "arms": tab, "arms_other_readings": rtab if differ else "same as primary", "primary": vs,
+               "pattern_hits": list(hits.values()), "budget_overruns": over}
     tasks = sorted({t["task"] for t in trials if not t["probe"]})
     md = ["# Stage K-Ia (K1, K3, K4, K4L; equal wall clock 1,700 s; 10 development tasks): aggregates", "", NOTE, "",
           f"Slots {len(slots)} of 24, seeds with slots {seeds_done}, script time {summary['script_hours']:.2f} h (cool-down included). "
@@ -253,12 +296,23 @@ def main():
     for arm, v in tab.items():
         md.append(f"| {ARMS[arm]} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
                   f"{cell(v['attributed_gpu_hours'], '{:.3f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['solved_per_device_hour'], '{:.2f}')} | {cell(v['generated'])} | {cell(v['prompt_rows'])} |")
-    md += ["", f"Pattern hits of the contamination search on record: {len(hits)}" + ("" if not hits else " (" + "; ".join(f"{h['arm']} seed {h['seed']} {h['task']}: {h['pattern']}, {h['ruling']}" for h in hits.values()) + "). "
-           "The table above is the PRIMARY reading (adjudicated). STRICT reading (every session with a pattern hit invalid):")]
-    if differ:
-        md += ["", "| Arm | Solved / attempted (invalid, missing) | by seed | Rate | Solved / attributed GPU h |", "|---|---|---|---|---|"]
-        for arm, v in stab.items():
-            md.append(f"| {arm} | {v['solved']} / {v['attempted']} ({v['invalid']}, {v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} |")
+    md += ["", "The table above is the PRIMARY reading (as run; pattern hits adjudicated). Other readings (an invalid session is neither solved nor unsolved and is left out of every sum of its arm):",
+           f"* contamination-strict: every session with a pattern hit of the contamination search is invalid. Hits on record: {len(hits)}" + ("" if not hits else " (" + "; ".join(f"{h['arm']} seed {h['seed']} {h['task']}: {h['pattern']}, {h['ruling']}" for h in hits.values()) + ")"),
+           "* budget-strict: every session whose container work ran more than 5 s past the 1,700 s budget is invalid, whatever its reward (the equal-wall condition was not met for it). Sessions: "
+           + ("none" if not over else "; ".join(f"{o['arm']} seed {o['seed']} {o['task']}" for o in over if o["arm"] in ARMS)),
+           "* both strict: both of the above.", "",
+           "| Reading | Arm | Solved / attempted (invalid, missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Rows evaluated again (share) | GPU s of rebuilds (share) | Generated in stalled stretches (share) |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for k, rt in rtab.items():
+        for arm, v in rt.items():
+            md.append(f"| {k} | {arm} | {v['solved']} / {v['attempted']} ({v['invalid']}, {v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | {cell(v['attributed_gpu_hours'], '{:.3f}')} | "
+                      f"{cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
+                      f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) |")
+    md += ["", "Sessions that ran more than 5 s past the wall budget (stage and screen; the harness waits up to 90 s for the command in flight; with the grace expired the counters are MISSING and it is "
+           "NOT KNOWN whether the command was still running when the verifier started - the verifier runs in the SAME container, Harbor mode `shared`):", "",
+           "| Slot | Arm | Seed | Task | Overrun s | Command in flight: start s / duration s | Counters | Reward | In the comparison set |", "|---|---|---|---|---|---|---|---|---|"]
+    for o in over:
+        md.append(f"| {o['slot']} | {o['arm']} | {o['seed']} | {o['task']} | {o['overrun_s']:.0f} | {cell(o['command_in_flight_start_s'])} / {cell(o['command_in_flight_duration_s'], '{:.0f}')}" + ("" if o["command_in_flight_start_s"] is not None else " (not recorded: it did not return)") +
+                  f" | {o['counters']} | {o['reward']} | {'yes' if o['in_comparison_set'] else 'no'} |")
     md += ["", "Secondary (sessions with final counters only; no rule):", "",
            "| Arm | Counters final | Generated tokens (total) | Attributed GPU s (total) | Prompt rows (total) | Stall verdicts (trials with one) | Appended notices | "
            "Rebuilds: all / as the answer to a stall verdict / by budget (of these: at a verdict whose notice did not fit) | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
@@ -281,10 +335,13 @@ def main():
             tt = {t["task"]: t for t in trials if t["arm"] == arm and t["seed"] == sd}
             f = lambda k: "" if k not in tt else ("-" if tt[k]["solved"] is None else str(tt[k]["solved"]))
             got = [tt[k]["solved"] for k in tasks if k in tt and tt[k]["solved"] is not None]
-            st = {t["task"]: t for t in strict_trials if t["arm"] == arm and t["seed"] == sd}
-            sgot = [st[k]["solved"] for k in tasks if k in st and st[k]["solved"] is not None]
+            alt = []
+            for rk, rtr in READINGS.items():
+                st = {t["task"]: t for t in rtr if t["arm"] == arm and t["seed"] == sd}
+                sgot = [st[k]["solved"] for k in tasks if k in st and st[k]["solved"] is not None]
+                if (sum(sgot), len(sgot)) != (sum(got), len(got)): alt.append(f"{rk} {sum(sgot)} of {len(sgot)}")
             md.append(f"| {arm} | {sd} | {sum(got)} of {len(got)}" + ("" if len(got) == len(tasks) else f" ({len(tasks) - len(got)} not run, invalid or missing)") +
-                      ("" if (sum(sgot), len(sgot)) == (sum(got), len(got)) else f"; strict {sum(sgot)} of {len(sgot)}") + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
+                      ("" if not alt else "; " + "; ".join(alt)) + " | " + " | ".join(f(k) for k in tasks) + " | " + " / ".join(f(k) for k in PROBE) + " |")
     md += ["", "Turns and verdicts per arm and seed (all twelve sessions of a seed's two slots, probe tasks included; server ledger). A verdict is the detector's in K4 / K4L and the present rule's "
            "count of the turn in K1 / K3. Turns without one, by reason: the last generation was cut (budget or stop) / the final answer (no tool call) / a generation cut at the output limit "
            "(no tool call, mid-session) / other (an ANOMALY if not 0):", "",

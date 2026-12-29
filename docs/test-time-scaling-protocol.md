@@ -1371,3 +1371,20 @@ every slot (290-333 s); when that session runs to the budget, the verifier runs 
 the GPU idles for about five minutes (tails of 312-344 s in the first slots of K1, K3, K4L of seed 8202 against
 20-104 s elsewhere). The harness is NOT changed during the stage (the same rule for all arms and seeds); what
 reading the affected sessions get is the coordinator's decision.
+
+**Note 6 to addendum 5a (2026-12-29; a ruling of the coordinator made AFTER seed 8202 had been seen, and so
+stated): the budget-strict reading.** For the sessions of note 5 the equal-wall condition was not met: their
+container work went on past 1,700 s. (1) Harness and queue stay unchanged through seed 8303, so that all three
+seeds run under one rule. (2) Every K-Ia table carries four readings: **primary** (as run; pattern hits
+adjudicated), **contamination-strict** (note 3), **budget-strict** (a session whose container work ran more than
+5 s past the budget - stop request to end of session - is invalid whatever its reward: invalid, not unsolved,
+denominators shown, and left out of the secondary sums of its arm), and **both strict**. A verdict of the stage
+that differs between the readings is reported as "depends on the reading", not as passed. Every overrun session
+of the three seeds and of the screen is listed with its overrun, the start and duration of the command in flight
+where the harness recorded it, the state of its counters and its reward. (3) Limitation, stated plainly: for the
+sessions whose grace expired (counters missing) it is NOT KNOWN whether the command was still running when the
+verifier started. By configuration the verifier runs in the SAME container as the agent (Harbor's
+`verifier_environment_mode` is `shared` in all 132 trial records so far), so a still-running agent command could
+overlap the verifier there. (4) A fix - at the budget, terminate the command in flight in the sandbox, end the
+session without waiting for it, record "cut at budget" - is designed and CPU-tested AFTER the stage, for future
+stages only; it is not applied retroactively and not used in K-Ia.

@@ -448,3 +448,41 @@ Registered rules, per reading:
   fewer than the A runs), external rejected (3 and 4 fewer). A against A in the primary reading: 4 of 7 and 5 of 8;
   rows again 91,102 and 106,042. B's rows again (49,415) stay below both.
 * stall_append rule: see docs/muse-context-budget-protocol.md - **depends on the reading**.
+
+## 7. Next GPU slots (registered 2026-12-29, before queuing; coordinator's go-ahead)
+
+Order in lane 3: `3zzk1` ... `3zzk7`; they interleave with the scaling lane's slots. Estimated GPU time
+(ARITHMETIC from the earlier slots: 41 min for the 4-place replay, 31-32 min per 8-agent slot including cooling):
+about 45 min + 6 x 32 min = about 4.0 hours. Every slot has a pre-flight test of its files before it cools or loads
+anything, prints the start temperature, and cools to the threshold of the runs it is compared with (replay 68 C,
+agent runs 70 C). All agent runs are Terminal-Bench development measurements, 8 pilot tasks x 1, 8 concurrent,
+official limits and sampling, AUTO_LCP default on, 4 snapshot places.
+
+1. **`3zzk1`: the failed `3zzi9c` again, trace name fixed** (`--snapshots 16`, otherwise exactly `3zzi9b`).
+   Reported against `3zzi9b`: rebuild rows and rows from snapshots (rows saved), own-stable hits and rows missed,
+   evictions, wall, re-prefill time, K/V in use Global and Local (at the end and the peak at fit checks), reserved
+   VRAM (process memory), `mem_defers`, temperature. Registered reading unchanged from section 2: the knob is
+   recommended for 16-session real-agent runs only with 9 of 9 own-stable hits, no `mem_defers` and the same reply
+   hash as `3zzi9b`. CPU expectation 214,949 rows against 220,738.
+2. **Hybrid D with working memory 2,048 against A, one pair: `3zzk2` D, `3zzk3` A**, both on `bin_serve20`
+   (commit a8e4003; the first binary that has the hybrid layout). Same 8 tasks, seed 20261230, budget 48,000 and
+   options as `3zzj1`-`3zzj4`. The binary differs from those runs (`bin_serve19`), so A is run again on
+   `bin_serve20` inside the pair and the four earlier runs are listed beside it, never pooled with it. D is the
+   selection of the recall pilot (adjudicated reading; a selection, not a capability result). **Rejection rule, as
+   for the layout pairs: D is rejected if it solves 2 or more tasks fewer than the A of its pair, or brings a new
+   error class. One pair ranks nothing;** a pair that passes is to be repeated twice before any statement.
+   Reported: solved, wall, rows evaluated again and share of wall, compactions by cause, generated tokens,
+   memory-tool calls by tool with their characters and TIME (`mem_call` events exist in this binary), index lines
+   and events written, redone-with-the-same-result proxy, K/V in use Global / Local, reserved VRAM.
+3. **The two repeats of the B pair that the registration of section 5 requires: `3zzk4` B, `3zzk5` A; `3zzk6` A,
+   `3zzk7` B**, on `bin_serve19` with seed 20261230 as the first B and A runs, so that the three pairs are one
+   configuration. Read with the rule of section 5 per pair; over the three pairs B is said to lower the rows
+   evaluated again (or the share) only if all three differences have the same sign and the smallest exceeds the
+   largest difference between two A runs; solved counts are not read as ability. No default changes from this.
+
+Readings for 2 and 3, fixed before the runs (section 6.6): **primary** = a session whose records show the agent
+listing or reading a scoring-side path is invalid (neither solved nor unsolved, out of the sums, denominators
+shown); **as run**; **budget-strict** = a session more than 5 s past its time limit is invalid. The checks run
+inside each slot (`scripts/realagent_contamination_check.py`, `realagent_budget_check.py`, `realagent_readings.py`).
+The rejection rule is applied in the primary reading; if its outcome differs in another reading it is reported as
+"depends on the reading". A failed slot stays on record as failed.

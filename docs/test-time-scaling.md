@@ -485,7 +485,13 @@ is not a finding of no difference**: the rule passes identical arms in 4.2-7.5 %
 sessions of one slot ran to the budget unsolved; no infrastructure fault found by the automatic checks; cause
 not established). MEASURED, secondary, no rule: the appended notice roughly halves the GPU share spent on
 rebuilds (11.6 % -> 6.3 %) and cuts the rows evaluated again from 33 % to 21-22 % of prompt rows; the solved
-count does not show that this buys successes. Two tasks (path-tracing, protein-assembly) were solved by no arm
+count does not show that this buys successes. Descriptive, no rule (table in summary.md): in the three K4L sessions of seed 8303 slot a that ran to the
+budget unsolved, the arm intervened little or not at all - custom-memory-heap-crash and mailman had 0 stall
+verdicts and 0 notices, fix-ocaml-gc 2 and 2 (K3 and K4 had 3 and 3 on it and solved it) - and the detector was
+still giving the verdict "progress" one turn before the end in all three (40-47 progress verdicts each). The
+same tasks finished in 861-1,641 s in the other arms, except mailman, which K1 solved only 22 s past the budget
+and K4 at 1,700 s. Nothing in the counters shows the arm's handling to differ; it reads as ordinary variation
+between single runs; **cause not established**. Two tasks (path-tracing, protein-assembly) were solved by no arm
 at any seed, three by every arm at every seed: 5 of 10 tasks carry all the contrast.
 
 Validity notes (all in [results/tts/k/summary.md](../results/tts/k/summary.md)): contamination check on 180

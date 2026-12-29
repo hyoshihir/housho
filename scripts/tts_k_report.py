@@ -40,6 +40,11 @@ def turn_account(d):
                                         "gain_events": sum(1 for e in ev if e["event"] == "gain"),
                                         "rule_counted": sum(e.get("turns_since_progress", 0) for e in ev if e["event"] in ("progress", "stall", "end")),
                                         "ended": any(e["event"] == "end" for e in ev),
+                                        "end_turn": next((e["turn"] for e in ev if e["event"] == "end"), None),
+                                        # present rule's last progress (every arm): the end event's turn minus its turns since progress
+                                        "last_progress_turn": next((e["turn"] - e.get("turns_since_progress", 0) for e in ev if e["event"] == "end"), None),
+                                        # detector's last turn with the verdict "progress" (K4 / K4L only)
+                                        "last_detector_progress_turn": max((e["turn"] for e in ev if e["event"] == "gain" and e.get("verdict") == "progress"), default=None),
                                         # a stall answered by a rebuild: did the notice fit? (the runtime's own test: context + (pending + notice) / 3 > budget)
                                         "stall_rebuild_nofit": sum(1 for e in ev if e["event"] == "stall" and e.get("answered") == "rebuild" and
                                                                    e["context_len"] + (e["pending_chars"] + e["notice_chars"]) // 3 > e["context_budget"]),
@@ -153,6 +158,7 @@ def load(root, hits=None):
                 "generated": tot.get("generated_tokens"), "prompt_rows": tot.get("prompt_rows"), "gpu_row_share_s": tot.get("gpu_row_share_s"),
                 "turns": s0.get("turns") if final else None,
                 # which turns got a verdict (server ledger; blank when the session left no end event)
+                "end_turn": ta.get("end_turn"), "last_progress_turn": ta.get("last_progress_turn"), "last_detector_progress_turn": ta.get("last_detector_progress_turn"),
                 "turns_generated": ta.get("turns"), "turns_with_verdict": tv, "verdict_gap": gap, "gap_cut_final_generation": g_cut, "gap_final_answer": g_fin,
                 "gap_cut_at_output_limit": g_lim, "gap_other": None if gap is None or g_lim is None else gap - g_cut - g_fin - g_lim,
                 "stalls": g("stalls"), "appends": g("appends"), "rebuilds": comp, "rebuilds_stall": verdict_rb, "rebuilds_notice_did_not_fit": nofit,
@@ -289,46 +295,6 @@ def main():
                "k1_rate_in_band": band, "k1_rate_in_band_by_reading": {k: rver[k][0] for k in rver}, "arms": tab, "arms_other_readings": rtab if differ else "same as primary", "primary": vs,
                "pattern_hits": list(hits.values()), "budget_overruns": over}
     tasks = sorted({t["task"] for t in trials if not t["probe"]})
-    md = ["# Stage K-Ia (K1, K3, K4, K4L; equal wall clock 1,700 s; 10 development tasks): aggregates", "", NOTE, "",
-          f"Slots {len(slots)} of 24, seeds with slots {seeds_done}, script time {summary['script_hours']:.2f} h (cool-down included). "
-          + ("" if len(slots) == 24 else "**INCOMPLETE: no pooled verdict is drawn from a part of the stage; the rows below are single runs.**"), "",
-          "| Arm | Seeds | Solved / attempted (missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Solved / device h | Generated | Prompt rows |", "|---|---|---|---|---|---|---|---|---|---|"]
-    for arm, v in tab.items():
-        md.append(f"| {ARMS[arm]} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
-                  f"{cell(v['attributed_gpu_hours'], '{:.3f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['solved_per_device_hour'], '{:.2f}')} | {cell(v['generated'])} | {cell(v['prompt_rows'])} |")
-    md += ["", "The table above is the PRIMARY reading (pattern hits adjudicated: a session ruled contamination is invalid). Other readings (an invalid session is neither solved nor unsolved and is left out of every sum of its arm):",
-           "* as run: no session is invalid (labelled; a session ruled contamination keeps its reward here and only here).",
-           f"* contamination-strict: every session with a pattern hit of the contamination search is invalid. Hits on record: {len(hits)}" + ("" if not hits else " (" + "; ".join(f"{h['arm']} seed {h['seed']} {h['task']}: {h['pattern']}, {h['ruling']}" for h in hits.values()) + ")"),
-           "* budget-strict: every session whose container work ran more than 5 s past the 1,700 s budget is invalid, whatever its reward (the equal-wall condition was not met for it). Sessions: "
-           + ("none" if not over else "; ".join(f"{o['arm']} seed {o['seed']} {o['task']}" for o in over if o["arm"] in ARMS)),
-           "* both strict: both of the above.", "",
-           "| Reading | Arm | Solved / attempted (invalid, missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Rows evaluated again (share) | GPU s of rebuilds (share) | Generated in stalled stretches (share) |", "|---|---|---|---|---|---|---|---|---|---|"]
-    for k, rt in rtab.items():
-        for arm, v in rt.items():
-            md.append(f"| {k} | {arm} | {v['solved']} / {v['attempted']} ({v['invalid']}, {v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | {cell(v['attributed_gpu_hours'], '{:.3f}')} | "
-                      f"{cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
-                      f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) |")
-    md += ["", "Sessions that ran more than 5 s past the wall budget (stage and screen; the harness waits up to 90 s for the command in flight; with the grace expired the counters are MISSING and it is "
-           "NOT KNOWN whether the command was still running when the verifier started - the verifier runs in the SAME container, Harbor mode `shared`):", "",
-           "| Slot | Arm | Seed | Task | Overrun s | Command in flight: start s / duration s | Counters | Reward | In the comparison set |", "|---|---|---|---|---|---|---|---|---|"]
-    for o in over:
-        md.append(f"| {o['slot']} | {o['arm']} | {o['seed']} | {o['task']} | {o['overrun_s']:.0f} | {cell(o['command_in_flight_start_s'])} / {cell(o['command_in_flight_duration_s'], '{:.0f}')}" + ("" if o["command_in_flight_start_s"] is not None else " (not recorded: it did not return)") +
-                  f" | {o['counters']} | {o['reward']} | {'yes' if o['in_comparison_set'] else 'no'} |")
-    md += ["", "Secondary (sessions with final counters only; no rule):", "",
-           "| Arm | Counters final | Generated tokens (total) | Attributed GPU s (total) | Prompt rows (total) | Stall verdicts (trials with one) | Appended notices | "
-           "Rebuilds: all / as the answer to a stall verdict / by budget (of these: at a verdict whose notice did not fit) | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
-           "Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for arm, v in tab.items():
-        d = v["detector"]
-        md.append(f"| {arm} | {v['counters_final']} of {v['trials']} | {cell(v['generated_final'])} | {cell(v['gpu_s_final'], '{:,.1f}')} | {cell(v['prompt_rows_final'])} | {cell(v['stalls'])} ({v['trials_with_stall']}) | {cell(v['appends'])} | "
-                  f"{cell(v['rebuilds'])} / {cell(v['rebuilds_at_stall'])} / {cell(v['rebuilds_budget'])} ({cell(v['rebuilds_notice_did_not_fit'])}) | "
-                  f"{cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
-                  f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) | {cell(v['effective_gpu_s'])} | {cell(v['recovered'])} / {cell(v['not_recovered'])} / {cell(v['open'])} | "
-                  f"{cell(d['progress'])} / {cell(d['stall'])} / {cell(d['tool_stoppage'])} / {cell(d['warmup'])} |")
-    dfc = {arm: v["defect_verdict_rebuild_in_append_arm"] for arm, v in tab.items() if arm != "K1"}
-    md += ["", "In K3 / K4 / K4L a rebuild \"as the answer to a stall verdict\" must be 0 by registration: a verdict is answered by the appended notice, and a rebuild at a verdict is counted "
-           "\"by budget (notice did not fit)\" only when the server's event log shows context + notice over the 48,000 budget at that verdict. Sessions with a rebuild at a verdict although the notice fitted (a DEFECT): "
-           + ", ".join(f"{k} {cell(x)}" for k, x in dfc.items()) + "."]
     therm = {}
     tp = os.path.join(a.out, "thermal.csv")
     if os.path.exists(tp):
@@ -337,7 +303,49 @@ def main():
         x = [therm.get((arm, sd, p)) for p in "ab"]
         return " / ".join("?" if r is None else (r["start_c"] + (" COLD" if r["cold_start"] == "1" else "")) for r in x)
     cold = sorted({k[0] for k, r in therm.items() if r["cold_start"] == "1"})
+    coldmark = lambda arm: "; ".join(f"seed {k[1]} {k[2]} ({r['start_c']} C)" for k, r in sorted(therm.items()) if k[0] == arm and r["cold_start"] == "1") or "none"
     summary["cold_start_slots"] = [f"{k[0]} seed {k[1]} slot {k[2]} ({r['start_c']} C)" for k, r in sorted(therm.items()) if r["cold_start"] == "1"]
+    md = ["# Stage K-Ia (K1, K3, K4, K4L; equal wall clock 1,700 s; 10 development tasks): aggregates", "", NOTE, "",
+          f"Slots {len(slots)} of 24, seeds with slots {seeds_done}, script time {summary['script_hours']:.2f} h (cool-down included). "
+          + ("" if len(slots) == 24 else "**INCOMPLETE: no pooled verdict is drawn from a part of the stage; the rows below are single runs.**"), "",
+          "| Arm | Cold-start slots | Seeds | Solved / attempted (missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Solved / device h | Generated | Prompt rows |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for arm, v in tab.items():
+        md.append(f"| {ARMS[arm]} | {coldmark(arm)} | {', '.join(str(s) for s in v['seeds'])} | {v['solved']} / {v['attempted']} ({v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | "
+                  f"{cell(v['attributed_gpu_hours'], '{:.3f}')} | {cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['solved_per_device_hour'], '{:.2f}')} | {cell(v['generated'])} | {cell(v['prompt_rows'])} |")
+    md += ["", "The table above is the PRIMARY reading (pattern hits adjudicated: a session ruled contamination is invalid). Other readings (an invalid session is neither solved nor unsolved and is left out of every sum of its arm):",
+           "* as run: no session is invalid (labelled; a session ruled contamination keeps its reward here and only here).",
+           f"* contamination-strict: every session with a pattern hit of the contamination search is invalid. Hits on record: {len(hits)}" + ("" if not hits else " (" + "; ".join(f"{h['arm']} seed {h['seed']} {h['task']}: {h['pattern']}, {h['ruling']}" for h in hits.values()) + ")"),
+           "* budget-strict: every session whose container work ran more than 5 s past the 1,700 s budget is invalid, whatever its reward (the equal-wall condition was not met for it). Sessions: "
+           + ("none" if not over else "; ".join(f"{o['arm']} seed {o['seed']} {o['task']}" for o in over if o["arm"] in ARMS)),
+           "* both strict: both of the above.", "",
+           "| Reading | Arm | Cold-start slots | Solved / attempted (invalid, missing) | by seed | Rate | Attributed GPU h | Solved / attributed GPU h | Rows evaluated again (share) | GPU s of rebuilds (share) | Generated in stalled stretches (share) |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for k, rt in rtab.items():
+        for arm, v in rt.items():
+            md.append(f"| {k} | {arm} | {coldmark(arm)} | {v['solved']} / {v['attempted']} ({v['invalid']}, {v['missing']}) | {', '.join(f'{x[0]}/{x[1]}' for x in v['solved_by_seed'].values())} | {cell(v['rate'], '{:.2f}')} | {cell(v['attributed_gpu_hours'], '{:.3f}')} | "
+                      f"{cell(v['solved_per_attributed_gpu_hour'], '{:.2f}')} | {cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
+                      f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) |")
+    md += ["", "Sessions that ran more than 5 s past the wall budget (stage and screen; the harness waits up to 90 s for the command in flight; with the grace expired the counters are MISSING and it is "
+           "NOT KNOWN whether the command was still running when the verifier started - the verifier runs in the SAME container, Harbor mode `shared`):", "",
+           "| Slot | Start C | Arm | Seed | Task | Overrun s | Command in flight: start s / duration s | Counters | Reward | In the comparison set |", "|---|---|---|---|---|---|---|---|---|---|"]
+    slotstart = {r["slot"]: r["start_c"] + (" COLD" if r["cold_start"] == "1" else "") for r in therm.values()}
+    for o in over:
+        md.append(f"| {o['slot']} | {slotstart.get(o['slot'], 'not in the stage')} | {o['arm']} | {o['seed']} | {o['task']} | {o['overrun_s']:.0f} | {cell(o['command_in_flight_start_s'])} / {cell(o['command_in_flight_duration_s'], '{:.0f}')}" + ("" if o["command_in_flight_start_s"] is not None else " (not recorded: it did not return)") +
+                  f" | {o['counters']} | {o['reward']} | {'yes' if o['in_comparison_set'] else 'no'} |")
+    md += ["", "Secondary (sessions with final counters only; no rule):", "",
+           "| Arm | Cold-start slots | Counters final | Generated tokens (total) | Attributed GPU s (total) | Prompt rows (total) | Stall verdicts (trials with one) | Appended notices | "
+           "Rebuilds: all / as the answer to a stall verdict / by budget (of these: at a verdict whose notice did not fit) | Rows evaluated again (share of prompt rows) | GPU s of rebuilds (share of attributed) | "
+           "Generated in stalled stretches (share) | Effective GPU s (ARITHMETIC) | Recovered / not / open | Detector: progress / stall / tool stoppage / warm-up |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for arm, v in tab.items():
+        d = v["detector"]
+        md.append(f"| {arm} | {coldmark(arm)} | {v['counters_final']} of {v['trials']} | {cell(v['generated_final'])} | {cell(v['gpu_s_final'], '{:,.1f}')} | {cell(v['prompt_rows_final'])} | {cell(v['stalls'])} ({v['trials_with_stall']}) | {cell(v['appends'])} | "
+                  f"{cell(v['rebuilds'])} / {cell(v['rebuilds_at_stall'])} / {cell(v['rebuilds_budget'])} ({cell(v['rebuilds_notice_did_not_fit'])}) | "
+                  f"{cell(v['rebuild_rows'])} ({cell(v['rebuild_rows_share'], '{:.3f}')}) | {cell(v['rebuild_gpu_s'], '{:,.1f}')} ({cell(v['rebuild_gpu_share'], '{:.3f}')}) | "
+                  f"{cell(v['stall_generated'])} ({cell(v['stall_generated_share'], '{:.3f}')}) | {cell(v['effective_gpu_s'])} | {cell(v['recovered'])} / {cell(v['not_recovered'])} / {cell(v['open'])} | "
+                  f"{cell(d['progress'])} / {cell(d['stall'])} / {cell(d['tool_stoppage'])} / {cell(d['warmup'])} |")
+    dfc = {arm: v["defect_verdict_rebuild_in_append_arm"] for arm, v in tab.items() if arm != "K1"}
+    md += ["", "In K3 / K4 / K4L a rebuild \"as the answer to a stall verdict\" must be 0 by registration: a verdict is answered by the appended notice, and a rebuild at a verdict is counted "
+           "\"by budget (notice did not fit)\" only when the server's event log shows context + notice over the 48,000 budget at that verdict. Sessions with a rebuild at a verdict although the notice fitted (a DEFECT): "
+           + ", ".join(f"{k} {cell(x)}" for k, x in dfc.items()) + "."]
     md += ["", "Start temperature of each slot (C, slot a / slot b; the cool-down threshold is a ceiling of 68 C with no floor; COLD = started below 63 C, recorded, neither excluded nor run again). "
            "Arms with a cold-start slot: " + (", ".join(cold) or "none") + (" - every comparison involving one of them carries this mark." if cold else "") + " Slots: " + ("; ".join(summary["cold_start_slots"]) or "none") + ".", "",
            "Per arm and seed (solved of the comparison tasks; then per task 1 = solved, 0 = not, - = no reward; probe tasks apart):", "",
@@ -371,6 +379,21 @@ def main():
     md += ["", "Stall verdicts / appended notices / rebuilds by task (final counters):", "", "| Task | " + " | ".join(tab) + " |", "|---|" + "---|" * len(tab)]
     for k in sorted({t["task"] for t in trials if not t["probe"]}):
         md.append(f"| {k} | " + " | ".join(f"{cell(v['by_task_secondary'].get(k, {}).get('stalls'))} / {cell(v['by_task_secondary'].get(k, {}).get('appends'))} / {cell(v['by_task_secondary'].get(k, {}).get('rebuilds'))}" for v in tab.values()) + " |")
+    FOCUS = (8303, ("custom-memory-heap-crash", "fix-ocaml-gc", "mailman"))
+    ft = [t for t in trials if t["seed"] == FOCUS[0] and t["task"] in FOCUS[1]]
+    if ft:
+        md += ["", "Descriptive only, no rule: the three slot-a sessions of K4L at seed 8303 that ran to the budget unsolved, against the same tasks in the other arms of that seed (counters and ledger "
+               "numbers only; single runs). Last progress = the present rule's last progress turn (every arm); for the detector arms also the last turn with the detector's verdict \"progress\".", "",
+               "| Task | Arm | Solved | Final status | Wall s | Turns | Generated | Prompt rows | Stall verdicts | Notices | Rebuilds (by budget) | Last progress turn / end turn | Detector: last progress turn | Detector: progress / stall / tool stoppage / warm-up |",
+               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for k in FOCUS[1]:
+            for arm in tab:
+                for t in ft:
+                    if t["task"] == k and t["arm"] == arm:
+                        det = arm in ("K4", "K4L")
+                        md.append(f"| {k} | {arm} | {cell(t['solved'])} | {t['final_status']} | {cell(t['wall_used_s'])} | {cell(t['turns_generated'])} | {cell(t['generated'])} | {cell(t['prompt_rows'])} | {cell(t['stalls'])} | "
+                                  f"{cell(t['appends'])} | {cell(t['rebuilds'])} ({cell(t['rebuilds_budget'])}) | {cell(t['last_progress_turn'])} / {cell(t['end_turn'])} | {cell(t['last_detector_progress_turn']) if det else 'no detector'} | "
+                                  + (f"{cell(t['pd_progress'])} / {cell(t['pd_stall'])} / {cell(t['pd_tool_stoppage'])} / {cell(t['pd_warmup'])}" if det else "no detector") + " |")
     md += ["", "Probe tasks (never solved before; solved / with reward / trials; in no rate and no rule): " +
            "; ".join(f"{arm}: " + ", ".join(f"{k} {p[0]}/{p[1]}/{p[2]}" for k, p in v["probe"].items()) for arm, v in tab.items()), "",
            "Missing trials: " + ("; ".join(f"{arm}: {', '.join(v['missing_trials'])}" for arm, v in tab.items() if v["missing_trials"]) or "none"), "",

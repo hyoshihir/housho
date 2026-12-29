@@ -133,16 +133,16 @@ Testing non-Glimmer/non-Qwen shapes across both `group=128` and `group=64` caugh
 - Numerical integrity: `k_dequant` **0 mismatches**, determinism **0 mismatches**, `rel L2 = 8.3e-8..4.0e-7` across all 16 cases on both GPUs.
 - Highlight (A100 `Llama3-70B ffn_down 8192×28672`): `k_dequant` reaches **`1,411 GB/s`**, `n=64` runs in `0.408 ms` (`group=128`) vs `0.581 ms` (`group=64`, **+42.4%** from `k_gemm_g128`).
 
-### 6. 90-Second Sustained Thermal Stability (Full 14.92 GB `n=64` Continuous Loop)
+### 6. 90-Second Continuous-Load Thermal Check (Full 14.92 GB `n=64` Loop)
 
-| Platform & Condition | Iterations (90s) | Temp (`T=0→90s`) | SM Clock | Power | First 15s Med | Last 15s Med | Drift |
+| Platform & Condition | Iterations (90s) | Temp (`T=0→90s`) | SM Clock | Power | First 15s Med | Last 15s Med | 90s Drift |
 |---|---:|---|---|---|---:|---:|---:|
-| **GX10 / GB10** (idle start, Driver `580.159.03`, CUDA `13.0.88`) | 12,047 | `29 → 53 °C` | `2.59 → 2.57 GHz` | `51.9–54.5 W` | `90.55 ms` (706.8 tok/s) | `90.70 ms` (705.6 tok/s) | **`+0.17%`** |
+| **GX10 / GB10** (idle start, Driver `580.159.03`, CUDA `13.0.88`) | 12,047 | `29 → 53 °C` (still rising) | `2.59 → 2.57 GHz` | `51.9–54.5 W` | `90.55 ms` (706.8 tok/s) | `90.70 ms` (705.6 tok/s) | **`+0.17%`** |
 | **A100 GPU 4** (shared load, Driver `580.178.04`, CUDA `12.9.86`) | 6,725 | `70 → 71 °C` | `1.26–1.41 GHz` | `171–309 W` | `40.24 ms` (1,590.6 tok/s) | `39.84 ms` (1,606.2 tok/s) | **`-0.97%`** |
 
-Neither GPU showed thermal throttling; both sustained within `<1%` of short 11-rep cold-L2 medians (`710.3` and `1,601.9 tok/s`).
+*Scope note:* Neither GPU showed throttling signs within 90 s (staying within `<1%` of short 11-rep cold-L2 medians `710.3` and `1,601.9 tok/s`). However, GX10 temperature was still rising at `T=90s` (`29→53 °C`) and A100 GPU 4 ran under shared load with fluctuating clock/power, so claiming true thermal steady state requires a longer soak until temperature plateaus (~10 min) or matched starting temperatures on an idle GPU.
 
-![90-Second Sustained Thermal Stability](fig_sustained_90s.png)
+![90-Second Continuous-Load Thermal Check](fig_sustained_90s.png)
 
 ### 7. Second Physical GPU Unit Spot-Check (`A100 GPU 4` PCI `0000:AB:00.0` vs `GPU 6` `0000:CF:00.0`)
 
@@ -157,12 +157,11 @@ Neither GPU showed thermal throttling; both sustained within `<1%` of short 11-r
 | 256 | `165.63 ms` | **`125.19 [124.77–127.10] ms`** (2,045) | — | `deq+cuBLAS` |
 | 512 | `470.71 ms` | **`178.77 [177.78–183.50] ms`** (2,864) | — | `deq+cuBLAS` |
 
-### 8. `yata` Distributed Harness Parallel Integration Verification
+### 8. `yata` Distributed Harness Parallel Integration (Functional Verification)
 
 Using live `yatad` (`tsuginosuke:8090`), acquired resource leases (`gpu:a100:4`, `gpu:gx10:0`), spawned parallel panes (`tsuginosuke:bench-a100:0`, `tsuginosuke:bench-gx10:0`), and ran `glimmer_i4_check` concurrently across both nodes:
 - Wall-clock completion: **`4.56 s`** (`RC=0` on both panes), **0 mismatches** (`rel L2 9.7e-8` on A100, `1.8e-7` on GX10).
-- GX10 `n=64` inside `yata`: `79.39 ms` (`806.1 tok/s`, +3.9% vs standalone `76.40 ms`); A100 GPU 4 (shared 78% util) `n=64`: `78.27 ms`.
-- Verified automatic OSC 133 `CommandBlock` + Tantivy artifact capture, `yata record` persistence, instant `yata search` retrieval, and clean lease release.
+- Verified automatic OSC 133 `CommandBlock` + Tantivy artifact capture, `yata record` persistence, instant `yata search` retrieval, and clean lease release. *(Note: A100 GPU 4 was ~78% shared with other workloads during this check, so this run is treated strictly as functional/correctness verification rather than a performance benchmark.)*
 
 ### 9. Non-GEMM E2E Bottleneck Breakdown (All 52 Layers, 11-rep Median) & Optimization Priority
 
@@ -188,3 +187,29 @@ Measured per-kernel CUDA events across all 52 layers (`13 full-attn + 39 SWA-102
 4. **P3 (LOW):** `k_qkprep` (`0.3–2.2 ms`) and `tail` (`0.02–0.19 ms`) are `<1%` of total latency.
 
 ![GEMM vs Non-GEMM Bottleneck Breakdown](fig_nongemm_bottlenecks.png)
+
+### 10. Mechanical Boundary Property Test (`i4_alloc` ↔ `i4_gemm`) & P0 Tiled Prefill FlashAttention-2
+
+#### `i4_alloc` ↔ `launch` Boundary Contract Property Test (`glimmer_i4_check`)
+- Hardened `i4_alloc` (`out <= 0 || in <= 0` rejection) and `launch`/`launch_g128` (explicit `m.out % (16 * R) == 0` guard against silent row truncation).
+- Added a mechanical enumerator in `tests/glimmer_i4_check.cpp` testing all combinations around `16/32/64/128/256/512` (`21 out × 12 in × 4 group` = **96 accepted + 912 rejected shapes**, **768 `i4_gemm` launches** across `n ∈ {1, 8, 9, 16, 17, 32, 33, 64}`): **0 dequant mismatches, 0 determinism mismatches, max `rel L2 = 9.554e-8`** on both A100 and GX10.
+
+#### P0: Tiled Tensor Core Prefill FlashAttention-2 (`include/housho/native/cuda/glimmer_attn.h`, `src/native/cuda/glimmer_gpu.cu`)
+- **Kernel architecture:** `k_attn_prefill_fa2<FULL>` (`BM=64, BN=64, HD=128`, 4 warps = 128 threads, 48 KiB XOR-swizzled SMEM `sQ+sK+sV`, `cp.async` overlapping `sV` with `Q@K^T`, `ldmatrix.x4` + `ldmatrix.x4.trans` + `mma.m16n8k16`, register-resident `P` with zero SMEM round-trip, division-free incremental SWA ring-buffer slot update, **0 B register spills** on `sm_80` and `sm_121`). Enabled by default for contiguous prefill runs `len >= 16` (`HOUSHO_GLIMMER_PREFILL_FA2=0` forces scalar fallback).
+- **Correctness locked separately for Full-Attention (13L) & SWA-1024 (39L) in `tests/glimmer_attn_check.cpp`:** All **22 boundary cases** (12 FULL + 10 SWA-1024 including `n=1/16/17/63/64/65/129/512`, `ctx=1023→1024`, mid-warp/mid-CTA window transitions, SWA ring-buffer wrap at `1536` and `3072`, non-zero `seq`/`run_start` offsets, and out-of-bounds sentinel checks) pass on **both A100 and GX10**: **0 NaN/Inf, 0 determinism mismatches**, worst `rel L2 = 2.776e-3` (FULL) / `2.899e-3` (SWA) vs scalar FP32-Q reference & CPU FP64 reference.
+
+| Prefill Regime (11-rep Median `[IQR]`) | A100 GPU 7 (idle 0%) 52L Scalar → **FA2** | GX10 / GB10 (idle 0%) 52L Scalar → **FA2** |
+|---|---:|---:|
+| `prefill_n512_c0` (`ctx 0→512`) | `42.5` → **`4.30 [4.26–4.35] ms` (9.9x)** | `54.6` → **`8.58 [8.49–8.73] ms` (6.4x)** |
+| **`prefill_n512_c2560` (`ctx 2560→3072`)** | `321.5` → **`12.45 [12.38–12.46] ms` (25.8x)** | `442.4` → **`19.89 [19.70–19.99] ms` (22.2x)** |
+| `prefill_n256_c2560` (`ctx 2560→2816`) | `158.3` → **`9.15 [9.08–9.27] ms` (17.3x)** | `220.2` → **`10.11 [10.08–10.13] ms` (21.8x)** |
+| `prefill_n128_c2560` (`ctx 2560→2688`) | `79.5` → **`6.44 [6.40–6.44] ms` (12.3x)** | `110.8` → **`5.61 [5.53–5.62] ms` (19.7x)** |
+| `prefill_n64_c2560` (`ctx 2560→2624`) | `40.5` → **`6.34 [6.30–6.35] ms` (6.4x)** | `55.4` → **`3.99 [3.98–3.99] ms` (13.9x)** |
+
+- **Real `Muse-Glimmer-1.5-30B` INT4 E2E A/B (`FA2=0` vs `FA2=1`, A100 GPU 6 shared):**
+  - **14/14 greedy `argmax` match** across 6 consecutive 512-token chunks (`ctx 0→3072`), single-turn `n=64..256`, and decode `B=1, 16, 32` (zero decode regression).
+  - Multi-turn `n=512` E2E prefill (`ctx=2560→3072`): **`621.39 ms (824.0 tok/s)` → `221.83 ms (2,308.0 tok/s)` (`2.80x` E2E)**; total 3,072-token prefill: `2,831.6 ms → 1,308.2 ms` (`2.16x`, sustaining `>2,300 tok/s` flat across context).
+
+![P0 Prefill FlashAttention-2 52-Layer Speedup](fig_p0_fa2_prefill.png)
+
+![Real 30B E2E Multi-Turn Prefill Curve](fig_p0_e2e_prefill_curve.png)

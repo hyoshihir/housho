@@ -207,6 +207,99 @@ int main() {
             cudaFree(dd);
             i4_free(m);
         }
+
+        // Mechanical boundary property test: every (out, in, group) accepted by i4_alloc must succeed cleanly in
+        // i4_quantize, i4_dequant (0 mismatches vs host decode), and i4_gemm across every token dispatch bucket
+        // without throwing or truncating rows, while invalid boundaries around 16/32/64/256/512 must be rejected.
+        printf("property test: i4_alloc <-> launch boundary contract (16/32/64/256/512)\n");
+        const int out_cands[] = {0, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 80, 96, 112, 127, 128, 129, 144, 192, 256, 3088};
+        const int in_cands[]  = {0, 64, 128, 255, 256, 257, 384, 511, 512, 513, 768, 1024};
+        const int grp_cands[] = {32, 64, 128, 256};
+        int prop_accepted = 0, prop_rejected = 0, prop_launches = 0;
+        double prop_max_l2 = 0.0;
+        size_t prop_deq_diff = 0, prop_det_diff = 0;
+        // Pre-fill reusable random activation buffer (max n=64, max in=1024)
+        std::vector<uint16_t> pxh((size_t) 64 * 1024);
+        std::vector<float> pxf(pxh.size());
+        for (size_t i = 0; i < pxh.size(); ++i) pxh[i] = to_bf16(nd(rng)), pxf[i] = from_bf16(pxh[i]);
+        __nv_bfloat16 * pdx = nullptr;
+        float * pdy = nullptr;
+        ck(cudaMalloc(&pdx, pxh.size() * 2), "prop alloc dx");
+        ck(cudaMalloc(&pdy, (size_t) 64 * 3088 * 4), "prop alloc dy");
+        for (int grp : grp_cands) {
+            for (int out : out_cands) {
+                for (int in : in_cands) {
+                    const bool expect_ok = (out > 0) && (in > 0) && (out % 16 == 0) && (in % 256 == 0) && (grp == 64 || grp == 128);
+                    I4Matrix pm;
+                    bool got_ok = false;
+                    try {
+                        i4_alloc(pm, out, in, grp);
+                        got_ok = true;
+                    } catch (const std::exception &) {
+                        got_ok = false;
+                    }
+                    if (got_ok != expect_ok) {
+                        fprintf(stderr, "  PROPERTY FAIL: i4_alloc(%d, %d, g=%d) got_ok=%d expect_ok=%d\n", out, in, grp, got_ok, expect_ok);
+                        bad++;
+                        if (got_ok) i4_free(pm);
+                        continue;
+                    }
+                    if (!got_ok) {
+                        prop_rejected++;
+                        continue;
+                    }
+                    prop_accepted++;
+                    // Populate random BF16 weights and quantize
+                    std::vector<uint16_t> pwh((size_t) out * in);
+                    for (size_t i = 0; i < pwh.size(); ++i) pwh[i] = to_bf16(nd(rng) * 0.05f);
+                    __nv_bfloat16 * pdw = nullptr, * pdd = nullptr;
+                    ck(cudaMalloc(&pdw, pwh.size() * 2), "prop alloc dw");
+                    ck(cudaMalloc(&pdd, pwh.size() * 2), "prop alloc dd");
+                    ck(cudaMemcpy(pdw, pwh.data(), pwh.size() * 2, cudaMemcpyHostToDevice), "prop copy dw");
+                    i4_quantize(pm, pdw, 0);
+                    i4_dequant(pm, pdd, 0);
+                    ck(cudaDeviceSynchronize(), "prop sync");
+                    const Decoded pdec = decode(pm);
+                    std::vector<uint16_t> pback(pwh.size());
+                    ck(cudaMemcpy(pback.data(), pdd, pback.size() * 2, cudaMemcpyDeviceToHost), "prop copy back");
+                    for (size_t i = 0; i < pback.size(); ++i) prop_deq_diff += (pback[i] != to_bf16(pdec.w[i]));
+                    // Exercise every token dispatch bucket (1..8, 9..16, 17..32, 33..64)
+                    for (int n : {1, 8, 9, 16, 17, 32, 33, 64}) {
+                        ck(cudaMemcpy(pdx, pxh.data(), (size_t) n * in * 2, cudaMemcpyHostToDevice), "prop copy dx");
+                        i4_gemm(pm, pdx, n, pdy, 0);
+                        std::vector<float> py((size_t) n * out), py2((size_t) n * out);
+                        ck(cudaMemcpy(py.data(), pdy, py.size() * 4, cudaMemcpyDeviceToHost), "prop copy y");
+                        i4_gemm(pm, pdx, n, pdy, 0);
+                        ck(cudaMemcpy(py2.data(), pdy, py2.size() * 4, cudaMemcpyDeviceToHost), "prop copy y2");
+                        if (memcmp(py.data(), py2.data(), py.size() * 4) != 0) prop_det_diff++;
+                        // Spot-check first, last, and strided rows (catches silent row truncation!)
+                        double e2 = 0, r2 = 0;
+                        const int row_step = std::max(1, out / 16);
+                        for (int t = 0; t < n; t += std::max(1, n / 4)) {
+                            for (int r = 0; r < out; ++r) {
+                                if (r != 0 && r != out - 1 && (r % row_step != 0)) continue;
+                                double acc = 0;
+                                for (int k = 0; k < in; ++k) acc += (double) pdec.w[(size_t) r * in + k] * pxf[(size_t) t * in + k];
+                                const double d = py[(size_t) t * out + r] - acc;
+                                e2 += d * d, r2 += acc * acc;
+                            }
+                        }
+                        const double l2 = r2 > 0 ? std::sqrt(e2 / r2) : 0.0;
+                        if (l2 > prop_max_l2) prop_max_l2 = l2;
+                        prop_launches++;
+                    }
+                    cudaFree(pdw);
+                    cudaFree(pdd);
+                    i4_free(pm);
+                }
+            }
+        }
+        cudaFree(pdx);
+        cudaFree(pdy);
+        printf("  enumerated %d accepted + %d rejected shapes, %d i4_gemm launches\n", prop_accepted, prop_rejected, prop_launches);
+        report("property test: dequant mismatches", (double) prop_deq_diff, 0);
+        report("property test: determinism mismatches", (double) prop_det_diff, 0);
+        report("property test: max rel L2 vs exact", prop_max_l2, 1e-5);
         printf(bad ? "FAIL\n" : "OK\n");
         return bad ? 1 : 0;
     } catch (const std::exception & e) {

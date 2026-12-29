@@ -1,0 +1,26 @@
+// Glimmer 30B attention kernels (scalar reference + tiled Tensor Core FlashAttention-2 prefill).
+// Exposed so standalone correctness & boundary tests (tests/glimmer_attn_check.cpp) exercise the exact production kernels.
+#pragma once
+
+#include "housho/native/glimmer.h"
+
+#include <cuda_bf16.h>
+#include <cuda_runtime.h>
+
+namespace housho::native::cuda {
+
+// Reference scalar split-key attention (k_attn + k_attn_merge), deterministic.
+void glimmer_attn_scalar(const float * q, const float * qkvg, const int * d_pos, const int * d_seq,
+                         const __nv_bfloat16 * kc, const __nv_bfloat16 * vc,
+                         int n, bool full, int slots, int split_s,
+                         float * pacc, float * pml, __nv_bfloat16 * out, cudaStream_t stream);
+
+// Tiled FlashAttention-2 prefill attention for a contiguous sequence run [run_start, run_start + run_len)
+// where d_seq[t] is constant across the run and d_pos[t] = d_pos[run_start] + (t - run_start).
+// Supports both Full-Attention (full=true) and SWA-1024 (full=false, ring buffer length `slots`).
+void glimmer_attn_prefill_fa2(const float * q, const float * qkvg, const int * d_pos, const int * d_seq,
+                              const __nv_bfloat16 * kc, const __nv_bfloat16 * vc,
+                              int run_start, int run_len, bool full, int slots,
+                              __nv_bfloat16 * out, cudaStream_t stream);
+
+}  // namespace housho::native::cuda

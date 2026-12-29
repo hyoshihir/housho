@@ -31,6 +31,7 @@ echo "=== Running standalone unit & CUDA kernel checks (no checkpoint required) 
 "${BUILD_DIR}/test_experience"
 "${BUILD_DIR}/native_chat_template_test"
 "${BUILD_DIR}/glimmer_i4_check"
+"${BUILD_DIR}/glimmer_attn_check"
 
 echo ""
 echo "=== GX10 build & checks passed! ==="

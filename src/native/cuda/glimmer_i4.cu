@@ -306,7 +306,8 @@ __global__ void __launch_bounds__(32 * R * KP) k_gemm(const uint4 * __restrict__
 }
 
 template <int R, int NT, int KP, int U, int DEPTH> void launch(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
-    if ((m.in / 64) % (KP * U)) throw std::runtime_error("i4: in is not a multiple of 64 * KP * U");
+    if (m.out <= 0 || m.out % (16 * R)) throw std::runtime_error("i4: out is not a multiple of 16 * R");
+    if (m.in <= 0 || (m.in / 64) % (KP * U)) throw std::runtime_error("i4: in is not a multiple of 64 * KP * U");
     const size_t xs_bytes = (size_t) 2 * KP * U * NT * 8 * XS_STRIDE * 2;
     const size_t red_bytes = KP > 1 ? (size_t) R * (KP - 1) * NT * 4 * 32 * 4 : 0;
     const size_t smem = xs_bytes > red_bytes ? xs_bytes : red_bytes;
@@ -460,7 +461,8 @@ k_gemm_g128(const uint4 * __restrict__ wq, const __half * __restrict__ scale, co
 }
 
 template <int R, int NT, int KP, int DEPTH> void launch_g128(const I4Matrix & m, const bf16 * x, int n, float * y, cudaStream_t s) {
-    if ((m.in / 64) % (KP * 2)) throw std::runtime_error("i4: in is not a multiple of 128 * KP");
+    if (m.out <= 0 || m.out % (16 * R)) throw std::runtime_error("i4: out is not a multiple of 16 * R");
+    if (m.in <= 0 || (m.in / 64) % (KP * 2)) throw std::runtime_error("i4: in is not a multiple of 128 * KP");
     const size_t xs_bytes = (size_t) 2 * KP * 2 * NT * 8 * XS_STRIDE * 2;
     const size_t red_bytes = KP > 1 ? (size_t) R * (KP - 1) * NT * 4 * 32 * 4 : 0;
     const size_t smem = xs_bytes > red_bytes ? xs_bytes : red_bytes;
@@ -483,7 +485,7 @@ size_t I4Matrix::bytes() const {
 }
 
 void i4_alloc(I4Matrix & m, int out, int in, int group) {
-    if (out % 16 || in % 256 || (group != 64 && group != 128)) throw std::runtime_error("i4: unsupported shape " + std::to_string(out) + "x" + std::to_string(in));
+    if (out <= 0 || in <= 0 || out % 16 || in % 256 || (group != 64 && group != 128)) throw std::runtime_error("i4: unsupported shape " + std::to_string(out) + "x" + std::to_string(in));
     m.out = out, m.in = in, m.group = group;
     const size_t groups = (size_t) (out / 16) * (in / group) * 16;
     ck(cudaMalloc(&m.q, (size_t) out * in / 2), "i4 alloc");

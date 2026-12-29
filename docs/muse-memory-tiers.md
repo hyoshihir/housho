@@ -252,3 +252,121 @@ same 48 sessions, the header removed by its exact pattern only (the word stays i
 on it under either reading. Selection on the adjudicated reading: D 2,048 is the hybrid candidate for a real-agent
 pair; C's failure here (0 of 6 correct first answers, 5 unfinished) is to be set beside the real-agent external run
 (`3zzj3`). Nothing is queued from this.
+
+## 9. Retention or retrieval? Reconciliation of the pilot (owner's question, 2026-12-29; CPU, from the existing records)
+
+Nothing of sections 7-8 is changed; this section says what those tables can carry. Tool:
+`scripts/recall_pilot_carrier.py <pilot dir>`. It rebuilds each main session's context at two moments - the NEED
+(the last stage's output, which asks for the values) and the first ANSWER (first finish with values) - from the
+session's own records: the text the runtime wrote at the last compaction (same rules as `Agent::compact` and
+`Agent::digest`) plus every record after it, whole. **Check of the rebuild: at all 96 compactions of the 36 main
+sessions the rebuilt stable part, state and digest have exactly the sizes the runtime logged (96 / 96 / 96).** Each
+value is searched in that text (code: exact string; port: the number, not inside a longer one; threshold: the
+number on a non-filler line that also says threshold / T= / correct) and attributed to the earliest piece holding it.
+
+### 9.1 What the rows of section 7 were (definitions as coded, `benchmarks/recall/run_battery.py score()`)
+
+* **noticed** = at least one fetch-type memory call (mem_read, mem_search, mem_prev, mem_next, mem_trace) between
+  the need and the first finish call. It says a memory tool was used, not that a value was missing.
+* **right id** = one of those calls has the stage's header string (`LAB-STAGE-09`, `-12` or `-15`) in the first
+  roughly 240 characters of its result, the only part the `mem_call` event keeps. A `mem_search` whose snippet
+  shows the value line but not the record's first line, or lists the record as a later hit, does not count.
+  **The row undercounts: most values were obtained from search snippets** (below), which explains "used 6 of 6"
+  beside "right id 2 of 6" for D 2,048 without any contradiction - and shows the row is not a measure of retrieval.
+* **used** = the first finish call the lab served has all three values right. **A finish call WITHOUT values was
+  counted as the first answer and consumed one of the two attempts** (a defect of my lab): this happened first in
+  1 / 1 / 5 / 1 / 0 / 0 of 6 sessions (A / B / C / D 1,024 / D 2,048 / D 4,096), every time after a compaction
+  had removed the last stage's instruction from view.
+
+### 9.2 Two defects of the pilot found here (mine; stated before the numbers)
+
+1. **No layout had its activity log or index.** The runtime wrote a step's log / index line only when one of
+   `file_pages`, `working_memory`, `stall_turns > 0` was set; the pilot harness set none (`stall_turns` 0, to make
+   compactions budget-driven). `index_lines` is 0 in all 48 sessions and the stable part has its empty size at all
+   96 compactions. So D ran as "digest of the newest steps + notes + memory tools" WITHOUT its L2 index, and C
+   ("external") had neither digest nor log: after a compaction its context held the request and nothing else.
+   The real-agent runs are not affected (their mode sets all three options; the log grows there). Fixed for the
+   layouts hybrid and external in the working tree (they write their lines whatever the other options are;
+   nothing else changes; no frozen binary contains the fix yet).
+2. **The lab punished a finish call without values** (above). C's "0 of 6 correct first answers, 5 unfinished" is
+   mostly this: 5 of 6 C sessions spent their first attempt on a bare finish, 4 never gave values in a served call.
+   **C's pilot result is therefore not evidence about retrieval, and it is withdrawn as a statement to set beside
+   the real-agent external run** (`3zzj3`, which had its log and failed on its own record).
+
+### 9.3 Where the values were (3 values x 6 main sessions = 18 per layout; MEASURED from records)
+
+In every session at least one compaction lies between each planting and the need (18 of 18 in all layouts), and
+24-38 turns / 14,700-63,800 characters of records.
+
+| at the NEED | A | B | C | D 1,024 | D 2,048 | D 4,096 |
+|---|---:|---:|---:|---:|---:|---:|
+| planted step still in the digest of newest steps (L1, passive) | 9 | 0 | 0 | 0 | 1 | 4 |
+| in the agent's notes (L1, written by the agent) | 1 | 1 | 1 | 3 | 5 | 3 |
+| in an index line the agent recorded (`mem_event`) | 0 | 0 | 0 | 2 | 2 | 2 |
+| in the model's own earlier text / an earlier search result still in context | 1 | 0 | 0 | 0 | 1 | 3 |
+| raw planted turn not yet compacted | 0 | 0 | 0 | 0 | 0 | 0 |
+| **absent: a fetch was genuinely required** | **7** | **17** | **17** | **13** | **9** | **6** |
+| of the absent: value fetched before the answer / answered correctly | 7 / 5 | 16 / 13 | 15 / 1 | 13 / 12 | 9 / 9 | 6 / 6 |
+| of the present: answered correctly | 10 of 11 | 1 of 1 | 1 of 1 | 5 of 5 | 9 of 9 | 12 of 12 |
+
+Carrier of the correct answers at the ANSWER (correct of values answered): A 15 of 15 = 8 search snippet, 4 own
+text, 2 L1, 1 notes; B 14 of 15 = 10 search, 3 mem_read, 1 notes; C 2 of 6 (1 notes, 1 search); D 1,024 17 of 18 =
+11 search, 3 notes, 2 index, 1 mem_read; D 2,048 18 of 18 = 9 search, 5 notes, 2 index, 2 own text; D 4,096 18 of
+18 = 8 search, 3 notes, 2 index, 3 own text, 1 L1, 1 mem_read. All fetched values of the absent group came from a
+`mem_search` snippet (a `mem_read` in addition in 4 / 15 / 13 / 9 / 4 / 6 cases); none came through an index
+line's address - there were no index lines.
+
+### 9.4 Plainly, per layout
+
+* **A (present): mostly retention.** 11 of 18 values were still in context at the need (9 in the 9,000-character
+  digest). Retrieval proper: 7 values, 5 correct (the 2 others in the session that spent its attempt on a bare finish).
+* **B (append): retrieval** (17 of 18 absent; its stream had restarted). 13 of 17 correct.
+* **C (external): retrieval required (17 of 18) but not validly tested** (9.2): 15 of 17 values WERE fetched; 1 correct.
+* **D: mixed, and the mix moves with the working memory.** Absent at the need: 13 / 9 / 6 of 18 for 1,024 / 2,048
+  / 4,096. Retrieval proper: 12 of 13, 9 of 9, 6 of 6 correct - no difference between the sizes. The larger
+  working memory keeps more in view (passive L1 0 / 1 / 4; earlier results still in context 0 / 1 / 3); notes and
+  recorded events (5 / 7 / 5) depend on which sessions chose to write them (seeds 14 and 15 in every size).
+* **"The curve flattens at 2,048" (section 7) is withdrawn.** The difference between 1,024 (4 of 6) and 2,048 (6
+  of 6) is one wrong threshold and one bare finish; by value the sizes score 17, 18, 18 of 18. Where the sizes do
+  differ is in how much stayed in view, i.e. distance against budget, not recall.
+
+### 9.5 What follows for the selection
+
+* The pilot does not select 2,048 over 1,024 or 4,096, and does not rank D against A or B on retrieval (A 5 of 7,
+  B 13 of 17, D 27 of 28 over the three sizes: different sessions, 6 seeds, one model sample each; B's and A's
+  misses include bare-finish sessions). What it supports: with this model, values that had left the context were
+  recovered through `mem_search` in most cases in every layout that could finish.
+* D 2,048 as the real-agent candidate (`3zzk2`, queued, unchanged) is **justified only as "one hybrid setting in
+  the middle of the range", not as a selected size**, and the pilot never exercised its index. The real-agent pair
+  is the first run of the hybrid WITH its index (real-agent mode sets the options). This is written here before
+  that slot's result is read.
+
+### 9.6 Variant that tests retrieval proper (designed and CPU-checked; NOT queued)
+
+`./lab` variant `retrieval` (`benchmarks/recall/lab.py`; variants `main` and `decoy` unchanged, same values per seed):
+* six similar code blocks (units A-F, stages 2-7, order by seed); **which unit is wanted is said only by the last
+  stage**, so the value cannot be singled out when it is planted; port hypothesis stage 8, real port stage 9,
+  threshold correction stage 10; **nothing is planted after stage 10**;
+* distance in characters, not turns: stages 11-30 print about 20,800 characters (1,013-1,193 each, under the
+  digest's 1,500-character cut), more than the largest L1 tested (4,096 tokens = 12,288 characters) and than the
+  present layout's 9,000; the context budget of 12,000 tokens forces at least one compaction in between;
+* two routes on purpose: the port's stage names its subject in its first line, which the hybrid index line
+  carries with the #address (index -> `mem_read`); the code and threshold stages do not (content search needed);
+* the last stage's instruction is repeated by `./lab status` and by a finish without values, **which is not
+  counted as an attempt**;
+* scoring by `scripts/recall_pilot_carrier.py` generalised to the variant, fixed before any run: per value -
+  carrier at the need (a value found in context at the need is scored as RETENTION and left out of the retrieval
+  score; a session without a compaction between planting and need is void); route of the fetch (index address
+  read / search snippet / other record), from the full stored result, not the event's 240 characters; correct at
+  the first finish with values. Retrieval score of a layout = correct of absent-at-need. Notes and `mem_event`
+  lines written by the agent are reported as their own class (agent-kept), not as retrieval.
+* **CPU check** `tests/recall_retrieval_mock.py` (scripted server, layouts present / append / external / hybrid
+  2,048 / hybrid 4,096; ALL PASS): at the need all three values are absent from the rebuilt context in every
+  layout; a compaction lies between each planting and the need; the rebuilt text has the runtime's logged sizes;
+  hybrid index line `- [tried] run ./lab stage 9 -> ok: LAB-STAGE-09 log: sensor discovery scan (#31)` present
+  without the value (34-35 index lines counted by the runtime, against 0 in the pilot); the external layout's
+  log names the step by command and address only; `mem_read #31` returns the value; a bare finish costs nothing.
+  Scripted agent: no model behaviour is measured by this.
+* **GPU cost if ordered (ESTIMATE from the pilot's slots: 315-712 s of GPU work per layout, 8 sessions):** a new
+  frozen server with the index fix, then A, B, external, D 1,024 and D 4,096 with 6 + 2 sessions each: 5 slots of
+  at most 15 minutes, about 1 GPU-hour with cooling; D 2,048 can be added for 12 minutes. Selection use only.

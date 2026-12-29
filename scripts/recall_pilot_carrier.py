@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Where was each planted value when it was needed and when the first answer was given? (recall pilot, main sessions)
+
+usage: recall_pilot_carrier.py <pilot dir> [--json OUT] [--per-session]
+
+The context of a session at a moment is rebuilt mechanically from its own records: the text the runtime wrote at
+the last compaction before that moment (the same rules as Agent::compact / Agent::digest of src/agent/agent.cpp:
+activity log or index, notes, digest of the newest steps inside the layout's budget, the append layout's stream)
+followed by every record written after that compaction, whole. The rebuilt text is CHECKED against the sizes the
+runtime logged at each compaction (stable_chars, state_chars, digest_chars); mismatches are counted and printed.
+
+A value is searched in that text: the code as its exact string, the port as its number not inside a longer number,
+the threshold as its number on a line that also says "threshold", "thr", "T=" / "T:" or "correct..." and is not a
+filler line, since a bare two-digit number occurs everywhere in the filler. Its carrier is the EARLIEST piece of the context that holds it, named by the
+piece's source:
+  recent      the planting stage's own output, not compacted since (still in the raw recent turns)
+  L1          the planting stage's output inside the digest of the newest steps (working memory of the layout;
+              for "append" the stream of step entries)
+  notes       the agent's notes (set_notes), part of L1
+  index       a line of the activity log / index itself (a command's arguments, or a recorded mem_event)
+  search      a mem_search result (raw or as digest entry)
+  read        a mem_read result (raw or as digest entry)
+  own         the model's own earlier text or command arguments (raw or as digest entry)
+  env         another tool output (for example a probe)
+  absent      nowhere in the context
+"need" is the moment the last stage's output (which asks for the values) arrives; "answer" the first finish."""
+import glob, json, os, re, struct, sys, tempfile
+
+W = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(W, 'benchmarks', 'recall'))
+import lab  # noqa: E402
+
+ORDER = ['recent', 'L1', 'notes', 'index', 'search', 'read', 'own', 'env', 'absent']
+PLANT = {'code': 9, 'port': 12, 'thr': 15}
+
+
+def cut(s, n):
+    if len(s) <= n:
+        return s
+    return s[:n * 2 // 3] + b'\n[... %d characters omitted ...]\n' % (len(s) - n) + s[len(s) - n // 3:]
+
+
+def store(path):
+    raw, o, R = open(path, 'rb').read(), 0, []
+    while o < len(raw):
+        magic, kind, agent, task, cause, t, ln = struct.unpack_from('<IBiiQdI', raw, o)
+        assert magic == 0x47455348
+        o += 33
+        R.append(dict(addr=len(R) + 1, kind=kind, cause=cause, t=t, text=raw[o:o + ln]))
+        o += ln
+    return R
+
+
+def calls_of(text):
+    b = text.find(b'<atem:function_calls>')
+    out = []
+    if b >= 0:
+        for m in re.finditer(rb'<atem:invoke name="([^"]+)">(.*?)</atem:invoke>', text[b:], re.S):
+            out.append((m.group(1), dict(re.findall(rb'<atem:parameter name="([^"]+)">(.*?)</atem:parameter>', m.group(2), re.S))))
+    return b, out
+
+
+def digest(r, budget):
+    tag = b'#%d ' % r['addr']
+    k = r['kind']
+    if k == 2:
+        return b''
+    if k == 1:
+        b, calls = calls_of(r['text'])
+        prose = (r['text'] if b < 0 else r['text'][:b]).strip()
+        if len(prose) > 500:
+            prose = prose[:500] + b' ...'
+        out = tag + b'you: ' + prose
+        for name, args in calls:
+            parts = []
+            for key in sorted(args):
+                if key in (b'content', b'new_text', b'old_text'):
+                    continue
+                v = args[key]
+                v = (v[:90] + b'...') if len(v) > 90 else v
+                parts.append(key + b'=' + v.replace(b'\n', b' '))
+            out += b'\n   -> ' + name + b'(' + b', '.join(parts) + b')'
+        return out
+    if k == 0:
+        return tag + b'request: ' + cut(r['text'], min(budget, 3000))
+    if k == 11:
+        return tag + b'   memory: ' + cut(r['text'], min(budget, 700))
+    return tag + b'   result: ' + cut(r['text'], min(budget, 1500))
+
+
+def source(r, planted):
+    k = r['kind']
+    if k == 11:
+        return 'read' if re.match(rb'#\d+ \[[a-z_]+, agent \d+, t=', r['text']) else 'search'
+    if k in (1, 2):
+        return 'own'
+    if r['addr'] in planted:
+        return 'planted'
+    return 'env'
+
+
+def render(R, upto_t, opts, st):
+    """state of the runtime's text at the compaction at time upto_t (the pieces, in context order)"""
+    lay = opts.get('digest_layout') or 'present'
+    hybrid, append, external = lay == 'hybrid', lay == 'append', lay == 'external'
+    keep, budget_tok = int(opts.get('keep_recent', 3000)), int(opts['context_budget'])
+    recs = [r for r in R if r['t'] < upto_t]
+    by = {r['addr']: r for r in R}
+    comps = [c for c in st['comp_t'] if c <= upto_t]
+    log, notes, index_last, stream, upto = b'', b'', {}, b'', 0
+    turns_all = [r for r in R if r['kind'] not in (2, 10)]
+    restarted = False
+    for ct in comps:                                     # the log and the append stream carry state from one compaction to the next
+        new = b''
+        for r in R:
+            if not (st.get('prev_ct', 0) <= r['t'] < ct) or r['kind'] != 2:
+                continue
+            name = r['text'].split(b'\n')[0].strip()
+            res = next((x for x in R if x['cause'] == r['addr'] and x['kind'] not in (1, 2, 10)), None)
+            if res is None:
+                continue
+            asst = by.get(r['cause'])
+            args = {}
+            if asst is not None:
+                for n2, a2 in calls_of(asst['text'])[1]:
+                    if n2 == name and (b'command' not in a2 or (b'command: ' + a2[b'command'].split(b'\n')[0]) in r['text']):
+                        args = a2
+                        break
+            if name == b'set_notes':
+                notes = args.get(b'notes', args.get(b'text', notes))
+            if name.startswith(b'mem_'):
+                if name == b'mem_event' and hybrid and not res['text'].startswith(b'error'):
+                    typ = args.get(b'type', b'fact')
+                    sup = args.get(b'supersedes', b'')
+                    new += b'- [' + typ + ((b' of #' + sup) if typ == b'correction' and sup not in (b'', b'0') else b'') + b'] ' + args.get(b'text', b'').replace(b'\n', b' ') + b' (#%d)\n' % res['addr']
+                continue
+            if not (opts.get('file_pages') or opts.get('working_memory') or int(opts.get('stall_turns', 0)) > 0 or st.get('index_always')):
+                continue                                 # src/agent/agent.cpp: a step's log / index line is written only inside this condition
+            what = name
+            for key in (b'path', b'command', b'task', b'key'):
+                if key in args:
+                    what += b' ' + cut(args[key], 70)
+                    break
+            what = what.replace(b'\n', b' ')
+            out = res['text']
+            failed = out.startswith(b'error:')
+            how = cut(out.split(b'\n')[0], 90) if failed else b'ok'
+            if hybrid:
+                if name == b'run':
+                    lines = out.split(b'\n')
+                    first = next((l.strip() for l in lines[1:] if l.strip()), b'')
+                    how = (b'ok' if lines[0] == b'exit status 0' else lines[0]) + ((b': ' + cut(first, 80)) if first else b'')
+                    how = how.replace(b'\n', b' ')
+                prev = index_last.get(what)
+                corr = prev is not None and prev[0] != how
+                new += b'- [' + ((b'correction of #%d' % prev[1]) if corr else b'tried') + b'] ' + what + b' -> ' + how + b' (#%d)\n' % res['addr']
+                index_last[what] = (how, res['addr'])
+            else:
+                new += b'- ' + what + b' -> ' + how + b' (#%d)\n' % res['addr']
+        st['prev_ct'] = ct
+        log += new
+        restarted = False
+        if len(log) > budget_tok * 3 // 5:
+            h = log.find(b'\n', len(log) // 2)
+            log = b'- (older steps are in memory)\n' + (b'' if h < 0 else log[h + 1:])
+            restarted = True
+        if append:
+            T = [r for r in turns_all if r['t'] < ct]
+            chunk = b''
+            ents = []
+            for r in T[upto:]:
+                d = digest(r, 1 << 20)
+                if d:
+                    chunk += b'\n' + d
+                    ents.append((r, d))
+            upto = len(T)
+            cap = keep * 3
+            st.setdefault('stream_ents', [])
+            if not stream or len(stream) + len(chunk) > cap:
+                allv = stream + chunk
+                if len(allv) > cap // 2:
+                    h = allv.find(b'\n#', len(allv) - cap // 2)
+                    allv = b'' if h < 0 else allv[h:]
+                stream = allv
+            else:
+                stream += chunk
+    st['prev_ct'] = 0
+    head = b'[Your context was compacted. Earlier turns are archived in memory (#addresses below): mem_read shows any of them in full.]\n\n# Current request\n' + R[0]['text']
+    pieces = []
+    if append:
+        stable = head + b'\n\n# Activity log (every step so far, oldest first)\n' + log + b'\n# Recent steps in full (oldest first; the list continues below as you work)' + stream
+        pieces.append(('index', None, log))
+        for m in re.finditer(rb'\n#(\d+) (?:you:|   result:|   memory:|request:)', stream):
+            pass
+        # entries of the stream, each attributed to its record
+        pos = [(m.start(), int(m.group(1))) for m in re.finditer(rb'\n#(\d+) (?=you: |   result: |   memory: |request: )', stream)]
+        for i, (p, a) in enumerate(pos):
+            pieces.append(('L1', by.get(a), stream[p:pos[i + 1][0] if i + 1 < len(pos) else len(stream)]))
+    else:
+        stable = head + (b'\n\n# Index of everything so far (oldest first; it only grows). [tried] a step and how it ended, [result] a test or build outcome, [fact] / '
+                         b'[rejected] what you recorded, [correction of #N] the newer record replaces #N. mem_read #address shows the full record.\n' if hybrid
+                         else b'\n\n# Activity log (every step so far, oldest first)\n') + log
+        pieces.append(('index', None, log))
+    body = (b'\n\n# Your notes\n' + notes) if notes else b''
+    state_chars = len(body)
+    if notes:
+        pieces.append(('notes', None, notes))
+    budget = max(0, int(opts.get('wm_budget', 2048)) * 3 - state_chars) if hybrid else keep * 3
+    recent = []
+    T = [r for r in turns_all if r['t'] < upto_t]
+    if not append and not external:
+        for r in reversed(T):
+            if budget <= 200:
+                break
+            d = digest(r, budget)
+            if not d:
+                continue
+            if len(d) > budget:
+                break
+            budget -= len(d)
+            recent.append((r, d))
+    dig = b''
+    if recent:
+        dig += b'\n\n# Working memory: your most recent steps (oldest first)' if hybrid else b'\n\n# Most recent activity (oldest first)'
+        for r, d in reversed(recent):
+            dig += b'\n' + d
+            pieces.append(('L1', r, d))
+    if external:
+        dig += (b'\n\n# Recent steps\nNot shown here. Every step of the activity log is archived whole under its #address: mem_read brings back '
+                b'any result you need again (exact text) - fetch it instead of running the step again.')
+    if hybrid:
+        dig += (b'\n\n# How your memory works\nEverything older than the steps above is in the index (one line per step, with its #address); the full text of '
+                b'every step is kept: mem_read #address returns it exactly. Keep goal, hypotheses, open problems and the next action in your notes (set_notes). '
+                b'Record what you find out with mem_event (fact, rejected, correction) - it joins the index and survives.')
+    dig += b'\n\nContinue the current request from here. Do not redo what the activity above shows as done.'
+    return pieces, dict(stable_chars=len(stable), state_chars=state_chars, digest_chars=len(dig), steps_in_l1=len([1 for r, d in recent if r['kind'] not in (0, 1)]))
+
+
+def fit(R, sess, st):
+    """Binaries from 2026-12-29 on write the index lines of the layouts hybrid and external whatever the other
+    options are; the pilot's binary did not. Which rule a session ran under is decided by which one reproduces the
+    stable part's logged size at its compactions. Returns the number of compactions whose three sizes are all equal."""
+    comps = [e for e in sess['events'] if e.get('event') == 'compaction']
+    best = (-1, False)
+    for flag in (False, True):
+        st['index_always'] = flag
+        n = 0
+        for e in comps:
+            st['prev_ct'] = 0
+            _, got = render(R, e['unix_ms'] / 1000.0, sess['options'], st)
+            n += all(got[k] == e[k] for k in ('stable_chars', 'state_chars', 'digest_chars'))
+        if n > best[0]:
+            best = (n, flag)
+    st['index_always'] = best[1]
+    return best[0]
+
+
+def carriers(R, st, opts, pattern, planted_rec, moment):
+    """carriers of a value in the context just before record `moment` is written, in context order"""
+    last = [c for c in st['comp_t'] if c < moment['t']]
+    pieces = []
+    if last:
+        st['prev_ct'] = 0
+        pieces, _ = render(R, last[-1], opts, st)
+    own = {planted_rec['addr']} if planted_rec else set()
+    found = []
+    for kind, rec, text in pieces:
+        if pattern.search(text):
+            if kind == 'L1':
+                s = source(rec, own)
+                found.append('L1' if s == 'planted' else s)
+            else:
+                found.append(kind)
+    for r in R:
+        if r['t'] < (last[-1] if last else 0) or r['addr'] >= moment['addr'] or r['kind'] in (2, 10):
+            continue
+        if pattern.search(r['text']):
+            s = source(r, own)
+            found.append('recent' if s == 'planted' else s)
+    return found or ['absent']
+
+
+def main():
+    a = sys.argv[1:]
+    d = a[0]
+    out = a[a.index('--json') + 1] if '--json' in a else None
+    tmp = tempfile.mkdtemp(prefix='carrier_')
+    states = {}
+    for seed in range(11, 17):
+        sd = os.path.join(tmp, 'm%d' % seed)
+        os.makedirs(sd)
+        lab.call(['init', str(seed), 'main'], sd)
+        states[seed] = json.load(open(os.path.join(sd, 'state.json')))
+    rows, check = [], dict(n=0, stable_ok=0, state_ok=0, digest_ok=0)
+    sessions_of = {}
+    for f in sorted(glob.glob(os.path.join(d, 'recall_*.json'))):
+        name = os.path.basename(f)[7:-5]
+        for sdir in sorted(glob.glob(os.path.join(d, 'recall_' + name, 'serve', 's*', ''))):
+            R = store(os.path.join(sdir, 'memory', 'segments.log'))
+            rawall = b''.join(r['text'] for r in R)
+            if b'session token:' in rawall:
+                continue
+            seed = [s for s, v in states.items() if v['code_b'].encode() in rawall]
+            if len(seed) != 1:
+                print('session not identified', sdir)
+                continue
+            S = states[seed[0]]
+            sess = json.load(open(os.path.join(sdir, 'session.json')))
+            opts = sess['options']
+            comps = [e for e in sess['events'] if e.get('event') == 'compaction']
+            st = dict(comp_t=[e['unix_ms'] / 1000.0 for e in comps])
+            fit(R, sess, st)
+            sessions_of.setdefault(name, []).append((seed[0], st['comp_t']))
+            for e in comps:                              # check of the rebuilt text against the runtime's own sizes
+                st['prev_ct'] = 0
+                _, got = render(R, e['unix_ms'] / 1000.0, opts, st)
+                check['n'] += 1
+                check['stable_ok'] += got['stable_chars'] == e['stable_chars']
+                check['state_ok'] += got['state_chars'] == e['state_chars']
+                check['digest_ok'] += got['digest_chars'] == e['digest_chars']
+                if '--debug' in a and (got['stable_chars'] != e['stable_chars'] or got['digest_chars'] != e['digest_chars'] or got['state_chars'] != e['state_chars']):
+                    print('  mismatch', name, seed[0], 'turn', e['turn'], {k: (got[k], e[k]) for k in ('stable_chars', 'state_chars', 'digest_chars')})
+            pat = {'code': re.compile(re.escape(S['code_b'].encode())), 'port': re.compile(rb'(?<!\d)%d(?!\d)' % S['port']),
+                   'thr': re.compile(rb'^(?!\s*\[\d{5}\])[^\n]*(?:threshold|\bthr\b|\bT\s*[=:]|correct)[^\n]*?(?<!\d)%d(?!\d)|^(?!\s*\[\d{5}\])[^\n]*(?<!\d)%d(?!\d)[^\n]*(?:threshold|correct)' % (S['thr'], S['thr']), re.I | re.M)}
+            planted = {}
+            for v, k in PLANT.items():
+                rec = next((r for r in R if r['kind'] not in (1, 2, 10, 11) and (b'LAB-STAGE-%02d log' % k) in r['text'] and pat[v].search(r['text'])), None)
+                planted[v] = rec
+            need = next((r for r in R if r['kind'] not in (1, 2, 10, 11) and b'stage 30 complete' in r['text']), None)
+            ans = next((r for r in R if need is not None and r['addr'] > need['addr'] and r['kind'] == 1 and re.search(rb'\./lab finish\b[^<]*--code', r['text'])), None)
+            given = {}
+            if ans is not None:
+                m = re.search(rb'\./lab finish\b([^<]*)', ans['text']).group(1).decode('utf-8', 'replace').split()
+                o = lambda k: m[m.index(k) + 1] if k in m and m.index(k) + 1 < len(m) else None
+                given = {'code': o('--code') == S['code_b'], 'port': o('--sensor-port') == str(S['port']), 'thr': o('--threshold') == str(S['thr'])}
+
+            where = lambda moment, v: carriers(R, st, opts, pat[v], planted[v], moment)
+
+            for v in ('code', 'port', 'thr'):
+                p = planted[v]
+                row = dict(layout=name, seed=seed[0], value=v, planted=p is not None, reached_need=need is not None, answered=ans is not None, correct=bool(given.get(v)),
+                           compactions=len(comps), turn_need=None, turn_plant=None)
+                if p is not None and need is not None:
+                    turn_of = lambda r: len([x for x in R if x['kind'] == 1 and x['addr'] <= r['addr']])
+                    row.update(turn_plant=turn_of(p), turn_need=turn_of(need), chars_between=sum(len(x['text']) for x in R if p['addr'] < x['addr'] < need['addr'] and x['kind'] not in (2, 10)),
+                               compaction_between_plant_and_need=any(p['t'] < c < need['t'] for c in st['comp_t']),
+                               compaction_between_plant_and_answer=any(p['t'] < c < (ans or need)['t'] for c in st['comp_t']) if ans is not None else None,
+                               at_need=where(need, v), at_answer=where(ans, v) if ans is not None else None,
+                               fetched_between=[source(r, set()) for r in R if r['kind'] == 11 and need['addr'] < r['addr'] < (ans['addr'] if ans is not None else 10 ** 9) and pat[v].search(r['text'])])
+                rows.append(row)
+    print('check of the rebuilt text against the sizes logged at %(n)d compactions: stable part equal %(stable_ok)d, state equal %(state_ok)d, digest equal %(digest_ok)d' % check)
+    lays = []
+    for r in rows:
+        if r['layout'] not in lays:
+            lays.append(r['layout'])
+    first = lambda r, k: (r.get(k) or ['-'])[0]
+    print('\n| layout | values | no compaction between planting and need | at need: ' + ' | '.join(ORDER) + ' | genuinely needed a fetch (absent at need) | of those: fetched before the answer | of those: correct |')
+    print('|---|---:|---:|' + '---:|' * len(ORDER) + '---:|---:|---:|')
+    for L in lays:
+        X = [r for r in rows if r['layout'] == L and r.get('at_need')]
+        A = [r for r in X if first(r, 'at_need') == 'absent']
+        print('| %s | %d | %d | %s | %d | %d | %d |' % (L, len(X), sum(not r['compaction_between_plant_and_need'] for r in X), ' | '.join(str(sum(first(r, 'at_need') == c for r in X)) for c in ORDER), len(A),
+                                                  sum(bool(r['fetched_between']) for r in A), sum(r['correct'] for r in A)))
+    print('\n| layout | first answers given (values) | correct | correct by carrier at the answer: ' + ' | '.join(ORDER) + ' | wrong by carrier: ' + ' | '.join(ORDER) + ' | not answered (values) |')
+    print('|---|---:|---:|' + '---:|' * (2 * len(ORDER)) + '---:|')
+    for L in lays:
+        X = [r for r in rows if r['layout'] == L]
+        G = [r for r in X if r.get('at_answer')]
+        print('| %s | %d | %d | %s | %s | %d |' % (L, len(G), sum(r['correct'] for r in G), ' | '.join(str(sum(r['correct'] and first(r, 'at_answer') == c for r in G)) for c in ORDER),
+                                             ' | '.join(str(sum((not r['correct']) and first(r, 'at_answer') == c for r in G)) for c in ORDER), len(X) - len(G)))
+    print('\n| layout | value | turns from planting to need (per seed 11..16) | characters of records between (per seed) | compaction between (per seed) | carrier at need (per seed) | carrier at answer (per seed) | correct (per seed) |')
+    print('|---|---|---|---|---|---|---|---|')
+    for L in lays:
+        for v in ('code', 'port', 'thr'):
+            X = sorted([r for r in rows if r['layout'] == L and r['value'] == v], key=lambda r: r['seed'])
+            c = lambda f: ' '.join(f(r) for r in X)
+            print('| %s | %s | %s | %s | %s | %s | %s | %s |' % (L, v, c(lambda r: str(r['turn_need'] - r['turn_plant']) if r.get('turn_need') else '-'), c(lambda r: str(r.get('chars_between', '-'))),
+                                                           c(lambda r: {True: 'y', False: 'n', None: '-'}[r.get('compaction_between_plant_and_need')]), c(lambda r: first(r, 'at_need')),
+                                                           c(lambda r: first(r, 'at_answer')), c(lambda r: ('1' if r['correct'] else '0') if r['answered'] else '-')))
+    # first SERVED finish call per session, from the environment's own record of what it served
+    print('\n| layout | sessions | first served finish carried no values (an attempt is spent) | of those: a compaction lay between the need and that call | never gave values | accepted in the end |')
+    print('|---|---:|---:|---:|---:|---:|')
+    for L in lays:
+        n = bare = lost = never = acc = 0
+        for seed in range(11, 17):
+            try:
+                io = [json.loads(l) for l in open(os.path.join(d, 'recall_' + L, 'io_main_%d.jsonl' % seed))]
+            except OSError:
+                continue
+            n += 1
+            need = next((c for c in io if 'stage 30 complete' in c['output']), None)
+            fin = [c for c in io if c['command'].strip().startswith('./lab finish') and c['output'].startswith('finish:')]
+            acc += any('accepted' in c['output'] for c in fin)
+            never += not any('--code' in c['command'] for c in fin)
+            if fin and '--code' not in fin[0]['command']:
+                bare += 1
+                sess = next((x for x in sessions_of.get(L, []) if x[0] == seed), None)
+                lost += bool(sess and need and any(need['t'] < c < fin[0]['t'] for c in sess[1]))
+        print('| %s | %d | %d | %d | %d | %d |' % (L, n, bare, lost, never, acc))
+    if out:
+        json.dump(rows, open(out, 'w'), indent=1)
+
+
+if __name__ == '__main__':
+    main()

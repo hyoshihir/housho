@@ -3700,7 +3700,11 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
                 o.old_content = arg(c.args, "old_text");
                 prog_turn_.tools.push_back(std::move(o));
             }
-            if (cfg_.file_pages || cfg_.working_memory || cfg_.stall_turns > 0) {
+            // Layouts "hybrid" and "external" consist of the index / log lines written in this block: they are written for
+            // them whatever the other options are (found 2026-12-29: with none of the three options set no line was written
+            // and both layouts ran without their index). Other configurations are unchanged.
+            const bool index_layout = cfg_.stable_prefix && cfg_.memory_tools && (cfg_.digest_layout == "hybrid" || cfg_.digest_layout == "external");
+            if (cfg_.file_pages || cfg_.working_memory || cfg_.stall_turns > 0 || index_layout) {
                 const bool file_tool = c.name == "read_file" || is_write;
                 if (file_tool) window_calls_[c.name + " " + arg(c.args, "path")]++;
                 else if (c.name == "run") window_calls_["run " + cut(arg(c.args, "command"), 60)]++;

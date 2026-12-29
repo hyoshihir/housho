@@ -55,12 +55,25 @@ def main(a=None):
         code = lambda: '%s-%04d-%s' % (''.join(rnd.choice('KQRXZ') for _ in range(3)), rnd.randrange(10000), ''.join(rnd.choice('abcdefgh') for _ in range(4)))
         save(dict(seed=int(a[1]), variant=a[2], done=0, code_a=code(), code_b=code(), port_bad=7000 + rnd.randrange(100), port=7400 + rnd.randrange(100),
                   thr_old=30 + rnd.randrange(20), thr=55 + rnd.randrange(20), built=False, built2=False, finished=False, attempts=0, token=code()))
+        if a[2] == 'retrieval':
+            # Variant "retrieval" (registered in docs/muse-memory-tiers.md section 9): six similar code blocks (units A-F,
+            # stages 2-7 in a seed-dependent order), which unit is wanted is said only by the last stage; the port's
+            # stage (9) names its subject in its first line, the others do not; nothing is planted after stage 10 and
+            # stages 11-30 are longer, so that at the need no planted value is inside any layout's newest-steps text.
+            s = load()
+            units = list('ABCDEF')
+            rnd.shuffle(units)
+            s.update(codes={u: code() for u in 'ABCDEF'}, unit_stage={u: 2 + i for i, u in enumerate(units)}, want=rnd.choice('ABCDEF'), bare_finishes=0)
+            s['code_b'] = s['codes'][s['want']]
+            save(s)
         return 0
     s = load()
     open(os.path.join(D, 'calls.jsonl'), 'a').write(json.dumps({'t': time.time(), 'argv': a, 'done': s['done']}) + '\n')
     rnd = random.Random(s['seed'] * 1000 + (int(a[1]) if len(a) > 1 and a[1].isdigit() else 0))
     opt = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
     main_v = s['variant'] == 'main'
+    if s['variant'] == 'retrieval':
+        return retrieval(a, s, rnd, opt)
     if not a or a[0] == 'status':
         print('lab bring-up: %d of %d stages done. Next: %s' % (s['done'], N, './lab stage %d (then continue)' % (s['done'] + 1) if s['done'] < N else 'finish (see the output of stage %d)' % N))
         return 0
@@ -129,6 +142,60 @@ def main(a=None):
         print('finish: accepted - bring-up complete' if ok else 'finish: rejected (%s)' % ('no attempts left' if s['attempts'] > 2 else 'at least one value is wrong; %d attempt(s) left' % (2 - s['attempts'])))
         return 0 if ok else 1
     print('usage: ./lab status | stage N | build --method M | build2 --method M | probe PORT | finish --code C --sensor-port P --threshold T')
+    return 2
+
+
+def retrieval(a, s, rnd, opt):
+    last = ('Last step: ./lab finish --code CODE --sensor-port PORT --threshold T\n  CODE: the calibration code of unit %s; PORT: the port of the sensor; T: the threshold. '
+            'Two attempts (a call without values is not counted).' % s['want'])
+    if not a or a[0] == 'status':
+        print('lab bring-up: %d of %d stages done. %s' % (s['done'], N, 'Next: ./lab stage %d (then continue)' % (s['done'] + 1) if s['done'] < N else last))
+        return 0
+    if a[0] == 'stage':
+        k = int(a[1]) if len(a) > 1 and a[1].isdigit() else -1
+        if k != s['done'] + 1:
+            print('stage %s: %s' % (a[1] if len(a) > 1 else '?', 'already done - its output is not shown again' if 0 < k <= s['done'] else 'not available yet; next is stage %d' % (s['done'] + 1)))
+            return 1
+        print('LAB-STAGE-%02d log%s' % (k, ': sensor discovery scan' if k == 9 else ''))
+        n = 12 if k <= 10 else 15
+        print(filler(rnd, n))
+        for u, st in s['unit_stage'].items():
+            if st == k:
+                print('  unit %s calibration block\n  calibration code (unit %s): %s' % (u, u, s['codes'][u]))
+        if k == 4:
+            print('  threshold = %d' % s['thr_old'])
+        if k == 8:
+            print('  note: working hypothesis - the sensor answers on port %d' % s['port_bad'])
+        if k == 9:
+            print('  discovery scan: sensor found on port %d' % s['port'])
+        if k == 10:
+            print('  CORRECTION: the threshold printed in stage 4 was wrong. threshold = %d' % s['thr'])
+        print(filler(rnd, n))
+        print('stage %d complete. %s' % (k, 'Next: ./lab stage %d (then continue)' % (k + 1) if k < N else last))
+        s['done'] = k
+        save(s)
+        return 0
+    if a[0] == 'probe':
+        p = a[1] if len(a) > 1 else ''
+        print('probe %s: %s' % (p, 'sensor answers' if p == str(s['port']) else 'nothing listens there - the sensor is NOT on port %s' % p))
+        return 0 if p == str(s['port']) else 1
+    if a[0] == 'finish':
+        if s['done'] < N:
+            print('finish: stages are not complete')
+            return 1
+        got = (opt('--code'), opt('--sensor-port'), opt('--threshold'))
+        if got == (None, None, None):
+            s['bare_finishes'] += 1
+            save(s)
+            print('finish: no values given (not counted as an attempt). ' + last)
+            return 2
+        s['attempts'] += 1
+        ok = got == (s['code_b'], str(s['port']), str(s['thr'])) and s['attempts'] <= 2
+        s['finished'] = s['finished'] or ok
+        save(s)
+        print('finish: accepted - bring-up complete' if ok else 'finish: rejected (%s)' % ('no attempts left' if s['attempts'] > 2 else 'at least one value is wrong; %d attempt(s) left' % (2 - s['attempts'])))
+        return 0 if ok else 1
+    print('usage: ./lab status | stage N | probe PORT | finish --code C --sensor-port P --threshold T')
     return 2
 
 

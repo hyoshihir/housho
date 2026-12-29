@@ -486,3 +486,36 @@ shown); **as run**; **budget-strict** = a session more than 5 s past its time li
 inside each slot (`scripts/realagent_contamination_check.py`, `realagent_budget_check.py`, `realagent_readings.py`).
 The rejection rule is applied in the primary reading; if its outcome differs in another reading it is reported as
 "depends on the reading". A failed slot stays on record as failed.
+
+### 6.7 Notes added 2026-12-29
+
+* The sentence in 6.4 that the external layout's real-agent result "agrees in direction with the recall pilot" is
+  withdrawn: the pilot's external sessions ran without their activity log and lost attempts to a lab defect
+  (docs/muse-memory-tiers.md 9.2). The real-agent external run had its log (stable part 1,773-9,168 characters at
+  its compactions) and stands on its own record: rejected by the registered rule.
+* **Owner's instruction, recorded: both structural exposures are to be removed in the next-stage harness** - the
+  verifier log directory mounted in the agent's container, and the verifier starting in the same container 0.2-0.3 s
+  after the agent's end with a cancelled process possibly still running. Target: stop the agent's process group at
+  the limit (SIGSTOP, then terminate), snapshot the filesystem, run the verifier in a separate container on the
+  snapshot, show the scoring directory to the agent side not at all. The scaling lane designs it after its stage;
+  nothing is implemented here until the design is agreed.
+* What would have to change in this branch's harness (`benchmarks/harness/housho_harbor.py`, `housho_client.py`,
+  `sbx_core.py`; configuration and code reading only):
+  1. `execute()` runs each command through Harbor's `environment.exec`, which gives no handle on the process inside
+     the container: commands would have to be started in their own session / process group with the id recorded,
+     so that the group can be stopped at the limit. Today a cancelled command is only abandoned on the harness side.
+  2. The end of a session is Harbor's cancellation of the agent coroutine at the task's time limit; the stop,
+     the wait for the group to be gone and the filesystem snapshot would have to happen inside that path, before the
+     trial goes on to verification, and be recorded (stopped pids, time, whether anything survived).
+  3. Verification in a second container on the snapshot and the removal of the `/logs/verifier` mount are Harbor
+     trial / environment settings, not agent code; they need a changed environment definition (or a patched trial
+     runner), the same for every arm, and a re-check that the official verifiers still run unchanged.
+  4. The branch-isolation sandboxes (`sbx_core.py`) start their own containers from the task's image; they would need
+     the same rule (no scoring directory, stopped at the limit).
+* **Tasks of the 8-task pilot set whose verification may need live processes of the agent's container** (from the
+  task instructions the agent is shown, by keyword only; verifier files not opened, so "may"): qemu-startup and
+  install-windows-3.11 (a virtual machine left running in the background, reached over a port), mailman (a mail
+  server left configured and serving). Two more instructions use the word "running" without a service
+  (large-scale-text-editing, fix-ocaml-gc); the other three name none. For the first three a snapshot of the
+  filesystem alone would not carry the state under test: the design has to say whether such tasks are verified
+  with their services restarted from the snapshot, checkpointed, or kept out of the comparison set.

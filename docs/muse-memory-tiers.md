@@ -400,7 +400,7 @@ mode, other server binary).
    own texts:** scripted sessions that call every memory tool (search, read, next, prev, trace, write, pin,
    release, event, notes) are put through the contamination search: 0 hits in the adjudicated reading; in the
    strict reading the only hit is the `mem_search` header ("scor", segment kind 11) - no other text a tool emits
-   matches the list. RESULT: ALL PASS (40 checks).
+   matches the list. RESULT: ALL PASS (36 checks).
 4. **Scoring, fixed here** (`scripts/recall_pilot_carrier.py --variant retrieval`): per value the carrier at the
    need from the rebuilt context (the rebuild must equal the logged sizes; a session where it does not is
    reported and left out). A value in context at the need = RETENTION, left out of the score. A session without a
@@ -420,3 +420,8 @@ mode, other server binary).
    fix of section 9.2; commit and sha256 recorded below after the freeze and printed by every slot).
 8. **GPU time (ESTIMATE):** 5 slots of at most 15 minutes each, about 1 GPU-hour with cooling (68 C threshold,
    start temperature printed). A failed slot stays on record as failed; none is repeated without an order.
+
+**Freeze record (2026-12-29, before queuing):** `bin_serve21` = sources of commit 27e2ba6 (runtime sources unchanged
+since 03b6b32, the index fix), sha256 71b64b6a51cd4ff6f6de27981ced2b41d45505347c7b2bdfaafc2cfdb1a2f93b. The CPU
+pre-flight was run again on the scripted server of the same sources after the freeze: 36 checks PASS, 0 FAIL;
+its result line is stored beside the binary and every slot refuses to start without it.

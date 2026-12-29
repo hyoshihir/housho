@@ -33,6 +33,7 @@
 #include <condition_variable>
 #include <functional>
 #include <future>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -134,6 +135,15 @@ struct AgentConfig {
                                          // "hybrid" three tiers: bounded working memory last (wm_budget), typed append-only index
                                          // (tried / result / fact / rejected / correction, each with its #address), full records in the store
     int   wm_budget = 2048;              // digest_layout hybrid: tokens of the working memory (state + newest steps) written last
+    // Retention of fetched results across a compaction (default off; docs/muse-memory-tiers.md 12). Both use the existing
+    // state block ("# Pinned memory", "# Your notes"), are written by the runtime without a model call, and are charged
+    // to the state (in layout hybrid they come out of wm_budget).
+    int   pin_fetched = 0;               // (a) tokens: the newest results of mem_read / mem_search / mem_prev / mem_next / mem_trace are
+                                         //     shown under "# Pinned memory" at every compaction, newest first up to this bound (0: off)
+    int   fetch_note = 0;                // (b) characters: after such a fetch the runtime keeps a line (call, #address, excerpt of this many
+                                         //     characters) shown under "# Your notes"; the newest 8 lines (0: off)
+    std::vector<std::string> pin_match;  // texts declared by the harness (a task's answer / finish format): the first tool result holding one
+                                         //     is kept under "# Pinned memory" from then on (the lines around the match, at most 400 characters)
     bool  stable_prefix = false;         // the rebuilt context starts with a part that only ever grows at its end
                                          // (request, activity log); the scheduler keeps a snapshot at its end and the
                                          // next compaction evaluates only what follows it
@@ -556,6 +566,10 @@ private:
     CtxId ctx_ = -1;
     std::set<Addr> pins_;
     std::string notes_;
+    std::deque<Addr> fetched_;           // pin_fetched: results of memory fetches, newest last (at most 32)
+    std::deque<std::string> fetch_notes_;   // fetch_note: runtime-written lines, newest last (at most 8)
+    std::vector<std::pair<Addr, std::string>> match_pins_;   // pin_match: (address of the result, excerpt), one per declared text
+    std::set<size_t> match_done_;
     std::vector<Addr> turns_;            // archived segments of this agent's conversation, oldest first
     std::vector<Addr> requests_;         // the requests it was given (persistent agents)
     std::map<std::string, Addr> files_;  // files it changed -> address of the last change

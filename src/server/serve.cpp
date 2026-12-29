@@ -535,6 +535,9 @@ void run_session(Server & S, std::shared_ptr<Session> sp) {
     ac.stable_prefix = o.value("stable_prefix", false);
     ac.digest_layout = o.value("digest_layout", std::string());
     ac.wm_budget = o.value("wm_budget", 2048);
+    ac.pin_fetched = o.value("pin_fetched", 0);
+    ac.fetch_note = o.value("fetch_note", 0);
+    if (o.contains("pin_match") && o["pin_match"].is_array()) for (const auto & m : o["pin_match"]) if (m.is_string()) ac.pin_match.push_back(m.get<std::string>());
     ac.strip_thinking = o.value("strip_thinking", false);
     ac.think_budget_max = o.value("think_budget_max", 16000);
     ac.answer_budget_max = o.value("answer_budget_max", 12000);

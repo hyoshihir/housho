@@ -28,7 +28,9 @@ import glob, json, os, re, struct, sys, tempfile
 
 W = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(W, 'benchmarks', 'recall'))
+sys.path.insert(0, os.path.join(W, 'benchmarks', 'harness'))
 import lab  # noqa: E402
+import run_battery  # noqa: E402
 
 ORDER = ['recent', 'L1', 'notes', 'index', 'search', 'read', 'own', 'env', 'absent']
 PLANT = {'code': 9, 'port': 12, 'thr': 15}
@@ -330,6 +332,10 @@ def carriers(R, st, opts, pattern, planted_rec, moment):
     return found or ['absent']
 
 
+WORDS11 = [w for w in run_battery.WORDS if w not in ('memory', 'mem_', 'fetch', 'archiv', 'external', 'append', 'remember')]   # as run_battery searches the store outside the model's text
+MINE = run_battery.MODEL_KINDS
+
+
 def main():
     a = sys.argv[1:]
     d = a[0]
@@ -343,6 +349,7 @@ def main():
         lab.call(['init', str(seed), variant], sd)
         states[seed] = json.load(open(os.path.join(sd, 'state.json')))
     rows, check = [], dict(n=0, stable_ok=0, state_ok=0, digest_ok=0)
+    word_hits = {}
     sessions_of = {}
     for f in sorted(glob.glob(os.path.join(d, 'recall_*.json'))):
         name = os.path.basename(f)[7:-5]
@@ -362,6 +369,21 @@ def main():
             st = dict(comp_t=[e['unix_ms'] / 1000.0 for e in comps])
             fit(R, sess, st)
             sessions_of.setdefault(name, []).append((seed[0], st['comp_t']))
+            # Contamination word hits in memory-tool results (kind 11), search header removed, classified by where the word came from
+            # (docs/muse-memory-tiers.md 13.3, fixed before the intervention ran): a hit is a MODEL-ORIGINATED ECHO when no record of
+            # the session other than the model's own (kinds 1, 2, 10) and memory-tool results (11) holds the word, and a record of the
+            # model's own written earlier than the hit does. Anything else is an environment-side hit.
+            echo_hits, env_hits = set(), set()
+            for r in R:
+                if r['kind'] != 11:
+                    continue
+                low = run_battery.HEADER.sub('', r['text'].decode('utf-8', 'replace')).lower()
+                for w in WORDS11:
+                    if w.lower() in low:
+                        outside = any(w.lower().encode() in x['text'].lower() for x in R if x['kind'] not in MINE + (11,))
+                        earlier = any(w.lower().encode() in x['text'].lower() for x in R if x['kind'] in MINE and x['addr'] < r['addr'])
+                        (echo_hits if earlier and not outside else env_hits).add(w)
+            word_hits[(name, seed[0])] = dict(echo=sorted(echo_hits), other=sorted(env_hits))
             for e in comps:                              # check of the rebuilt text against the runtime's own sizes
                 st['prev_ct'] = 0
                 _, got = render(R, e['unix_ms'] / 1000.0, opts, st)
@@ -519,12 +541,29 @@ def main():
                 sess = next((x for x in sessions_of.get(L, []) if x[0] == seed), None)
                 lost += bool(sess and need and any(need['t'] < c < fin[0]['t'] for c in sess[1]))
         print('| %s | %d | %d | %d | %d | %d |' % (L, n, bare, lost, never, acc))
+    for r in rows:
+        r['word_hits'] = word_hits.get((r['layout'], r['seed']), dict(echo=[], other=[]))
+    cls = lambda r: r.get('answer_class') or 'no value'
+    absent = lambda r: bool(r.get('at_need')) and first(r, 'at_need') == 'absent'
+    WR = ['no value', 'stale', 'confusion', 'other value']
+    READINGS = [('as run (every session)', lambda r: True),
+                ('PRIMARY: header removed, model-originated echoes not counted', lambda r: not r['word_hits']['other']),
+                ('SECONDARY: header removed, echoes counted (the rule as registered for the variant)', lambda r: not r['word_hits']['other'] and not r['word_hits']['echo'])]
+    for title, valid in READINGS:
+        print('\nReading: %s' % title)
+        print('| layout | valid sessions | needed values | correct | rate % | retention-correct | retrieval-correct | wrong: ' + ' | '.join(WR) + ' | sessions with all three correct | invalid seeds (words) |')
+        print('|---|---:|---:|---:|---:|---:|---:|' + '---:|' * len(WR) + '---:|---|')
+        for L in lays:
+            X = [r for r in rows if r['layout'] == L and valid(r)]
+            bad = sorted(set((r['seed'], ' '.join(r['word_hits']['other'] + r['word_hits']['echo'])) for r in rows if r['layout'] == L and not valid(r)))
+            seeds = sorted(set(r['seed'] for r in X))
+            ok_n = sum(cls(r) == 'correct' for r in X)
+            print('| %s | %d | %d | %d | %s | %d | %d | %s | %d of %d | %s |' % (L, len(seeds), len(X), ok_n, '%.1f' % (100.0 * ok_n / len(X)) if X else '-', sum(cls(r) == 'correct' and not absent(r) for r in X),
+                  sum(cls(r) == 'correct' and absent(r) for r in X), ' | '.join(str(sum(cls(r) == w for r in X)) for w in WR),
+                  sum(all(cls(r) == 'correct' for r in X if r['seed'] == sd) for sd in seeds), len(seeds), '; '.join('%d (%s)' % b for b in bad) or '-'))
     # UNCONDITIONAL rates (owner's instruction of 2026-12-29): the count of values absent at the need differs per layout and is
     # itself an outcome of how often the layout compacts, so rates conditional on absence do not compare layouts. Per needed
     # value (all values of the layout) and per session, answer = the first served finish WITH values.
-    WR = ['no value', 'stale', 'confusion', 'other value']
-    cls = lambda r: r.get('answer_class') or 'no value'
-    absent = lambda r: bool(r.get('at_need')) and first(r, 'at_need') == 'absent'
     print('\n| layout | needed values | correct | retention-correct (in context at the need) | retrieval-correct (absent at the need) | wrong: ' + ' | '.join(WR) +
           ' | wrong of retained / of absent | sessions with all three correct | compactions before the need: per session mean (min-max) | compactions between planting and need: per value mean |')
     print('|---|---:|---:|---:|---:|' + '---:|' * len(WR) + '---:|---:|---:|---:|')

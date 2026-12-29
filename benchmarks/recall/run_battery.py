@@ -169,6 +169,9 @@ def main():
     ap.add_argument('--session-seed', type=int, default=20261231)
     ap.add_argument('--tag', default='rb')
     ap.add_argument('--variant', default='main', choices=('main', 'retrieval'))
+    ap.add_argument('--pin-fetched', type=int, default=0, help='runtime option pin_fetched (tokens of newest fetch results kept across compactions)')
+    ap.add_argument('--fetch-note', type=int, default=0, help='runtime option fetch_note (characters of the excerpt in the line written after a fetch)')
+    ap.add_argument('--pin-format', action='store_true', help='runtime option pin_match: the lab output that states the last step stays in the context')
     ap.add_argument('--stall-turns', type=int, default=0, help='> max turns: never a stall, but the runtime writes its activity log (pilot defect of 2026-12-29)')
     a = ap.parse_args()
     tmp = tempfile.mkdtemp(prefix='lab_', dir=os.environ.get('SERVE_TEST_TMP') or None)
@@ -197,6 +200,12 @@ def main():
         if a.layout != 'present':
             opts['digest_layout'] = a.layout
             opts['wm_budget'] = a.wm
+        if a.pin_fetched:
+            opts['pin_fetched'] = a.pin_fetched
+        if a.fetch_note:
+            opts['fetch_note'] = a.fetch_note
+        if a.pin_format:
+            opts['pin_match'] = ['Last step: ./lab finish']
         try:
             res, _ = run_session(a.url, INSTRUCTION, execute, deadline_s=a.deadline, **opts)
         except Exception as e:                                                        # a failed session stays on record

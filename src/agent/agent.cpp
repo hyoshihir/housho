@@ -2741,14 +2741,38 @@ void Agent::compact(const std::string & task, const std::string & notice) {
             body += "\n#" + std::to_string(requests_[i]) + ": " + first + " ...";
         }
     }
+    const size_t pin_from = body.size();                        // (event log only: characters the runtime keeps by itself)
+    size_t auto_chars = 0;
     if (!notes_.empty()) body += "\n\n# Your notes\n" + notes_;
-    if (!pins_.empty()) {
+    if (!fetch_notes_.empty()) {                                 // fetch_note: lines the runtime wrote after memory fetches
+        const size_t b0 = body.size();
+        body += notes_.empty() ? "\n\n# Your notes" : "";
+        body += "\nFetched from memory since (kept by the runtime):";
+        for (const auto & l : fetch_notes_) body += "\n" + l;
+        auto_chars += body.size() - b0;
+    }
+    std::vector<std::string> kept;                               // pin_fetched: newest fetch results within the bound, shown oldest first
+    if (cfg_.pin_fetched > 0) {
+        long left = (long) cfg_.pin_fetched * 3;
+        for (auto it = fetched_.rbegin(); it != fetched_.rend() && left >= 300; ++it) {
+            Segment s;
+            if (pins_.count(*it) || !rt_.mem().read(*it, &s)) continue;
+            kept.push_back(describe(s, (size_t) std::min<long>(2400, left)));
+            left -= (long) kept.back().size();
+        }
+    }
+    if (!pins_.empty() || !match_pins_.empty() || !kept.empty()) {
         body += "\n\n# Pinned memory";
         for (Addr a : pins_) {
             Segment s;
             if (rt_.mem().read(a, &s)) body += "\n" + describe(s, 1500);
         }
+        const size_t b0 = body.size();
+        for (const auto & mp : match_pins_) body += "\n#" + std::to_string(mp.first) + " (kept by the runtime)\n" + mp.second;
+        for (auto it = kept.rbegin(); it != kept.rend(); ++it) body += "\n(fetched from memory, kept by the runtime) " + *it;
+        auto_chars += body.size() - b0;
     }
+    (void) pin_from;
     if (!cfg_.own_files.empty() || !locks_.empty()) {
         body += "\n\n# Files you may write\n" + join_str(cfg_.own_files);
         for (const auto & l : locks_) body += " " + l + " (locked by you)";
@@ -2849,7 +2873,7 @@ void Agent::compact(const std::string & task, const std::string & notice) {
                // parts of the rebuilt prompt (logging only): tokens of the system prompt, of the declared stable part and of
                // what follows it; characters of the stable text, of the runtime state, of working memory + pages, of the digest
                ",\"n_sys\":" + std::to_string(n_sys) + ",\"n_stable\":" + std::to_string(n_stable) + ",\"n_volatile\":" + std::to_string((int) rest.size() - n_stable) +
-               ",\"stable_chars\":" + std::to_string(stable.size()) + ",\"state_chars\":" + std::to_string(state_chars) +
+               ",\"stable_chars\":" + std::to_string(stable.size()) + ",\"state_chars\":" + std::to_string(state_chars) + ",\"auto_pin_chars\":" + std::to_string(auto_chars) +
                ",\"notice_chars\":" + std::to_string(notice.size()) + ",\"memory_chars\":" + std::to_string(wm_chars - state_chars) +
                ",\"digest_chars\":" + std::to_string(body.size() - wm_chars) + ",\"log_restarted\":" + (log_restarted ? "true" : "false") +
                (cfg_.digest_layout.empty() ? std::string() : ",\"layout\":\"" + cfg_.digest_layout + "\",\"stream_chars\":" + std::to_string(dstream_.size()) +
@@ -3667,6 +3691,30 @@ void Agent::run(const std::string & first_task, CtxId fork_from) {
             const Kind kind = failed ? Kind::Error : is_mem ? Kind::MemView : is_write ? Kind::FileChange : is_test ? Kind::TestResult : Kind::ToolResult;
             const Addr a_res = mem.write(kind, id_, cfg_.task, a_call, c.name == "write_file" && !failed ? "wrote " + arg(c.args, "path") + "\n" + arg(c.args, "content") : out);
             turns_.push_back(a_res);
+            if (is_mem && !failed && (cfg_.pin_fetched > 0 || cfg_.fetch_note > 0) &&
+                (c.name == "mem_read" || c.name == "mem_search" || c.name == "mem_prev" || c.name == "mem_next" || c.name == "mem_trace")) {
+                if (cfg_.pin_fetched > 0) {
+                    fetched_.push_back(a_res);
+                    if (fetched_.size() > 32) fetched_.pop_front();
+                }
+                if (cfg_.fetch_note > 0) {
+                    std::string ex = out.substr(0, (size_t) cfg_.fetch_note), what;
+                    for (char & ch : ex) if (ch == '\n') ch = ' ';
+                    for (const auto & kv : c.args) what += (what.empty() ? "" : ", ") + kv.first + " " + kv.second.substr(0, 60);
+                    fetch_notes_.push_back("- " + c.name + "(" + what + ") -> #" + std::to_string(a_res) + ": " + ex + (out.size() > ex.size() ? " ..." : ""));
+                    if (fetch_notes_.size() > 8) fetch_notes_.pop_front();
+                }
+            }
+            if (!cfg_.pin_match.empty() && !failed && !is_mem) {
+                for (size_t mi = 0; mi < cfg_.pin_match.size(); ++mi) {
+                    size_t at = cfg_.pin_match[mi].empty() || match_done_.count(mi) ? std::string::npos : out.find(cfg_.pin_match[mi]);
+                    if (at == std::string::npos) continue;
+                    const size_t ls = out.rfind('\n', at);
+                    const size_t from = ls == std::string::npos ? 0 : ls + 1;
+                    match_pins_.push_back({a_res, out.substr(from, 400)});
+                    match_done_.insert(mi);
+                }
+            }
             if (is_write && !failed) {
                 const std::string rel = rt_.relative(rt_.resolve(arg(c.args, "path")));
                 if (c.name == "write_file") {

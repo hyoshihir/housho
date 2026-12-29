@@ -581,3 +581,102 @@ of them; C (3) is 6 below B and 12 or more below the others. In the registered a
 denominators differ (rates: A 83 %, B 50 %, C 17 %, D 1,024 80 %, D 2,048 100 %) and the same order holds. The
 ceiling composition: D 2,048 has no wrong value of any class; A and D 1,024 each lost one whole session.
 What this does NOT show: a difference between D 2,048 and A; any effect on real tasks.
+
+### 12.1 Rulings and corrections after the result (coordinator, 2026-12-30)
+
+* **Contamination reading:** the adjudicated reading stands AS REGISTERED: the three sessions with `decoy` in a
+  memory-tool result are invalid in it (A 15/18, B 6/12, C 3/18, D 1,024 12/15, D 2,048 18/18); the as-run table
+  is given beside it. POST HOC, not used for any verdict: the word originated in the model's own turn and was
+  quoted back by `mem_search`; no environment or scoring-side text contains it. Statements that differ between the
+  readings are "depends on the reading" (here: none of the separations of section 12 differs).
+* **Scoring correction (accepted):** the answer is uniformly the first finish the environment SERVED with values.
+  An earlier draft took the first finish in the model's text in one table; the correction changed one value
+  (B seed 13 threshold: correct; B 9 of 18, not 8) and nothing in the first pilot (0 of 108 values).
+* **Why B (9) is below A (15) here - description from the records, not a verdict:** B's three failed sessions
+  (seeds 11, 12, 14) ran to the 90-turn limit without ever calling a finish after fetching; they had 12 / 8 / 10
+  compactions against 2-4 in B's successful sessions, and 7-10 compactions between the first fetch and the end.
+  Just after the first compaction following a fetch the value was still in the context for 3 of 17 values in B
+  against 10 of 17 in A: in the append layout the newest steps join the stream that restarts from its newer half,
+  and with fetch results of 1,000-2,000 characters the stream turns over quickly. B spent 534 memory-tool calls
+  and about 252,000 fetched tokens (28,000 per correct value; A 8,700). The lab is fetch-heavy by construction;
+  the real-agent pairs that favoured append on re-prefill made few memory calls. No conclusion for real tasks.
+
+## 13. Intervention: retention of fetched results and of the finish format (owner, 2026-12-29/30; REGISTERED BEFORE QUEUING)
+
+**Hypothesis to separate.** The remedy for C is not a larger working memory but that (i) fetched results and/or
+(ii) the finish format survive a compaction. In the first pilot the format had left the context in all 8
+sessions whose first finish carried no values, so format alone may suffice: the two are tested as a 2x2.
+
+### 13.1 Mechanism (existing state block reused; default off; no model call)
+
+Checked first: the runtime already has `# Your notes` (model-written, `set_notes` replaces the whole text),
+`# Pinned memory` (model-chosen `mem_pin`, shown at every compaction) and the stable prefix (request always
+whole). Nothing new is named: both pins write into the existing `# Pinned memory` block of the state.
+
+* **Value pin** - session option `pin_fetched` N (tokens, 0 = off): the newest results of `mem_read` /
+  `mem_search` / `mem_prev` / `mem_next` / `mem_trace` are shown at every compaction, newest first until N tokens
+  (3 characters per token; at most 2,400 characters per result). Bounded, charged to the state (in layout hybrid
+  it comes out of `wm_budget`). The run uses N = 2,048.
+* **Format pin** - session option `pin_match` [texts declared by the harness]: the first tool result holding a
+  declared text is kept from then on (the lines from the match, at most 400 characters). The lab harness declares
+  `Last step: ./lab finish`; nothing is shown before the environment itself has said it.
+* The two are independent switches. Not chosen for the value pin: the forced note after a fetch (`fetch_note`,
+  a runtime-written line with the call, the #address and a 240-character excerpt). It is cheaper (scripted run:
+  +329 context tokens against +1,231) but the excerpt is the head of the result: it held 0 of 3 values in the
+  scripted run and would have held the value in 12 of the 90 first fetches of the first pilot (31 of 90 at 700
+  characters; the whole result cut at 1,500 characters 66 of 90). The option stays in the code, default off.
+* **Real-agent mode (from code; a recorded run is still to be read):** the request stands whole in
+  `# Current request` of the stable part at every compaction, so an answer format given in the task instruction
+  cannot be lost. A format or instruction that arrives in a TOOL OUTPUT (a README, a usage text) is kept only as
+  long as the step is among the newest steps shown, and is lost afterwards unless the model notes or pins it.
+
+### 13.2 CPU check (`tests/recall_pin_mock.py`, scripted server, 2026-12-30; ALL PASS, 24 checks)
+
+Scripted agent: fetches the three planted records at the need, writes long turns until a compaction, finishes.
+In the context right after that compaction, layout external:
+
+| arm | values in context (of 3) | finish format in context | runtime-kept characters | context tokens after the compaction |
+|---|---:|---|---:|---:|
+| off | 0 | no | 0 | 3,031 |
+| value pin | 3 | no | 3,188 | 4,262 |
+| format pin | 0 | yes | 256 | 3,101 |
+| both | 3 | yes | 3,444 | 4,327 |
+| forced note (not chosen) | 0 | no | 885 | 3,360 |
+
+Each pin alone does only what it says. The rebuilt context has the logged sizes, the runtime-kept characters
+included, at every compaction of every arm; append (the B arm) and hybrid without options keep nothing.
+CPU scripted-engine rows, not GPU measurements; no model behaviour is measured.
+
+### 13.3 Run and reading (fixed in advance)
+
+Five slots, one frozen binary (`bin_serve22`) for all: `3zzn1` C, `3zzn2` C + value pin, `3zzn3` C + format pin,
+`3zzn4` C + both, `3zzn5` B (reference). Retrieval variant, six sessions + two decoys per arm, budget 12,000,
+`stall_turns` 1,000, official sampling, session seed 20261231, as section 10. About 15-20 minutes per slot
+(stated limit 30), about 1.5 GPU-hours in all. Not compared with `3zzl1`-`3zzl5` (other binary).
+
+**Unit:** unconditional per-value correct of 18 per arm (answer = first served finish with values).
+*(Passage corrected on the owner's instruction before the run: thresholds are defined in COUNTS.)*
+The count is authoritative; the percentage is its conversion at a denominator of 18 (one value = 5.6 pp).
+
+* **RECOVERED:** the arm's count exceeds plain C's by at least **4 values (= 22.2 pp)** AND is within
+  **3 values (= 16.7 pp)** of the B reference of this run. **PARTIAL:** the gain holds, the distance does not.
+  **NOT RECOVERED:** gain below 4 values (= 22.2 pp).
+* **Attribution:** value-pin effect = (C+value - C) and (C+both - C+format); format-pin effect = (C+format - C)
+  and (C+both - C+value). An effect is stated only if BOTH its contrasts are at least **4 values (= 22.2 pp)**;
+  otherwise "not separated" (3 values (= 16.7 pp) or fewer is never a difference).
+* If plain C is itself within 3 values (= 16.7 pp) of B: "uninformative for recovery", with the class composition.
+* If an arm's valid denominator is not 18 (invalid sessions), the comparison is made on rates with the same
+  thresholds in points (22.2 / 16.7) and the case is flagged.
+* Six sessions per arm cannot show effects below 4 values. Verdicts only by these thresholds.
+* Beside: conditional figures, per-session figures (all three correct, of 6), outcome classes, survival counts,
+  and the cost of each pin (runtime-kept tokens, rows evaluated again, context tokens per generated token).
+
+**Contamination readings (fixed now, so that a model-originated echo is not decided afterwards).**
+PRIMARY reading for every verdict of this section: search header removed by its exact pattern, and a word hit in
+a memory-tool result is NOT counted when it is a *model-originated echo*, defined mechanically
+(`scripts/recall_pilot_carrier.py`): no record of the session other than the model's own (assistant, call, plan,
+decision, note) and memory-tool results holds the word, and a record of the model's own written earlier than the
+hit does. Any other hit invalidates the session. SECONDARY reading, given beside: echoes counted (the rule as it
+was registered for the variant). Strict reading (text as it is): reported as counts. A verdict that differs
+between PRIMARY and SECONDARY is reported as "depends on the reading". Applied to `3zzl1`-`3zzl5` for
+illustration only (their registered reading stays the one of 12.1): PRIMARY equals the as-run table.

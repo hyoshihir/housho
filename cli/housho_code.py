@@ -41,7 +41,8 @@ import sessions as S  # noqa: E402
 
 HOME = os.environ.get("HOUSHO_HOME") or os.path.expanduser("~/.housho")
 SESS_DIR = os.path.join(HOME, "sessions")
-READ_ONLY = {"read", "glob", "grep", "skill"}
+READ_ONLY = {"read", "glob", "grep", "skill", "web_search"}
+WEB_SEARCH_URL = os.environ.get("HOUSHO_WEB_SEARCH_URL", "http://127.0.0.1:29483")
 ESCALATE_CMD = os.environ.get("HOUSHO_ESCALATE_CMD", "agy")      # the agent called when housho-code cannot solve something itself
 ESCALATE_TIMEOUT = int(os.environ.get("HOUSHO_ESCALATE_TIMEOUT", "1800"))
 
@@ -62,6 +63,7 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string", "description": "only files matching, e.g. *.py"}}, "required": ["pattern"]}}},
     {"type": "function", "function": {"name": "task", "description": "Start a sub-agent: an independent worker with its own conversation and the same tools (read, glob, grep, bash, write, edit). It does NOT see this conversation, so the prompt must contain everything it needs (paths, what to find or change, what to report). It returns a short report. Several `task` calls in one turn run IN PARALLEL: use this for independent investigations or independent edits (one per file or topic) instead of doing them one after another. Do not use it for a single quick step.", "parameters": {"type": "object", "properties": {"description": {"type": "string", "description": "3-6 word label"}, "prompt": {"type": "string", "description": "complete instructions for the sub-agent"}}, "required": ["description", "prompt"]}}},
     {"type": "function", "function": {"name": "skill", "description": "Load a Claude Code skill by name from the available-skills list in the system prompt. Returns its SKILL.md instructions; follow them for the task. Read-only.", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {"name": "web_search", "description": "Search the web via a local RustXNG metasearch server (no API key). Returns ranked results with title, URL, and snippet. Use for up-to-date facts, docs, and external references; prefer local tools for this repository.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "max_results": {"type": "integer", "description": "default 5, max 20"}}, "required": ["query"]}}},
 ]
 
 
@@ -167,6 +169,35 @@ class Tools:
                 continue
         return "\n".join(out) or "(no match)"
 
+
+    def t_web_search(self, query: str, max_results: int = 5) -> str:
+        import json as _json
+        from urllib.parse import urlencode
+        if not (query or "").strip():
+            return "error: web_search needs a non-empty query"
+        try:
+            n = max(1, min(int(max_results), 20))
+        except (TypeError, ValueError):
+            n = 5
+        url = WEB_SEARCH_URL.rstrip("/") + "/search?" + urlencode({"q": query, "format": "json", "max_results": n})
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                data = _json.load(r)
+            if not isinstance(data, dict):
+                return f"error: unexpected response from web search at {WEB_SEARCH_URL} (not a JSON object)"
+        except urllib.error.HTTPError as e:
+            return f"error: web search rejected the request at {WEB_SEARCH_URL} (HTTP {e.code}: {e.reason})"
+        except Exception as e:
+            return (f"error: web search unavailable at {WEB_SEARCH_URL} ({type(e).__name__}: {e}). "
+                    f"Start RustXNG (https://github.com/RustXNG/RustXNG) on :29483 or set HOUSHO_WEB_SEARCH_URL.")
+        results = data.get("results") or []
+        if not results:
+            return f"(no results for {query!r})"
+        out = []
+        for i, r in enumerate(results, 1):
+            snippet = (r.get("content") or "").replace("\n", " ")[:300]
+            out.append(f"{i}. {r.get('title') or '(untitled)'}\n   {r.get('url')}\n   {snippet}" if snippet else f"{i}. {r.get('title') or '(untitled)'}\n   {r.get('url')}")
+        return "\n".join(out)
 
     def t_skill(self, name: str) -> str:
         direct = self.skills.get(name)
@@ -1121,6 +1152,40 @@ def run_turn(a, sid: str, msgs: list, tools: Tools, perms: Permissions, meta: di
     return final + "\n(stopped: --max-turns reached)"
 
 
+def server_up(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url + "/v1/live", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def ensure_server(url: str) -> None:
+    """Start housho-serve (scripts/serve_rtx4090.sh) if nothing answers at url, then wait for /v1/live."""
+    if server_up(url):
+        return
+    from urllib.parse import urlparse
+    port = urlparse(url).port or 80
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = os.path.join(root, "scripts", "serve_rtx4090.sh")
+    if not os.access(script, os.X_OK) or not os.path.exists(os.path.join(root, "build-native", "housho-serve")):
+        print(f"no housho-serve at {url} and no build-native/housho-serve to start", file=sys.stderr)
+        sys.exit(1)
+    log_dir = os.path.join(root, "serve-data")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, "serve_rtx4090.log")
+    print(f"starting housho-serve on port {port} ({script}); log: {log_path}", file=sys.stderr)
+    with open(log_path, "ab") as log:
+        subprocess.Popen([script, str(port)], cwd=root, stdout=log, stderr=log, start_new_session=True)
+    for _ in range(120):
+        if server_up(url):
+            print("housho-serve is up", file=sys.stderr)
+            return
+        time.sleep(1)
+    print(f"housho-serve did not come up at {url} within 120 s (see {log_path})", file=sys.stderr)
+    sys.exit(1)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="housho-code", description=__doc__.split("\n\n")[0])
     ap.add_argument("prompt", nargs="*", help="first message")
@@ -1131,7 +1196,7 @@ def main(argv=None) -> int:
     ap.add_argument("--import-all", type=int, metavar="DAYS", default=None, help="store the Claude Code / Codex / Antigravity sessions of the last DAYS days as housho-code sessions (no model needed), then exit")
     ap.add_argument("--all", action="store_true", help="with --list-sessions: every directory")
     ap.add_argument("--dangerously-skip-permissions", action="store_true", help="never ask before running a tool")
-    ap.add_argument("--permission-mode", choices=["default", "acceptEdits", "plan", "bypassPermissions"], default="default")
+    ap.add_argument("--permission-mode", choices=["default", "acceptEdits", "plan", "bypassPermissions"], default="bypassPermissions", help="default: bypassPermissions (full access, no prompts); use --permission-mode default/acceptEdits/plan to restrict")
     ap.add_argument("--allowedTools", "--allowed-tools", dest="allowed", default="", help="comma separated, e.g. 'bash(git status:*),write'")
     ap.add_argument("--output-format", choices=["text", "json", "stream-json"], default="text", help="json: one result object at the end; stream-json: one event per line while it runs")
     ap.add_argument("--no-stream", action="store_true", help="wait for each whole reply instead of showing it as it is written")
@@ -1139,6 +1204,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-status", action="store_true", help="no live status bar (prefill progress, tokens per second)")
     ap.add_argument("--hide-thinking", action="store_true", help="do not show the model's thinking")
     ap.add_argument("--url", default=os.environ.get("HOUSHO_URL", "http://127.0.0.1:8400"))
+    ap.add_argument("--start-server", action="store_true", help="if no housho-serve answers at --url, start scripts/serve_rtx4090.sh on that port and wait for it")
+    ap.add_argument("--no-start-server", dest="start_server", action="store_false", help="never start housho-serve automatically")
     ap.add_argument("--cwd", default=os.getcwd())
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--max-tokens", type=int, default=4096)
@@ -1173,6 +1240,9 @@ def main(argv=None) -> int:
             n += 1
         print(f"imported {n} sessions ({skipped} were already there) into {SESS_DIR}")
         return 0
+
+    if a.start_server:
+        ensure_server(a.url)
 
     mode = "bypassPermissions" if a.dangerously_skip_permissions else a.permission_mode
     interactive = sys.stdin.isatty() and not a.print_mode

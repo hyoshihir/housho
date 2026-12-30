@@ -8,6 +8,11 @@ cd "$(dirname "$0")/.."
 PORT="${1:-${PORT:-20561}}"
 export HOUSHO_MUSE_TC_BIG="${HOUSHO_MUSE_TC_BIG:-0}"
 export HOUSHO_NATIVE_KV_GIB="${HOUSHO_NATIVE_KV_GIB:-3}"
+# KV tiers below the GPU pool: pinned host RAM, then a disk file (disk tier needs the host tier).
+# The disk file is unlinked on open, so it lives only while the server runs; the GiB values are hard caps.
+export HOUSHO_KV_HOST_GIB="${HOUSHO_KV_HOST_GIB:-8}"
+export HOUSHO_KV_DISK_GIB="${HOUSHO_KV_DISK_GIB:-16}"
+export HOUSHO_KV_DISK_PATH="${HOUSHO_KV_DISK_PATH:-$PWD/serve-data/kv-disk.pages}"
 export HOUSHO_NATIVE_BATCH="${HOUSHO_NATIVE_BATCH:-256}"
 # The admission check asks the sliding-window pool for a whole prompt + its generation, although the ring keeps only
 # the window. The automatic split gives 4 x 33 + 8 = 140 pages (~8.9k tokens); 520 pages (~1.3 GB) admit one full

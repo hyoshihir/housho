@@ -15,7 +15,17 @@ DRAFT=${DRAFT:-$G/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf}
 DATA_DIR=${DATA_DIR:-serve-data}
 mkdir -p "$DATA_DIR/kvcache"
 disk=(); [ "${CACHE_DISK:-1}" = 1 ] && disk=(--cache-disk "$DATA_DIR/kvcache" --cache-disk-max-size "${CACHE_DISK_MIB:-32768}")
+vision=()
+# Keep the projector in system RAM to leave the 24 GiB GPU for generation.
+projector=${MMPROJ-"$G/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"}
+if [[ -f "$projector" ]]; then
+  vision=(--mmproj "$projector" --no-mmproj-offload)
+elif [[ -n "${MMPROJ:-}" ]]; then
+  echo "Projector not found: $projector" >&2
+  exit 1
+fi
 "$LLAMA_BIN/llama-server" -m "$MODEL" -ngl 99 -fa on --jinja \
+  "${vision[@]}" \
   -c "${CTX:-65536}" -np "${SLOTS:-4}" --kv-unified --swa-full \
   --spec-type draft-dflash -md "$DRAFT" -ngld 99 --spec-draft-n-max "${NMAX:-6}" \
   --cache-ram "${CACHE_RAM:-16384}" "${disk[@]}" \

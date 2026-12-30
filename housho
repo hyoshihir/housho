@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# housho: start housho-serve if needed, then run housho-code (full access by default).
+# Usage: housho "fix the failing test" | housho -p "..." | housho -c | housho --help
+# Server port: HOUSHO_PORT (default 20561, the port scripts/serve_rtx4090.sh uses). Pass --url ... to override; --no-start-server to skip auto-start.
+set -e
+ROOT="$(dirname "$(readlink -f "$0")")"
+PORT="${HOUSHO_PORT:-20561}"
+extra=()
+has_url=0
+no_start=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --url) has_url=1; extra+=("$1" "$2"); shift 2;;
+    --url=*) has_url=1; extra+=("$1"); shift;;
+    --no-start-server) no_start=1; shift;;
+    *) extra+=("$1"); shift;;
+  esac
+done
+if [[ $has_url -eq 0 ]]; then
+  extra=(--url "http://127.0.0.1:$PORT" "${extra[@]}")
+fi
+if [[ $no_start -eq 0 ]]; then
+  extra+=(--start-server)
+fi
+exec python3 "$ROOT/cli/housho_code.py" "${extra[@]}"

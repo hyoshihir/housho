@@ -37,25 +37,6 @@ a one-line note and the picture follows as the next user turn (an OpenAI `image_
 images, they are turned into notes and the request is sent again. Other binary files are refused instead of being read as text,
 and every tool result is capped (30,000 chars) so that one call cannot overflow the context.
 
-## Using Pi as the terminal frontend
-
-From the repository root, with the Pi coding agent on PATH (tested with 0.85.1):
-
-```sh
-./housho --frontend pi                              # managed ComfyUI Wrapper, qwen3.8
-./housho --frontend pi --url http://127.0.0.1:20561 # an already running HOUSHO API
-./housho --frontend pi --url http://127.0.0.1:20561 -c
-```
-
-Pi mode uses the current working directory, Pi tools and Pi session files. It connects to the
-selected endpoint without starting a GPU runtime. For a HOUSHO endpoint, the bundled extension
-sends Pi's current session ID on every request, including tool results and resumed conversations.
-The managed Wrapper accepts standard chat completions and releases the GPU after each request.
-Pi's `-c` resumes a Pi conversation. Use `housho-code -r` for importing other agents' histories.
-
-The repository's `.pi/settings.json` gives queued requests 1900 seconds and disables automatic
-retry. When launching from a different project, apply those retry settings there as well.
-
 ## Taking over sessions of other agents
 
 | Agent | Where it is read from | Notes |

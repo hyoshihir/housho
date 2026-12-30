@@ -1475,28 +1475,59 @@ def server_up(url: str) -> bool:
 
 
 def ensure_server(url: str) -> None:
-    """Start housho-serve (scripts/serve_rtx4090.sh) if nothing answers at url, then wait for /v1/live."""
+    """Start a server if nothing answers at url, then wait for /v1/live.
+
+    Prefer the lane-backed llama.cpp server (scripts/serve_llamacpp_rtx4090.sh
+    with LANE=1), which takes the GPU only through a HoushoGpuLease in
+    ComfyUI's queue. Fall back to the native housho-serve
+    (scripts/serve_rtx4090.sh) only when the llama.cpp build is absent.
+    """
     if server_up(url):
         return
     from urllib.parse import urlparse
     port = urlparse(url).port or 80
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    script = os.path.join(root, "scripts", "serve_rtx4090.sh")
-    if not os.access(script, os.X_OK) or not os.path.exists(os.path.join(root, "build-native", "housho-serve")):
-        print(f"no housho-serve at {url} and no build-native/housho-serve to start", file=sys.stderr)
-        sys.exit(1)
-    log_dir = os.path.join(root, "serve-data")
-    os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, "serve_rtx4090.log")
-    print(f"starting housho-serve on port {port} ({script}); log: {log_path}", file=sys.stderr)
+    llama_bin = os.path.join(os.environ.get("HOME", ""), "workspace", "llama.cpp", "build", "bin", "llama-server")
+    gguf = os.path.join(os.environ.get("HOME", ""), "models", "muse", "gguf")
+    llama_script = os.path.join(root, "scripts", "serve_llamacpp_rtx4090.sh")
+    env = dict(os.environ)
+    if os.access(llama_script, os.X_OK) and os.path.exists(llama_bin):
+        # The script's default (uncensored) model may not be downloaded yet;
+        # fall back to the original UD-IQ4_XS, which the running server uses.
+        default_model = os.path.join(gguf, "Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-IQ4_XS.gguf")
+        if "MODEL" not in env and not os.path.exists(default_model):
+            env["MODEL"] = os.path.join(gguf, "Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf")
+        if not os.path.exists(env.get("MODEL", default_model)):
+            print(f"no llama.cpp model at {env.get('MODEL', default_model)}; falling back to housho-serve", file=sys.stderr)
+            use_lane = False
+        else:
+            env["LANE"] = "1"  # never take the GPU without a HoushoGpuLease
+            if port == 20561 and "WEB_PORT" not in env:
+                env["WEB_PORT"] = "20560"
+            script, name = llama_script, "housho-gate (llama.cpp + GPU lane)"
+            log_path = os.path.join(root, "serve-data", "serve-lane.log")
+            timeout = 300  # lane cold start is ~85 s, warm ~25 s
+            use_lane = True
+    else:
+        use_lane = False
+    if not use_lane:
+        script = os.path.join(root, "scripts", "serve_rtx4090.sh")
+        name = "housho-serve"
+        if not os.access(script, os.X_OK) or not os.path.exists(os.path.join(root, "build-native", "housho-serve")):
+            print(f"no server at {url} and nothing to start (no llama.cpp build, no build-native/housho-serve)", file=sys.stderr)
+            sys.exit(1)
+        log_path = os.path.join(root, "serve-data", "serve_rtx4090.log")
+        timeout = 120
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    print(f"starting {name} on port {port} ({script}); log: {log_path}", file=sys.stderr)
     with open(log_path, "ab") as log:
-        subprocess.Popen([script, str(port)], cwd=root, stdout=log, stderr=log, start_new_session=True)
-    for _ in range(120):
+        subprocess.Popen([script, str(port)], cwd=root, stdout=log, stderr=log, start_new_session=True, env=env)
+    for _ in range(timeout):
         if server_up(url):
-            print("housho-serve is up", file=sys.stderr)
+            print(f"{name} is up", file=sys.stderr)
             return
         time.sleep(1)
-    print(f"housho-serve did not come up at {url} within 120 s (see {log_path})", file=sys.stderr)
+    print(f"{name} did not come up at {url} within {timeout} s (see {log_path})", file=sys.stderr)
     sys.exit(1)
 
 
@@ -1518,8 +1549,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-status", action="store_true", help="no live status bar (prefill progress, tokens per second)")
     ap.add_argument("--hide-thinking", action="store_true", help="do not show the model's thinking")
     ap.add_argument("--url", default=os.environ.get("HOUSHO_URL", "http://127.0.0.1:8400"))
-    ap.add_argument("--start-server", action="store_true", help="if no housho-serve answers at --url, start scripts/serve_rtx4090.sh on that port and wait for it")
-    ap.add_argument("--no-start-server", dest="start_server", action="store_false", help="never start housho-serve automatically")
+    ap.add_argument("--start-server", action="store_true", help="if nothing answers at --url, start the lane-backed llama.cpp server (scripts/serve_llamacpp_rtx4090.sh, LANE=1) on that port, falling back to scripts/serve_rtx4090.sh, and wait for it")
+    ap.add_argument("--no-start-server", dest="start_server", action="store_false", help="never start a server automatically")
     ap.add_argument("--cwd", default=os.getcwd())
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--max-tokens", type=int, default=4096)

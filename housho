@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # housho: start housho-serve if needed, then run housho-code (full access by default).
 # Usage: housho "fix the failing test" | housho -p "..." | housho -c | housho --help
-# Server port: HOUSHO_PORT (default 20561, the port scripts/serve_rtx4090.sh uses). Pass --url ... to override; --no-start-server to skip auto-start.
+# Server port: HOUSHO_PORT (default 20561, the port scripts/serve_llamacpp_rtx4090.sh uses). Pass --url ... to override; --no-start-server to skip auto-start.
 set -e
 ROOT="$(dirname "$(readlink -f "$0")")"
 PORT="${HOUSHO_PORT:-20561}"

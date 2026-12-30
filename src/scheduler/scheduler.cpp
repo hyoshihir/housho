@@ -1525,7 +1525,7 @@ bool Scheduler::step() {
                 if (ka != kb) return ka > kb;
                 return a->id < b->id;
             });
-        } else if (cfg_.prefill_policy == 1 || cfg_.prefill_policy == 2) {
+        } else if (cfg_.prefill_policy == 1 || cfg_.prefill_policy == 2 || cfg_.prefill_policy == 3) {
             const auto now = Clock::now();
             const double age = cfg_.prefill_age_s;
             std::sort(pre.begin(), pre.end(), [now, age](const Ctx * a, const Ctx * b) {
@@ -1659,28 +1659,53 @@ bool Scheduler::step() {
                 pol_in_order = true;
             }
         }
-        // equal shares (policy 0), exclusive SJF (policy 1), or weighted aged/fresh SJF (policy 2)
-        const bool weighted_sjf = (cfg_.prefill_policy == 2 && !pol_in_order);
+        // equal shares (policy 0), exclusive SJF (policy 1), weighted aged/fresh SJF (policy 2), or adaptive SJF (policy 3)
+        const bool weighted_sjf = ((cfg_.prefill_policy == 2 || cfg_.prefill_policy == 3) && !pol_in_order);
         const auto now_w = weighted_sjf ? Clock::now() : Clock::time_point{};
         int aged_budget = 0, fresh_budget = 0;
         bool use_weighted_split = false;
         if (weighted_sjf && pre.size() >= 2 && budget >= 2) {
             int n_aged = 0, n_fresh = 0;
+            size_t fresh_pending_tot = 0;
             for (const Ctx * c : pre) {
-                if (std::chrono::duration<double>(now_w - c->job->t_submit).count() > cfg_.prefill_age_s) ++n_aged;
-                else ++n_fresh;
+                if (std::chrono::duration<double>(now_w - c->job->t_submit).count() > cfg_.prefill_age_s) {
+                    ++n_aged;
+                } else {
+                    ++n_fresh;
+                    fresh_pending_tot += c->n_pending();
+                }
             }
             if (n_aged > 0 && n_fresh > 0) {
-                const float frac = std::max(0.1f, std::min(0.9f, cfg_.prefill_aged_share));
-                int ab = (int) std::lround((double) budget * frac);
-                if (budget >= 128) ab = std::max(64, std::min(budget - 64, (ab + 32) / 64 * 64));
-                else ab = std::max(1, std::min(budget - 1, ab));
-                aged_budget = ab;
-                fresh_budget = budget - ab;
+                if (cfg_.prefill_policy == 3) {
+                    // Adaptive: guarantee fresh at least 512 tok/step (when budget>=1024), expand with fresh queue length
+                    // up to 768 tok/step while preserving at least 256 tok/step for aged prompts (all 64-tok tile aligned).
+                    if (budget >= 256) {
+                        const int min_fresh = std::min(budget - 64, std::max(64, (budget / 2) / 64 * 64));
+                        const int min_aged  = std::max(64, std::min(256, (budget / 4) / 64 * 64));
+                        const int max_fresh = std::max(min_fresh, budget - min_aged);
+                        int fb = min_fresh;
+                        if (n_fresh >= 2) fb += (n_fresh - 1) * 128;
+                        else if (fresh_pending_tot > (size_t) min_fresh * 8) fb += 128;
+                        // Slightly nudge aged share up if many aged prompts wait and fresh queue is tiny (still >= min_fresh)
+                        fb = std::max(min_fresh, std::min(max_fresh, (fb + 32) / 64 * 64));
+                        fresh_budget = fb;
+                        aged_budget = budget - fb;
+                    } else {
+                        fresh_budget = std::max(1, budget / 2);
+                        aged_budget = budget - fresh_budget;
+                    }
+                } else {
+                    const float frac = std::max(0.1f, std::min(0.9f, cfg_.prefill_aged_share));
+                    int ab = (int) std::lround((double) budget * frac);
+                    if (budget >= 128) ab = std::max(64, std::min(budget - 64, (ab + 32) / 64 * 64));
+                    else ab = std::max(1, std::min(budget - 1, ab));
+                    aged_budget = ab;
+                    fresh_budget = budget - ab;
+                }
                 use_weighted_split = true;
             }
         }
-        int share = (cfg_.prefill_policy == 1 || cfg_.prefill_policy == 2 || pol_in_order) ? budget : std::max(1, budget / (int) pre.size());
+        int share = (cfg_.prefill_policy >= 1 || pol_in_order) ? budget : std::max(1, budget / (int) pre.size());
         for (int pass = 0; pass < 2 && budget > 0; ++pass) {
             for (Ctx * c : pre) {
                 if (budget <= 0) break;

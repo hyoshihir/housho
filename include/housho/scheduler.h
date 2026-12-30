@@ -124,6 +124,9 @@ struct SchedConfig {
     //   2: weighted shortest remaining first; behaves like policy 1 until a prompt exceeds prefill_age_s while
     //      fresh prompts are also waiting, then reserves prefill_aged_share (default 0.50, rounded to 64-tok tiles)
     //      for aged prompts and keeps the remaining share (0.50) for fresh short prompts so neither starves.
+    //   3: adaptive weighted SJF; when aged and fresh prompts coexist, guarantees fresh prompts at least
+    //      min(budget-64, 512) tokens/step and expands fresh share by +128 per extra queued fresh prompt
+    //      (up to 768 tokens/step when budget>=1024, leaving at least 256 tokens/step for aged prompts).
     int   prefill_policy = 0;
     float prefill_age_s  = 60;
     float prefill_aged_share = 0.50f;

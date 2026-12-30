@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Production telemetry monitor for housho-serve (:8400 / :8402) under HOUSHO_MUSE_ATTN=tc.
-Polls /v1/stats, /v1/live, and nvidia-smi, computes TTFT & queue-wait p50/p95/p99/max,
-global/local KV pool utilization, and live tool-call parse failure counters, and evaluates
-alert conditions with:
-  - Hysteresis on KV util (fire >=85% sustained N samples, clear <80%) and free VRAM (<2GiB / >=3GiB)
-  - Monotonic counter delta tracking with explicit server-restart handling (uptime_h drop or counter reset
-    never produces a negative delta; resets hysteresis state cleanly and tracks restart_count)
-  - Persistent alert fire counts + last_poll_epoch for independent freshness/liveness checking
-    (`--check-freshness --max-age-sec 900`, exits 3 if monitor stopped polling).
+Features:
+  - TTFT & queue-wait p50/p95/p99/max + >15s tail bucket breakdown
+  - Global/local KV pool utilization with hysteresis (fire >=85% x2 sustain, clear <80%)
+  - Monotonic counter delta tracking (mem_waits / evictions / kv_stalls) with restart reset
+    (uptime_h drop or counter reset never produces negative delta)
+  - POSIX atomic state file writes (temp + flush + fsync + os.replace + dir fsync)
+  - Explicit corrupt-JSON handling:
+      * poll mode quarantines corrupt file (*.corrupt.<ts>), fires STATE_FILE_CORRUPT alert, recovers cleanly
+      * --check-freshness exits 3 (STALE_MONITOR) on missing/corrupt/expired state
+  - Closed-loop notification (`--notify`) via cf-mail to info@aiarcade.club
+    (Cc: shi3z@zelpm.com, 灯さん) with independent cooldown state file so stale-monitor
+    notifications work even when the main state file is missing or corrupt.
 """
 import argparse
 import datetime
 import json
+import os
 import subprocess
 import sys
 import time
@@ -19,6 +24,100 @@ import urllib.request
 from pathlib import Path
 
 PORTS = [(8400, 7, "housho-code"), (8402, 6, "zelpm-site")]
+NODE_BIN = "/home/shi3z/.nvm/versions/node/v20.19.6/bin/node"
+CFMAIL_BRIDGE = "/home/shi3z/.cf-mail/session-bridge.mjs"
+CFMAIL_ENV = "/home/shi3z/.cf-mail/tsuginosuke-a100-80gb-pcie-p5lm.env"
+CFMAIL_FROM = "tsuginosuke-a100-80gb-pcie-p5lm@aiarcade.club"
+CFMAIL_TO = "info@aiarcade.club"
+CFMAIL_CC = "shi3z@zelpm.com,tsuginosuke-a100-80gb-pcie-36du@aiarcade.club"
+
+
+def atomic_write_json(path: Path, data: dict) -> None:
+    """Crash-safe POSIX atomic JSON write (temp file + flush + fsync + os.replace + dir fsync)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    try:
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        try:
+            dir_fd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def load_state_checked(state_path: Path, quarantine_on_corrupt: bool = False) -> tuple[dict, str | None]:
+    """Load JSON state file. Returns (state_dict, corrupt_reason_or_None)."""
+    if not state_path.exists():
+        return {}, None
+    try:
+        raw = state_path.read_text(encoding="utf-8")
+        obj = json.loads(raw)
+        if not isinstance(obj, dict):
+            raise ValueError("top-level JSON is not an object")
+        return obj, None
+    except Exception as e:
+        reason = f"{type(e).__name__}: {e}"
+        if quarantine_on_corrupt:
+            ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            backup = state_path.with_name(f"{state_path.name}.corrupt.{ts}")
+            try:
+                os.replace(state_path, backup)
+                reason = f"{reason} (quarantined to {backup.name})"
+            except OSError:
+                pass
+        return {}, reason
+
+
+def send_alert_mail(
+    subject: str,
+    body: str,
+    notify_key: str,
+    notify_state_path: Path,
+    cooldown_sec: int = 3600,
+    dry_run: bool = False,
+    now_epoch: float | None = None,
+) -> tuple[bool, str]:
+    """Send alert via cf-mail with independent cooldown state. Returns (sent, status_msg)."""
+    now = time.time() if now_epoch is None else float(now_epoch)
+    nst, _ = load_state_checked(notify_state_path, quarantine_on_corrupt=False)
+    last_sent = float(nst.get(notify_key, 0.0))
+    if last_sent > 0.0 and (now - last_sent) < cooldown_sec:
+        rem = int(cooldown_sec - (now - last_sent))
+        return False, f"NOTIFY_COOLDOWN({notify_key}, {rem}s remaining)"
+
+    if dry_run:
+        nst[notify_key] = round(now, 2)
+        atomic_write_json(notify_state_path, nst)
+        return True, f"NOTIFY_DRY_RUN(to={CFMAIL_TO}, cc={CFMAIL_CC}, subject={subject})"
+
+    env = os.environ.copy()
+    env["PATH"] = f"/home/shi3z/.nvm/versions/node/v20.19.6/bin:{env.get('PATH', '')}"
+    if Path(CFMAIL_ENV).exists():
+        for line in Path(CFMAIL_ENV).read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip('"').strip("'")
+
+    cmd = [NODE_BIN, CFMAIL_BRIDGE, "send", CFMAIL_FROM, CFMAIL_TO, subject, "--cc", CFMAIL_CC]
+    r = subprocess.run(cmd, input=body, text=True, env=env, capture_output=True, timeout=30)
+    if r.returncode != 0:
+        return False, f"NOTIFY_FAILED(rc={r.returncode}, err={r.stderr.strip()[:160]})"
+    nst[notify_key] = round(now, 2)
+    atomic_write_json(notify_state_path, nst)
+    return True, f"NOTIFY_SENT({r.stdout.strip()})"
 
 
 def fetch_json(url: str) -> dict:
@@ -88,7 +187,6 @@ def evaluate_alerts_with_state(
     vram_lo_mib: int = 2048,
     vram_clear_mib: int = 3072,
 ) -> tuple[list, list, dict]:
-    """Stateful alert evaluator with hysteresis, restart-safe delta counting, and fire counts."""
     st = {
         "kv_active": bool(pstate.get("kv_active", False)),
         "kv_streak": int(pstate.get("kv_streak", 0)),
@@ -108,7 +206,6 @@ def evaluate_alerts_with_state(
     for k in ("kv_global_util", "mem_waits", "evictions", "kv_stalls", "low_vram", "tool_malformed"):
         st["fire_counts"].setdefault(k, 0)
 
-    # Detect server restart via uptime drop (or monotonic counter reset)
     cur_up = rec.get("uptime_h")
     restarted = False
     if cur_up is not None and st["prev_uptime_h"] is not None and float(cur_up) + 1e-4 < float(st["prev_uptime_h"]):
@@ -126,7 +223,6 @@ def evaluate_alerts_with_state(
         st["prev_uptime_h"] = float(cur_up)
     if restarted:
         st["restart_count"] += 1
-        # Reset stale hysteresis latch on fresh server process; keep fire_counts & restart_count cumulative
         st["kv_active"] = False
         st["kv_streak"] = 0
         st["vram_active"] = False
@@ -137,7 +233,6 @@ def evaluate_alerts_with_state(
     active = []
     new_alerts = []
 
-    # 1. Global KV pool utilization with hysteresis (fire >= kv_hi for kv_sustain consecutive samples, clear < kv_lo)
     g_pct = float(rec.get("kv_global_util_pct", 0.0))
     if not st["kv_active"]:
         if g_pct >= kv_hi:
@@ -155,7 +250,6 @@ def evaluate_alerts_with_state(
     if st["kv_active"]:
         active.append(f"KV_GLOBAL_UTIL:{g_pct}%>={kv_hi:.0f}%(clear<{kv_lo:.0f}%)")
 
-    # 2. Free GPU VRAM with hysteresis (fire < 2048 MiB, clear >= 3072 MiB)
     free_mib = int(rec.get("gpu", {}).get("mem_free_mib", 999999))
     if not st["vram_active"]:
         if free_mib < vram_lo_mib:
@@ -168,12 +262,10 @@ def evaluate_alerts_with_state(
     if st["vram_active"]:
         active.append(f"LOW_FREE_VRAM:{free_mib}MiB<{vram_lo_mib}MiB")
 
-    # 3. Monotonic counters -> restart-safe non-negative delta alerting
     def check_delta(field: str, prev_key: str, count_key: str, tag: str) -> int:
         cur = max(0, int(rec.get(field, 0)))
         prev = st[prev_key]
         if prev is None or restarted or cur < int(prev):
-            # Counter reset on restart (or initial sample): never negative; 0 stays silent, >0 counts new events since boot
             delta = cur
         else:
             delta = cur - int(prev)
@@ -189,7 +281,6 @@ def evaluate_alerts_with_state(
     rec["evictions_delta"] = check_delta("evictions", "prev_evictions", "evictions", "EVICTIONS")
     rec["kv_stalls_delta"] = check_delta("kv_compute_stalls", "prev_kv_stalls", "kv_stalls", "KV_STALLS")
 
-    # 4. Live tool-call parse failure rate (if exposed by rebuilt binary)
     tc_pct = rec.get("tool_call_malformed_pct")
     if tc_pct is not None:
         denom = int(rec.get("tool_calls_parsed") or 0) + int(rec.get("tool_calls_malformed") or 0)
@@ -208,16 +299,14 @@ def evaluate_alerts_with_state(
 
 
 def check_freshness(state_path: Path, max_age_sec: int, now_epoch: float | None = None) -> tuple[int, str]:
-    """Independent liveness check: verifies monitor state file exists and was updated within max_age_sec."""
     now = time.time() if now_epoch is None else float(now_epoch)
     if not state_path.exists():
         return 3, f"STALE_MONITOR: state file missing ({state_path})"
-    try:
-        st = json.loads(state_path.read_text(encoding="utf-8"))
-        last_ep = float(st.get("last_poll_epoch", 0.0))
-        last_utc = st.get("last_poll_utc", "unknown")
-    except Exception as e:
-        return 3, f"STALE_MONITOR: unreadable state file ({e})"
+    st, corrupt = load_state_checked(state_path, quarantine_on_corrupt=False)
+    if corrupt is not None:
+        return 3, f"STALE_MONITOR: corrupt state file ({corrupt})"
+    last_ep = float(st.get("last_poll_epoch", 0.0))
+    last_utc = st.get("last_poll_utc", "unknown")
     age = now - last_ep
     if last_ep <= 0.0 or age > max_age_sec:
         return 3, f"STALE_MONITOR: last_poll={last_utc} age={age:.1f}s > max_age={max_age_sec}s"
@@ -321,39 +410,61 @@ def collect_port(
 
 
 def self_test() -> int:
-    """Verify hysteresis, restart reset (no negative delta!), and freshness check."""
+    """Verify hysteresis, restart reset, atomic write, corrupt JSON handling, freshness check, and notify cooldown."""
     st = {}
-    # (uptime_h, g_pct, mw, exp_kv_act, exp_kv_new, exp_kv_cnt, exp_mw_delta, exp_mw_cnt, exp_restarted)
     seq = [
-        (1.0, 84.0, 0, False, False, 0, 0, 0, False),  # below hi
-        (2.0, 85.5, 0, False, False, 0, 0, 0, False),  # 1st >= 85 (pending)
-        (3.0, 86.0, 5, True,  True,  1, 5, 1, False),  # 2nd >= 85 -> KV fire #1; mw +5 -> fire #1
-        (4.0, 82.0, 5, True,  False, 1, 0, 1, False),  # hysteresis hold; mw delta=0 (quiet)
-        (0.1, 10.0, 0, False, False, 1, 0, 1, True),   # SERVER RESTART: mw 5->0 => delta=0 (NOT -5!), kv cleared
-        (0.2, 85.0, 0, False, False, 1, 0, 1, False),  # 1st >= 85 after restart (pending)
-        (0.3, 86.0, 2, True,  True,  2, 2, 2, False),  # 2nd >= 85 -> KV fire #2; mw +2 -> fire #2
-        (0.05, 5.0, 1, False, False, 2, 1, 3, True),   # RESTART with 1 immediate wait => delta=1 (not -1), fire #3
+        (1.0, 84.0, 0, False, False, 0, 0, 0, False),
+        (2.0, 85.5, 0, False, False, 0, 0, 0, False),
+        (3.0, 86.0, 5, True,  True,  1, 5, 1, False),
+        (4.0, 82.0, 5, True,  False, 1, 0, 1, False),
+        (0.1, 10.0, 0, False, False, 1, 0, 1, True),
+        (0.2, 85.0, 0, False, False, 1, 0, 1, False),
+        (0.3, 86.0, 2, True,  True,  2, 2, 2, False),
+        (0.05, 5.0, 1, False, False, 2, 1, 3, True),
     ]
     for idx, (up, g_pct, mw, exp_kv_act, exp_kv_new, exp_kv_cnt, exp_mw_d, exp_mw_cnt, exp_rst) in enumerate(seq):
         rec = {"uptime_h": up, "kv_global_util_pct": g_pct, "mem_waits": mw, "evictions": 0, "kv_compute_stalls": 0, "gpu": {"mem_free_mib": 25000}}
         active, new_a, st = evaluate_alerts_with_state(rec, st, kv_hi=85.0, kv_lo=80.0, kv_sustain=2)
-        assert rec["mem_waits_delta"] == exp_mw_d and rec["mem_waits_delta"] >= 0, f"step {idx}: mw_delta={rec['mem_waits_delta']}"
-        assert rec["server_restarted"] == exp_rst, f"step {idx}: restarted={rec['server_restarted']} != {exp_rst}"
-        assert any(a.startswith("KV_GLOBAL_UTIL:") for a in active) == exp_kv_act, f"step {idx}: kv_act mismatch"
-        assert any(a.startswith("KV_GLOBAL_UTIL:") for a in new_a) == exp_kv_new, f"step {idx}: kv_new mismatch"
-        assert st["fire_counts"]["kv_global_util"] == exp_kv_cnt, f"step {idx}: kv_cnt mismatch"
-        assert st["fire_counts"]["mem_waits"] == exp_mw_cnt, f"step {idx}: mw_cnt mismatch"
+        assert rec["mem_waits_delta"] == exp_mw_d and rec["mem_waits_delta"] >= 0
+        assert rec["server_restarted"] == exp_rst
+        assert any(a.startswith("KV_GLOBAL_UTIL:") for a in active) == exp_kv_act
+        assert any(a.startswith("KV_GLOBAL_UTIL:") for a in new_a) == exp_kv_new
+        assert st["fire_counts"]["kv_global_util"] == exp_kv_cnt
+        assert st["fire_counts"]["mem_waits"] == exp_mw_cnt
     assert st["restart_count"] == 2
 
-    # Freshness check unit test
-    tmp_st = Path("/tmp/muse-tc-monitor-selftest-state.json")
-    tmp_st.write_text(json.dumps({"last_poll_epoch": 1000.0, "last_poll_utc": "2026-12-30T00:00:00Z"}))
-    rc_ok, _ = check_freshness(tmp_st, max_age_sec=900, now_epoch=1500.0)
-    rc_stale, _ = check_freshness(tmp_st, max_age_sec=900, now_epoch=2500.0)
-    tmp_st.unlink(missing_ok=True)
-    assert rc_ok == 0 and rc_stale == 3, f"freshness test failed: ok={rc_ok} stale={rc_stale}"
+    # Atomic write + corrupt JSON + freshness + notify cooldown tests
+    tmp_dir = Path("/tmp/muse-tc-selftest")
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_st = tmp_dir / "state.json"
+    tmp_nst = tmp_dir / "notify.json"
+    try:
+        # 1. Atomic write leaves no .tmp files and reads cleanly
+        atomic_write_json(tmp_st, {"last_poll_epoch": 1000.0, "last_poll_utc": "2026-12-30T00:00:00Z"})
+        assert not list(tmp_dir.glob("*.tmp.*")), "leftover tmp file after atomic write"
+        rc_ok, _ = check_freshness(tmp_st, max_age_sec=900, now_epoch=1500.0)
+        rc_stale, _ = check_freshness(tmp_st, max_age_sec=900, now_epoch=2500.0)
+        assert rc_ok == 0 and rc_stale == 3
 
-    print("SELF-TEST PASS: hysteresis (85% x2 / <80%), restart reset (zero negative deltas, 2 restarts), and freshness check (rc=0/3) verified (8+2 steps)")
+        # 2. Truncated / corrupt JSON -> freshness returns exit 3; poll quarantines file and reports corrupt reason
+        tmp_st.write_text('{"last_poll_epoch": 1000.0, "broken": ', encoding="utf-8")
+        rc_corrupt, msg_corrupt = check_freshness(tmp_st, max_age_sec=900, now_epoch=1010.0)
+        assert rc_corrupt == 3 and "corrupt" in msg_corrupt, f"unexpected corrupt freshness: {rc_corrupt} {msg_corrupt}"
+        loaded, reason = load_state_checked(tmp_st, quarantine_on_corrupt=True)
+        assert loaded == {} and reason is not None and "quarantined" in reason
+        assert list(tmp_dir.glob("state.json.corrupt.*")), "corrupt state file was not quarantined"
+
+        # 3. Notify dry-run + cooldown suppression
+        sent1, m1 = send_alert_mail("subj", "body", "stale", tmp_nst, cooldown_sec=3600, dry_run=True, now_epoch=5000.0)
+        sent2, m2 = send_alert_mail("subj", "body", "stale", tmp_nst, cooldown_sec=3600, dry_run=True, now_epoch=5100.0)
+        sent3, m3 = send_alert_mail("subj", "body", "stale", tmp_nst, cooldown_sec=3600, dry_run=True, now_epoch=8700.0)
+        assert sent1 and (not sent2) and sent3, f"cooldown mismatch: {m1} / {m2} / {m3}"
+    finally:
+        for p in tmp_dir.glob("*"):
+            p.unlink(missing_ok=True)
+        tmp_dir.rmdir()
+
+    print("SELF-TEST PASS: hysteresis, restart reset, atomic write, corrupt-JSON quarantine/exit3, freshness, and notify cooldown all verified")
     return 0
 
 
@@ -361,11 +472,15 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--log", default="/mnt/ssd/zelpm/data/logs/muse-tc-monitor.jsonl")
     ap.add_argument("--state", default="/mnt/ssd/zelpm/data/logs/muse-tc-monitor-state.json")
+    ap.add_argument("--notify-state", default="/mnt/ssd/zelpm/data/logs/muse-tc-notify-state.json")
     ap.add_argument("--kv-hi", type=float, default=85.0)
     ap.add_argument("--kv-lo", type=float, default=80.0)
     ap.add_argument("--kv-sustain", type=int, default=2)
     ap.add_argument("--check-freshness", action="store_true", help="Exit 0 if last poll <= max-age-sec, else exit 3")
     ap.add_argument("--max-age-sec", type=int, default=900)
+    ap.add_argument("--notify", action="store_true", help="Send cf-mail alert on STALE_MONITOR or new_alerts (with cooldown)")
+    ap.add_argument("--notify-dry-run", action="store_true", help="Evaluate notify/cooldown without actually sending mail")
+    ap.add_argument("--notify-cooldown-sec", type=int, default=3600)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
@@ -373,18 +488,24 @@ def main() -> int:
         return self_test()
 
     state_path = Path(args.state)
+    notify_state_path = Path(args.notify_state)
+
     if args.check_freshness:
         rc, msg = check_freshness(state_path, args.max_age_sec)
         print(msg)
+        if rc != 0 and (args.notify or args.notify_dry_run):
+            _, nmsg = send_alert_mail(
+                "[housho-monitor] STALE_MONITOR 検知 (:8400/:8402 監視停止)",
+                f"tsuginosuke の housho-serve 監視鮮度チェックが異常を検知しました。\n\n詳細: {msg}\n状態ファイル: {state_path}\n",
+                "stale_monitor",
+                notify_state_path,
+                cooldown_sec=args.notify_cooldown_sec,
+                dry_run=args.notify_dry_run,
+            )
+            print(nmsg)
         return rc
 
-    state = {}
-    if state_path.exists():
-        try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-        except Exception:
-            state = {}
-
+    state, corrupt_reason = load_state_checked(state_path, quarantine_on_corrupt=True)
     now_ep = time.time()
     ts_utc = datetime.datetime.fromtimestamp(now_ep, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     port_recs = []
@@ -395,19 +516,25 @@ def main() -> int:
         port_recs.append(rec)
         new_ports_state[str(port)] = pstate
 
-    snap = {"ts_utc": ts_utc, "ts_epoch": round(now_ep, 2), "ports": port_recs}
+    global_new = []
+    if corrupt_reason:
+        global_new.append(f"STATE_FILE_CORRUPT:{corrupt_reason}")
+
+    snap = {"ts_utc": ts_utc, "ts_epoch": round(now_ep, 2), "state_corrupt": corrupt_reason, "ports": port_recs}
     log_path = Path(args.log)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(snap, ensure_ascii=False) + "\n")
 
     new_state = {"last_poll_utc": ts_utc, "last_poll_epoch": round(now_ep, 2), "ports": new_ports_state}
-    state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(state_path, new_state)
 
-    any_new = False
+    any_new = bool(global_new)
+    alert_lines = list(global_new)
     for p in snap["ports"]:
         if p.get("new_alerts"):
             any_new = True
+            alert_lines.append(f":{p['port']} ({p['role']}) new={p['new_alerts']} kv={p.get('kv_global_util_pct')}% fires={p.get('alert_fire_counts')}")
         g = p.get("gpu", {})
         tc_str = (
             f"tc_err={p['tool_calls_malformed']}/{p['tool_calls_parsed']}(trunc={p['tool_calls_truncated']})"
@@ -427,6 +554,17 @@ def main() -> int:
             f"vram={p.get('vram_proc_mib')}/{p.get('vram_peak_mib')}MiB(free={g.get('mem_free_mib')}MiB) "
             f"active={p.get('active_alerts')} new={p.get('new_alerts')} fires={p.get('alert_fire_counts')}"
         )
+
+    if any_new and (args.notify or args.notify_dry_run):
+        _, nmsg = send_alert_mail(
+            f"[housho-monitor] 新規アラート検知 ({ts_utc})",
+            "tsuginosuke の housho-serve (:8400/:8402) 監視で新規アラートを検知しました。\n\n" + "\n".join(alert_lines) + "\n",
+            "new_alerts",
+            notify_state_path,
+            cooldown_sec=args.notify_cooldown_sec,
+            dry_run=args.notify_dry_run,
+        )
+        print(nmsg)
     return 2 if any_new else 0
 
 

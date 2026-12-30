@@ -56,7 +56,7 @@ Execute rollback **immediately without waiting for approval** if ANY of the foll
 | **1. CUDA / HTTP Error Rate** | Any CUDA runtime / illegal memory / OOM error (`>= 1`), OR HTTP 5xx / internal timeout error rate **`>= 1%` over any 5-minute window** (or `>= 3` consecutive server failures) | Check `/mnt/ssd/zelpm/data/logs/housho-{8400,8402}.log` and `/v1/stats` |
 | **2. Output / Tool-Call Anomaly** | Any `NaN`/empty/garbled output, unexpected repetition loop, OR JSON/tool-call parse failure rate **`>= +3 pp` above baseline** confirmed reproducible under `tc` and absent under `HOUSHO_MUSE_ATTN=fast` | Replay failing prompt with `HOUSHO_MUSE_ATTN=fast` |
 | **3. Latency Regression** | P95 TTFT or P95 inter-token latency **worse by `>= 20%`** vs `fast` baseline over a 10-minute window at comparable load/context | Compare `/v1/stats` `ttft_hist` / `pure_decode_step_s` |
-| **4. VRAM / Session Pressure** | Global KV util **`>= 85%` sustained 2 samples (hysteresis clear `< 80%`)**, OR new increment (`delta > 0`, restart-safe: `uptime_h` drop / counter reset never produces negative delta) in `mem_waits` / `evictions` / `kv_compute_stalls`, OR GPU free VRAM `< 2.0 GiB` (clear `>= 3.0 GiB`). Alert fire counts, `restart_count`, and `last_poll_epoch` are persisted in `muse-tc-monitor-state.json`; liveness checked via `--check-freshness --max-age-sec 900` (exits `3` if monitor stops). | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` (`--check-freshness`, `active_alerts`, `new_alerts`, `alert_fire_counts`) |
+| **4. VRAM / Session Pressure** | Global KV util **`>= 85%` sustained 2 samples (hysteresis clear `< 80%`)**, OR new increment (`delta > 0`, restart-safe) in `mem_waits` / `evictions` / `kv_compute_stalls`, OR GPU free VRAM `< 2.0 GiB` (clear `>= 3.0 GiB`). State file uses **POSIX atomic writes (`tmp + fsync + os.replace + dir fsync`)**; corrupt JSON is quarantined (`*.corrupt.<ts>`) + alerts `STATE_FILE_CORRUPT` on poll and triggers `exit 3` (`STALE_MONITOR`) on freshness check. **Closed-loop independent schedulers:** main monitor runs every 5 min via `systemd --user` (`housho-tc-monitor.timer`, `Linger=yes`), while independent freshness watchdog runs every 10 min via `shi3z` `crontab` (`--check-freshness --max-age-sec 900 --notify`), delivering alerts via `cf-mail` to `info@aiarcade.club` (`Cc: shi3z@zelpm.com`, 灯さん) with 60-min independent cooldown (`muse-tc-notify-state.json`). | Check `systemctl --user list-timers housho-tc-monitor.timer`, `muse-tc-freshness-cron.log`, and `scripts/monitor_muse_tc.py --self-test` |
 
 ## 4. Rehearsed Instant Rollback Procedure (PID-File Based)
 
@@ -127,9 +127,21 @@ Evaluated `--prefill-policy 0` (equal shares) vs `--prefill-policy 1` (SJF, `pre
 | `policy=2` (`aged=0.625`: `640/384`) | `5.14 s` | `44.00 / 49.08 s` *(worse than `p0`)* | `13.78 s` | **`100.73` / `147.21 s`** | `526.6 / 602.9 ms` | `20.82 ms` | `149.97 s` |
 | **`policy=2` (`aged=0.50`: `512/512`)** | **`5.12 s`** | **`28.59 / 30.73 s` (`-33.8%` vs `p0`)** | **`10.19 s`** | `110.14 / 148.32 s` *(both beat `p0`)* | **`527.1 / 592.2 ms`** | `20.77 ms` | `151.08 s` |
 
-- **Balanced comparison of `0.50` (updated default) vs `0.625` (alternative candidate) for owner decision:**
-  - In **S2** (no `>60 s` aging), `policy=1` and `policy=2` are virtually identical (`p50 8.32–8.33 s`, `p95 14.50–14.52 s`, long `43.08–43.27 s`).
-  - In **S1 (3-rep)** and **S3 (2 aged longs)**, **`aged_share = 0.50` (`512/512`)** is stronger on short-tail protection (**S1 `p95 8.55 s` vs `10.79 s`**; **S3 `p95 28.59 s` vs `44.00 s`**, where `0.625`'s `384`-tok fresh share falls behind the `6.1K / 3.8 s` arrival rate), while **`0.625`** finishes the 1st aged long prompt ~`9.4 s` earlier in S3 (`100.73 s` vs `110.14 s`) with the 2nd aged long nearly tied (`147.21 s` vs `148.32 s`). Both `0.50` (default) and `0.625` (`--prefill-aged-share 0.625`) remain selectable candidates; production flags remain unchanged pending owner approval.
+- **S3 3-Repetition Interleaved Repeatability & Adaptive SJF (`--prefill-policy 3`, min `512` fresh + queue-length expansion up to `768` tok/step, pooled `n=72` short-TTFT CDF per policy):**
+
+| Policy (`S3`, 3 reps interleaved, `chunk=1024`) | Short `p50` med `[min..max]` | Short `p90` med `[min..max]` | **Short `p95` med `[min..max]`** | **Short `max` med `[min..max]`** | Long #1 med `[min..max]` | Long #2 med `[min..max]` | BG-Decode ITL `p95` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `policy=2` fixed `0.625` (`640/384`) | `5.15 [5.10..5.16]` | `38.83 [37.51..38.94]` | `44.05 [42.15..44.21]` | `49.16 [47.77..49.33]` | `100.71 [99.55..100.85]` | `147.31 [145.88..147.48]` | `604.5 [600.6..604.5] ms` |
+| `policy=2` fixed `0.50` (`512/512`) | `5.15 [5.14..5.16]` | `25.73 [24.87..25.84]` | **`28.61 [27.95..28.73]`** | `30.75 [30.52..30.80]` | `110.21 [110.15..110.49]` | `148.36 [148.01..148.39]` | `595.3 [591.3..597.4] ms` |
+| **`policy=3` adaptive** (`min 512 → max 768`) | **`5.14 [5.14..5.15]`** | **`15.37 [15.34..15.48]`** | **`18.10 [18.05..18.19]`** | **`21.71 [21.70..21.88]`** | `114.79 [114.63..115.22]` | `148.62 [148.52..148.73]` | **`577.4 [575.0..578.7] ms`** |
+
+- **Pooled `n=72` Short-TTFT CDF (`p10 / p25 / p50 / p75 / p90 / p95 / p99 / max`):**
+  - `policy=2 (0.625)`: `4.80 / 4.90 / 5.12 / 17.76 / 38.83 / 44.21 / 49.33 / 49.33 s`
+  - `policy=2 (0.50)`:  `4.84 / 4.92 / 5.16 / 12.46 / 25.73 / 28.73 / 30.80 / 30.80 s`
+  - **`policy=3 (adaptive)`**: `4.83 / 4.92 / 5.15 /` **`10.69 / 15.37 / 18.19 / 21.88 / 21.88 s`**
+  - Across all 3 repetitions with zero overlap, **`policy=3` (adaptive)** cuts S3 short `p95` by another **`-36.7%` vs fixed `0.50`** (`-58.9%` vs `0.625`, `-58.1%` vs `policy=0`, `-73.3%` vs `policy=1`) and lowers BG-Decode ITL `p95` to `577.4 ms`, at the cost of `+4.6 s` on Long #1 (`114.79 s` vs `110.21 s`, still `-44.0 s` faster than `policy=0`'s `158.83 s`) and only `+0.26 s` on Long #2 (`148.62 s`, still `-9.2 s` faster than `policy=0`). All three candidates (`policy=2` `0.50` / `0.625`, `policy=3` adaptive) are documented for owner selection; production flags remain unchanged pending approval.
+
+![S3 Short-TTFT CDF (n=72) & Long TTFT Comparison](figures/fig_s3_short_ttft_cdf.png)
 
 ### 5.2 Exact GPU 7 Effective VRAM Budget for `HOUSHO_MUSE_KV_GLOBAL_PAGES` Expansion (Decision Material Only — Prod Unchanged)
 

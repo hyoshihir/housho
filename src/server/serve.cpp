@@ -728,7 +728,7 @@ int main(int argc, char ** argv) {
         else if (is("--rotate-quantum")) sc.rotate_quantum_s = (float) atof(argv[++i]);   // seconds; 0 (default): no rotation (see SchedConfig)
         else if (is("--rotate-quantum-tokens")) sc.rotate_quantum_tokens = atoi(argv[++i]);
         else if (is("--rotate-max-wait")) sc.rotate_max_wait_s = (float) atof(argv[++i]);
-        else if (is("--prefill-policy")) sc.prefill_policy = atoi(argv[++i]);     // 0 equal shares, 1 shortest remaining first, 2 weighted SJF
+        else if (is("--prefill-policy")) sc.prefill_policy = atoi(argv[++i]);     // 0 equal, 1 excl SJF, 2 weighted SJF, 3 adaptive SJF
         else if (is("--prefill-aged-share")) sc.prefill_aged_share = (float) atof(argv[++i]);
         else if (is("--snapshots")) snapshots = atoi(argv[++i]);
         else if (is("--session-dir")) g_session_dir = argv[++i];     // chat sessions are written here when idle and read back when the id returns

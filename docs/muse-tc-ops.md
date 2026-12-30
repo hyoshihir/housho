@@ -51,3 +51,17 @@ setsid env HOUSHO_MUSE_ATTN=fast LLM_PORT=8400 LLM_GPU=7 LLM_HIDE_TEXT=0 \
 ```
 
 *(Full binary fallback is also preserved at `/mnt/raid6/housho-main/build-native/housho-serve.pre-tc.bak`.)*
+
+## Site load measurements after the tc kernels (zelpm `scripts/load_test.py`, :8402 on GPU 6, 2026-12-29/30)
+
+Conditions: Muse-Glimmer 30B Q4_K, 1M-context settings, no kc_probe on the GPU unless stated, `--seqs 24 --snapshots 4`, visitors simulated in-process with 6-12 s think time. First word = time to the first spoken word.
+
+| `--levels` / `--turns` | runs | first word median / p90 |
+|---|---|---|
+| 8 / 2 | 4 (warm) | 3.7-4.0 / 5.1-8.3 s |
+| 8 / 2, first run after restart or a long idle | 2 | 15.0-15.1 / 21.0-22.5 s |
+| 1 / 3 | 2 | 6.0 / 5.4 s |
+| 4 / 3 | 2 | 7.5-8.4 / 13.4-15.0 s |
+| 8 / 3 | 2 | 8.9-9.7 / 14.3-14.8 s |
+
+Against the rollback criteria: (A) no errors, (D) no memory waits or evictions seen. (C) is not decided: the old-kernel run with the same conditions (8 / 2, no kc_probe) was 5.7-6.2 / 7.5-12.8 s, so the new kernels are faster, not slower. The first request after a restart or a long idle period is slow (about 15 s, cause not isolated); warm up the server (zelpm gateway does) before comparing.

@@ -36,6 +36,7 @@ struct ChatState {
     std::map<std::string, std::shared_ptr<ChatSess>> sessions;
     std::atomic<long> requests{0}, continued{0}, restarted{0}, forks{0}, cancelled{0}, evicted{0}, streamed{0};
     std::atomic<long> reasoning_tokens{0}, visible_tokens{0}, call_tokens{0}, other_tokens{0}, reused_tokens{0};
+    std::atomic<long> tool_calls_parsed{0}, tool_calls_malformed{0}, tool_calls_truncated{0};
 };
 ChatState g_chat;
 
@@ -191,6 +192,8 @@ json chat_stats() {
     return {{"sessions", g_chat.sessions.size()}, {"sessions_holding_a_context", holding}, {"requests", g_chat.requests.load()}, {"streamed", g_chat.streamed.load()},
             {"continued_in_place", g_chat.continued.load()}, {"started_again", g_chat.restarted.load()}, {"forks", g_chat.forks.load()}, {"cancelled", g_chat.cancelled.load()},
             {"idle_sessions_evicted", g_chat.evicted.load()}, {"reused_context_tokens", g_chat.reused_tokens.load()},
+            {"tool_calls_parsed", g_chat.tool_calls_parsed.load()}, {"tool_calls_malformed", g_chat.tool_calls_malformed.load()},
+            {"tool_calls_truncated", g_chat.tool_calls_truncated.load()},
             {"generated", {{"reasoning", g_chat.reasoning_tokens.load()}, {"visible", g_chat.visible_tokens.load()}, {"tool_call", g_chat.call_tokens.load()}, {"framing", g_chat.other_tokens.load()}}}};
 }
 
@@ -491,6 +494,9 @@ void chat_completion(Server & S, const httplib::Request & req, httplib::Response
         g_chat.visible_tokens += turn.visible_tokens;
         g_chat.call_tokens += turn.call_tokens;
         g_chat.other_tokens += turn.other_tokens;
+        if (!turn.calls.empty()) g_chat.tool_calls_parsed += (long) turn.calls.size();
+        if (!turn.malformed.empty()) g_chat.tool_calls_malformed++;
+        if (turn.truncated_call) g_chat.tool_calls_truncated++;
         // the context is reusable when it holds a whole reply (or one the token limit cut)
         const bool reusable = !sid.empty() && (r.reason == StopReason::Eog || r.reason == StopReason::MaxTokens);
         if (reusable) {

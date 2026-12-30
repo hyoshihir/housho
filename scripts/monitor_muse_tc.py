@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Production telemetry monitor for housho-serve (:8400 / :8402) under HOUSHO_MUSE_ATTN=tc.
-Polls /v1/stats, /v1/live, and nvidia-smi, computes TTFT & queue-wait p50/p95/p99/max and
-tail/context breakdowns, evaluates the 4 agreed rollback criteria in docs/muse-tc-ops.md,
-prints a concise summary, and appends one JSONL record.
+Polls /v1/stats, /v1/live, and nvidia-smi, computes TTFT & queue-wait p50/p95/p99/max,
+global/local KV pool utilization, and live tool-call parse failure counters, evaluates
+the agreed rollback/warning criteria in docs/muse-tc-ops.md (including KV >= 85% and
+mem_waits > 0), prints a concise summary, and appends one JSONL record.
 """
 import argparse
 import datetime
@@ -13,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 PORTS = [(8400, 7, "housho-code"), (8402, 6, "zelpm-site")]
+KV_UTIL_ALERT_PCT = 85.0
 
 
 def fetch_json(url: str) -> dict:
@@ -97,6 +99,23 @@ def collect_port(port: int, gpu_idx: int, role: str) -> dict:
         pre_s = float(st.get("prefill_only_step_s", 0.0))
         pre_tok = int(st.get("prefill_tokens", 0))
         mem = st.get("memory", {})
+        pools = mem.get("kv_pools", {})
+        gp = pools.get("global", {})
+        lp = pools.get("local", {})
+        g_used = int(gp.get("gpu_pages_in_use", 0))
+        g_tot = int(gp.get("pages_total", 0))
+        g_pct = round(100.0 * g_used / g_tot, 1) if g_tot > 0 else 0.0
+        l_used = int(lp.get("gpu_pages_in_use", 0))
+        l_tot = int(lp.get("pages_total", 0))
+        l_pct = round(100.0 * l_used / l_tot, 1) if l_tot > 0 else 0.0
+
+        tc_parsed = chat.get("tool_calls_parsed")
+        tc_malformed = chat.get("tool_calls_malformed")
+        tc_truncated = chat.get("tool_calls_truncated")
+        tc_fail_pct = None
+        if tc_parsed is not None and tc_malformed is not None:
+            denom = int(tc_parsed) + int(tc_malformed)
+            tc_fail_pct = round(100.0 * int(tc_malformed) / denom, 2) if denom > 0 else 0.0
 
         rec.update(
             {
@@ -124,6 +143,14 @@ def collect_port(port: int, gpu_idx: int, role: str) -> dict:
                 "queue_wait_p95_s": round(hist_percentile(qh, edges, 0.95, q_max), 3),
                 "queue_wait_p99_s": round(hist_percentile(qh, edges, 0.99, q_max), 3),
                 "queue_wait_max_s": round(q_max, 3),
+                "kv_global_pages_used": g_used,
+                "kv_global_pages_total": g_tot,
+                "kv_global_util_pct": g_pct,
+                "kv_local_util_pct": l_pct,
+                "tool_calls_parsed": tc_parsed,
+                "tool_calls_malformed": tc_malformed,
+                "tool_calls_truncated": tc_truncated,
+                "tool_call_malformed_pct": tc_fail_pct,
                 "generated": chat.get("generated", {}),
                 "mem_defers": int(st.get("mem_defers", 0)),
                 "mem_waits": int(st.get("mem_waits", 0)),
@@ -134,15 +161,19 @@ def collect_port(port: int, gpu_idx: int, role: str) -> dict:
                 "gpu": gpu,
             }
         )
-        # Evaluate agreed rollback triggers
+        # Evaluate agreed rollback / capacity alert triggers
         if gpu["mem_free_mib"] < 2048:
             rec["alerts"].append(f"LOW_FREE_VRAM:{gpu['mem_free_mib']}MiB<2048MiB")
+        if g_pct >= KV_UTIL_ALERT_PCT:
+            rec["alerts"].append(f"KV_GLOBAL_UTIL:{g_pct}%>={KV_UTIL_ALERT_PCT:.0f}%")
         if rec["mem_waits"] > 0:
             rec["alerts"].append(f"MEM_WAITS:{rec['mem_waits']}")
         if rec["evictions"] > 0:
             rec["alerts"].append(f"EVICTIONS:{rec['evictions']}")
         if rec["kv_compute_stalls"] > 0:
             rec["alerts"].append(f"KV_STALLS:{rec['kv_compute_stalls']}")
+        if tc_fail_pct is not None and tc_fail_pct >= 3.0 and (int(tc_parsed) + int(tc_malformed)) >= 20:
+            rec["alerts"].append(f"TOOL_MALFORMED:{tc_fail_pct}%>=3%")
     except Exception as e:
         rec["error"] = str(e)
         rec["alerts"].append(f"ENDPOINT_ERROR:{e}")
@@ -168,6 +199,11 @@ def main() -> int:
         if p["alerts"]:
             any_alert = True
         g = p.get("gpu", {})
+        tc_str = (
+            f"tc_err={p['tool_calls_malformed']}/{p['tool_calls_parsed']}(trunc={p['tool_calls_truncated']})"
+            if p.get("tool_calls_parsed") is not None
+            else "tc_err=n/a(pre-rebuild)"
+        )
         print(
             f"[{snap['ts_utc']}] :{p['port']} ({p['role']}) up={p.get('uptime_h')}h "
             f"reqs={p.get('requests')} cancel={p.get('cancelled')} "
@@ -176,7 +212,8 @@ def main() -> int:
             f"ttft[p50/p95/p99/max]={p.get('ttft_p50_s')}/{p.get('ttft_p95_s')}/{p.get('ttft_p99_s')}/{p.get('ttft_max_s')}s "
             f"(mean={p.get('ttft_mean_s')}s,tail>15s={p.get('ttft_tail_gt15s')}) "
             f"qwait[p95/max]={p.get('queue_wait_p95_s')}/{p.get('queue_wait_max_s')}s "
-            f"restarted={p.get('started_again')} def={p.get('mem_defers')} wait={p.get('mem_waits')} evict={p.get('evictions')} "
+            f"kv_glob={p.get('kv_global_pages_used')}/{p.get('kv_global_pages_total')}({p.get('kv_global_util_pct')}%) "
+            f"def={p.get('mem_defers')} wait={p.get('mem_waits')} evict={p.get('evictions')} {tc_str} "
             f"vram={p.get('vram_proc_mib')}/{p.get('vram_peak_mib')}MiB(free={g.get('mem_free_mib')}MiB) "
             f"alerts={p['alerts']}"
         )

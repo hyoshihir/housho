@@ -39,7 +39,8 @@ Evaluated 24 diverse prompts (12 strict EN/JA JSON extraction + 12 OpenAI `tools
 | **OpenAI Tool Calls (Original Mix)** | `6/12` (`50.0%`) / `6/12` (`50.0%`) | `6/12` (`50.0%`) / `6/12` (`50.0%`) | **`+0.0 pp`** (PASS) | *(same 24-prompt run)* |
 | **OpenAI Tool Calls (Clean Read-Only EN+JA, `n=12`)** | `12/12` (`100.0%`) / `12/12` (`100.0%`) (`exact_args=12/12`) | `12/12` (`100.0%`) / `12/12` (`100.0%`) (`exact_args=12/12`) | **`+0.0 pp`** (PASS, `12/12` exact match) | `62.97 s → 45.60 s` (**`1.38×`**) |
 
-- **Final Locked A/B Verdict (`fast` vs `tc` — zero kernel regression):** Delta is **`+0.0 pp`** across all three suites (original JSON `12/12`, original Tool Calls `6/12`, and clean EN+JA read-only Tool Calls `12/12` with **`12/12` exact argument accuracy & `12/12` exact `fast == tc` match**, identical `tool_call` tokens `967` vs `967`, and **`1.38×` speedup**). Well within the `+3 pp` rollback criterion.
+- **Scoped A/B Result (`fast` vs `tc` — no difference observed on these suites, NOT a general equivalence proof):** Delta is **`+0.0 pp`** across the original 24-prompt suite (JSON `12/12`, Tool `6/12`) and the clean 12-prompt EN+JA read-only Tool suite (`12/12` vs `12/12`, `exact_args=12/12`, `12/12` exact match, `967` vs `967` tool-call tokens, `1.38×` speedup). Because `12/12` vs `12/12` is ceiling-saturated, it shows **no difference on these 12 prompts** rather than proving general equivalence across all workloads.
+- **Live Real-Traffic Parse Failure Monitoring (`serve_chat.inc` + `scripts/monitor_muse_tc.py`):** Added atomic counters `chat.tool_calls_parsed`, `chat.tool_calls_malformed`, and `chat.tool_calls_truncated` to `/v1/stats` in `src/server/serve_chat.inc` (active after next scheduled rebuild; live binary reports `tc_err=n/a(pre-rebuild)`), and wired `TOOL_MALFORMED>=3%` alerting into `scripts/monitor_muse_tc.py` to continuously monitor live parse failure rate.
 - **Separate Root-Cause Classification of the 6 Common Tool-Call Failures (`fast` and `tc` identical, NOT a `tc` defect):**
   - **Syntax / format error:** **`0 / 6`**
   - **Schema / missing-key error:** **`0 / 6`**
@@ -55,7 +56,7 @@ Execute rollback **immediately without waiting for approval** if ANY of the foll
 | **1. CUDA / HTTP Error Rate** | Any CUDA runtime / illegal memory / OOM error (`>= 1`), OR HTTP 5xx / internal timeout error rate **`>= 1%` over any 5-minute window** (or `>= 3` consecutive server failures) | Check `/mnt/ssd/zelpm/data/logs/housho-{8400,8402}.log` and `/v1/stats` |
 | **2. Output / Tool-Call Anomaly** | Any `NaN`/empty/garbled output, unexpected repetition loop, OR JSON/tool-call parse failure rate **`>= +3 pp` above baseline** confirmed reproducible under `tc` and absent under `HOUSHO_MUSE_ATTN=fast` | Replay failing prompt with `HOUSHO_MUSE_ATTN=fast` |
 | **3. Latency Regression** | P95 TTFT or P95 inter-token latency **worse by `>= 20%`** vs `fast` baseline over a 10-minute window at comparable load/context | Compare `/v1/stats` `ttft_hist` / `pure_decode_step_s` |
-| **4. VRAM / Session Pressure** | `mem_defers > 0` (sustained) or `mem_waits > 0` or unexpected `evictions > 0` under `<= 20` sessions, OR GPU free VRAM drops below **`2.0 GiB`** (protecting co-resident Haru on GPU 7) | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` |
+| **4. VRAM / Session Pressure** | `kv_global_util_pct >= 85%` (warning alert) or `mem_waits > 0` (alert) or sustained `mem_defers > 0` / unexpected `evictions > 0` under `<= 20` sessions, OR GPU free VRAM drops below **`2.0 GiB`** (protecting co-resident Haru on GPU 7) | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` (`KV_GLOBAL_UTIL>=85%`, `MEM_WAITS`, `LOW_FREE_VRAM`) |
 
 ## 4. Rehearsed Instant Rollback Procedure (PID-File Based)
 
@@ -97,7 +98,43 @@ Reproduced the `01:12:49Z` production outlier (`66.6K + 174.2K` concurrent full 
 | **Mitigation 1 (Recommended)**: `--prefill-policy 1` (SJF, `prefill_age_s=60s`), `batch=1024`, `chunk=1024` | **`39.44 s` (`-48.4%`, `1.94×`)** | `159.06 s` (`+0.4%`) | **`99.25 s` (`-15.4%`)** | `159.33 s` | `1,558.2` | `21,264 MiB` (`+0 MiB`) | `37.16 s` *(SJF wait)* |
 | **Mitigation 2**: `--prefill-policy 1` (SJF) + `HOUSHO_NATIVE_BATCH=2048 --prefill-chunk 2048` | **`40.21 s` (`-47.4%`)** | **`156.20 s` (`-1.4%`)** | **`98.20 s` (`-16.3%`)** | **`156.48 s`** | **`1,681.8` (`+5.7%`)** | `21,650 MiB` (`+386 MiB`) | `35.80 s` *(SJF wait)* |
 
-- **Takeaway:** Baseline reproduced live `:8400` (`~77 s / 162.92 s`) within `0.6 s` / `2.8%`. Switching to **`--prefill-policy 1` (Shortest Remaining First with `60 s` anti-starvation guard)** cuts the shorter concurrent session's TTFT nearly in half (**`76.38 s → 39.44 s`, `-48.4%`**) and reduces mean TTFT by **`-15.4%`** with **`+0 MiB` VRAM** and no decode chunk-size impact (no code change required; ready for next scheduled restart if approved).
+- **Takeaway:** Baseline reproduced live `:8400` (`~77 s / 162.92 s`) within `0.6 s` / `2.8%`.
+
+### 5.1 Extended SJF Stress Evaluation (Continuous Short Arrivals, 1-Long + 8-Short Burst, 60s Anti-Starvation & Background Decode ITL)
+
+Evaluated `--prefill-policy 0` (equal shares) vs `--prefill-policy 1` (SJF, `prefill_age_s = 60 s`) on staging `:8404` (`HOUSHO_MUSE_ATTN=tc`, `batch=1024`, `chunk=1024`, `--seqs 16`) with a live concurrent background decode stream measuring inter-token latency (`ITL`):
+
+| Scenario (`HOUSHO_MUSE_ATTN=tc`, `chunk=1024`) | Policy | Short TTFT (`p50 / p95 / max / mean`) | Long TTFT (`p50 / p95-max`) | BG-Decode ITL (`p50 / p95 / max`) | `pure_dec` (`ms/st`) | `qwait_max` |
+|---|---|---:|---:|---:|---:|---:|
+| **S1: Continuous short** (`18 × 6.1K` every `3.5s` + `1 × 82.8K` long, triggers `age > 60s` + `180`-tok BG-decode) | `policy=0` (equal) | `20.91 / 25.66 / 25.66 / 19.99 s` | `108.97 s` (`n=1`) | `555.0 / 619.5 / 639.1 ms` | `20.94` | `2.96 s` |
+| **S1: Continuous short** *(same)* | `policy=1` (SJF `60s`) | **`4.96` (`-76.3%`)** / **`46.14` (`+79.8%`!)** / `46.14` / `7.25 s` | **`104.66 s` (`-4.0%`)** | `525.5 / 640.4 / 657.8 ms` | `21.31` | **`42.33 s`** |
+| **S2: Mixed burst** (`3 rounds × [1 × 53.3K long + 8 × 3.1K short simultaneous + 120-tok BG-decode]`) | `policy=0` (equal) | `16.89 / 17.09 / 17.09 / 16.55 s` | `43.99 / 44.18 s` (`n=3`) | `544.6 / 633.1 / 648.6 ms` | `20.93` | `0.51 s` |
+| **S2: Mixed burst** *(same)* | `policy=1` (SJF `60s`) | **`8.33` (`-50.7%`) / `14.52` (`-15.0%`)** / `14.58` / `9.06 s` | **`43.12 / 43.27 s` (`-2.1%`)** | `519.4 / 633.5 / 649.7 ms` | `21.24` | `12.45 s` |
+
+- **Trade-off for production decision (owner approval required before changing prod flags):**
+  - Long-request TTFT **never regressed** (`-4.0%` in S1, `-2.1%` p95/max in S2), and background decode ITL stayed essentially unchanged (`p50 -5%`, `p95 +0.1%..+3.4%`, `pure_dec +1.5..+1.8%`).
+  - However, in **S1**, once the `82.8K` long prompt crosses `prefill_age_s = 60 s`, SJF switches to **100% exclusive priority** for the aged long prompt until completion, causing the 1–2 short requests arriving right at `t ≈ 60 s` to wait `42.33 s` (**short `p95` worsened `25.66 s → 46.14 s` [`+79.8%`]** even while short `p50` dropped `-76.3%`).
+  - Thus `:8402` (`zelpm-site`, short contexts never hitting `60 s`) is a clean SJF win (`S2`), whereas `:8400` (`housho-code`) trades much faster typical short TTFT (`-76% p50`) against a worse short-tail spike during rare `>60 s` re-prefills.
+
+### 5.2 Exact GPU 7 Effective VRAM Budget for `HOUSHO_MUSE_KV_GLOBAL_PAGES` Expansion (Decision Material Only — Prod Unchanged)
+
+Derived from `telemetry.csv` (`118,694` samples over `16.5 h` on GPU 7), `nvidia-smi`, `/v1/stats`, and `src/native/cuda/muse_{model,attn}.cu`:
+
+| Budget Component (GPU 7 `A100 80GB`) | Exact Value (`MiB` / `GiB`) | Source / Basis |
+|---|---:|---|
+| Physical GPU 7 VRAM | **`+81,920 MiB`** (`80.00 GiB`) | `nvidia-smi -i 7` |
+| Current `housho-8400` peak (`17,000` global pages = `13,812.5 MiB`) | `-30,540 MiB` (`29.82 GiB`) | `telemetry.csv` max (`30,256–30,540 MiB`) |
+| Co-resident Haru (2 procs: `12,742 + 12,836 MiB`) + sys peak | `-28,618 MiB` (`27.95 GiB`) | `telemetry.csv` max (`26,372–28,618 MiB`, `+2,246 MiB` observed spike!) |
+| Rollback `fast` score WS (`276 MiB`) + concurrent prefill/decode scratch (`512 MiB`) | `-788 MiB` (`0.77 GiB`) | `HOUSHO_MUSE_ATTN_WS_MB=272` + `g_tc` / batch scratch |
+| Allocator fragmentation + per-session tail-page rounding (`~20 × 0.81 MiB` + Haru CUDA cache) | `-1,024 MiB` (`1.00 GiB`) | Conservative fragmentation reserve |
+| Agreed free-VRAM rollback floor (`2.0 GiB`) + Haru future burst reserve (`2.0 GiB`) | `-4,096 MiB` (`4.00 GiB`) | `docs/muse-tc-ops.md` Criterion 4 + safety buffer |
+| **Effective Available VRAM for Additional Global KV Pages** | **`16,854 MiB` (`16.46 GiB`)** | Net headroom after all deductions |
+
+- **Exact cost per global KV page:** `64 pos × 13 Full-Attn layers × 2 (K,V) × 2 (NKV) × 128 (HD) × 2 B (FP16)` = **`851,968 B` (`832 KiB` = `0.8125 MiB` / page)** (`+1,000 pages = +812.5 MiB = +64,000 positions`).
+- **Candidate expansion options (for owner decision; prod remains `17,000` until approved):**
+  - **Option A (Conservative, recommended): `17,000 → 24,000` pages (`+7,000` pages / `+448K` pos → `1.536M` pos total)**: costs **`+5,687.5 MiB` (`+5.55 GiB`)** (33.7% of effective headroom), leaving **`11.2 GiB` effective reserve** (`17.1 GiB` physical free even at Haru's observed peak); drops current `978K`-token utilization from **`90.0% → 63.7%`** (well below the `85%` alert threshold).
+  - **Option B (Medium): `17,000 → 28,000` pages (`+11,000` pages / `+704K` pos → `1.792M` pos total)**: costs **`+8,937.5 MiB` (`+8.73 GiB`)**, leaving **`7.9 GiB` effective reserve** (`13.8 GiB` physical free at Haru peak); drops `978K`-token utilization to **`54.6%`**.
+  - **Upper bound caution:** `> 32,000` pages (`+12.2 GiB+`) pushes effective reserve below `5 GiB` and is not recommended while Haru co-resides on GPU 7.
 
 ## 6. Read-Only Security Record: `glibc` & `LANG`/`NLSPATH` Surface (`2026-12-30`, No System Updates Performed)
 

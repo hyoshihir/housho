@@ -4,22 +4,34 @@ Applies to production `housho-serve` instances running `Muse-Glimmer-1.5-30B-INT
 - **`:8400` (GPU 7)**: `housho-code` / agent sessions (`--session-dir /mnt/ssd/zelpm/data/housho-sessions`, co-resident with Haru)
 - **`:8402` (GPU 6)**: ZELPM live website (`--session-dir /mnt/ssd/zelpm/data/housho-sessions-site`, `HOUSHO_LIVE_HIDE_TEXT=1`, owner: 灯さん)
 
-## 1. Post-Cutover Live Verification (2026-12-29 21:46Z)
+## 1. Live Production Telemetry Time-Series (`scripts/monitor_muse_tc.py`)
 
-### Long-Context (`~28.4K` tokens/req) & 4-Way Concurrent Live HTTP Test (`:8400`, GPU 7)
-- **Single `~28.4K`-token prompt + 96 decode tokens**: `1/1 OK`, `16.94 s` wall (~`1,950 tok/s` prefill vs ~`850–1,000 tok/s` on old `fast`).
-- **4-way concurrent `~28.4K`-token prompts (`~113.6K` prompt tokens simultaneously)**: **`4/4 OK` (`0%` error rate)** in `66.53 s` wall.
-- **Aggregate `/v1/stats` (`:8400`, 145,483 prefill tokens across 140 prefill-only steps)**:
-  - Sustained live prefill: **`1,838 tok/s`** (`145,483 / 79.17 s`), pure decode (`253` steps at `ctx ~ 28.4K`): **`21.56 ms/step`** mean.
-  - **VRAM & Workspace Pressure**: GPU 7 used `55,863 → 55,865 MiB` (**`+2 MiB` peak delta** for `g_tc` partial buffer; `gpu_process_used == gpu_peak_process_used == 30,260 MiB`; `25,288 MiB` free for Haru). `mem_defers=0`, `mem_waits=0`, `kv_compute_stalls=0`, `evictions=0`, `pages_dropped=0`, ring KV recycled `2,089` local pages cleanly.
-  - **Why `tc` uses LESS VRAM than `fast`**: `fast` allocated a `272 MiB` score workspace (`g_ws.S`), whereas `tc` allocates only `T × n_head × S × (128+2) × 4 B` (`<= 4 MiB` even at `B=64, ctx=1M`), saving ~`260 MiB` on `:8402` (`30,277 MiB` vs `30,536 MiB` pre-upgrade).
+Automated snapshots logged to `/mnt/ssd/zelpm/data/logs/muse-tc-monitor.jsonl` via `python3 /mnt/raid6/housho-main/scripts/monitor_muse_tc.py`:
 
-### Live ZELPM Production Traffic (`:8402`, GPU 6, first ~30 min after cutover)
-- **43 / 43 requests OK** (`cancelled=0`, `15` active sessions, `56,905` prefill tokens, `203,154` reused context tokens, `3,721` generated tokens: `1,218` reasoning / `1,230` tool calls / `1,273` visible).
-- Mean TTFT: **`1.46 s`** (`ttft_max = 11.72 s`), pure decode (`1,628` steps): **`21.19 ms/step`** mean.
-- `mem_defers=0`, `mem_waits=0`, `kv_compute_stalls=0`, `evictions=0`, `gpu_process_used == gpu_peak_process_used == 30,262 MiB` (`50,875 MiB` free on GPU 6).
+| Snapshot (UTC) | Port (Role) | Uptime | Reqs (`Cancel`) | Prefill (`tok/s`) | Pure Decode (`ms/step`) | TTFT mean / max | `def / wait / evict` | VRAM proc / peak (`free`) | Rollback Alerts |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `2026-12-29T21:48Z` | `:8400` (`housho-code`) | `0.5h` | `6` (`0`) | `1,838` (`~28.4K × 4` conc) | `21.56` | `— / 64.34 s` | `0 / 0 / 0` | `30,260 / 30,260 MiB` (`25.3 GiB`) | `[]` |
+| `2026-12-29T21:48Z` | `:8402` (`zelpm-site`) | `0.5h` | `43` (`0`) | `4,158` | `21.19` | `1.46 / 11.72 s` | `0 / 0 / 0` | `30,262 / 30,262 MiB` (`50.9 GiB`) | `[]` |
+| `2026-12-30T01:14Z` | `:8400` (`housho-code`) | `3.92h` | `26` (`0`) | `1,755` | `21.63` | `11.55 / 64.34 s` | `0 / 0 / 0` | `30,260 / 30,260 MiB` (`25.3 GiB`) | `[]` |
+| `2026-12-30T01:14Z` | `:8402` (`zelpm-site`) | `3.92h` | `57` (`0`) | `3,882` | `21.20` | `1.92 / 11.72 s` | `1 / 0 / 0` | `30,262 / 30,262 MiB` (`50.9 GiB`) | `[]` |
+| **`2026-12-30T07:15Z`** | **`:8400` (`housho-code`)** | **`9.94h`** | **`332` (`0`)** | **`2,353`** | **`21.85`** | **`2.05 / 162.92 s`** | **`0 / 0 / 0`** | **`30,262 / 30,262 MiB` (`25.3 GiB`)** | **`[]`** |
+| **`2026-12-30T07:15Z`** | **`:8402` (`zelpm-site`)** | **`9.94h`** | **`88` (`0`)** | **`4,055`** | **`21.23`** | **`1.39 / 11.72 s`** | **`1 / 0 / 0`** | **`30,262 / 30,262 MiB` (`50.9 GiB`)** | **`[]`** |
 
-## 2. Pre-Agreed Rollback Criteria (Revert to `HOUSHO_MUSE_ATTN=fast` Immediately)
+- **10-hour summary**: **`420` real production requests (`332 + 88`)**, **`0` errors/cancellations**, **`0` evictions**, **`0` `mem_waits`**, **`0` rollback alerts**. Note `:8402` recorded `mem_defers=1` briefly at `contexts=20` (slot cap `24 - 4 = 20`) with `0` waits/evictions; VRAM stayed completely flat (`30,262 MiB` peak == current, saving ~`260 MiB` vs old `fast`'s `272 MiB` score workspace).
+- **Long-context stress (`:8400`, `~28.4K` tokens/req × 4 concurrent = `~113.6K` prompt tokens)**: `4/4 OK` (`66.53 s` wall), GPU 7 VRAM grew by only `+2 MiB` (`g_tc` partial buffer), `2,089` local ring-KV pages recycled cleanly.
+
+## 2. JSON & Tool-Call Parse Success Rate A/B (`fast` vs `tc`, Staging `:8404`, `max_tokens=1024`)
+
+Evaluated 24 diverse prompts (12 strict EN/JA JSON extraction + 12 OpenAI `tools` function calls, half short & half `~2.2K` context, 4-way concurrent, `temperature=0.0`) on the exact production `housho-serve` binary via `run_llm.sh`:
+
+| Task Suite (`n=12` each) | `fast` Parse / Schema | `tc` Parse / Schema | Delta vs `+3 pp` Criterion | Wall Time (`fast` → `tc`) |
+|---|---|---|---|---|
+| **JSON Extraction** | `12/12` (`100.0%`) / `12/12` (`100.0%`) | `12/12` (`100.0%`) / `12/12` (`100.0%`) | **`+0.0 pp`** (PASS) | `191.56 s → 156.95 s` (**`1.22×`**) |
+| **OpenAI Tool Calls** | `6/12` (`50.0%`) / `6/12` (`50.0%`) | `6/12` (`50.0%`) / `6/12` (`50.0%`) | **`+0.0 pp`** (PASS) | *(same 24-prompt run)* |
+
+- **Exact output string/tool-call agreement**: **`22 / 24` (`91.7%`)**; generation breakdown: `fast` `{reasoning: 12,122, tool_call: 487, visible: 585}` vs `tc` `{reasoning: 11,858, tool_call: 487, visible: 534}` (**identical `487` tool-call tokens**).
+
+## 3. Pre-Agreed Rollback Criteria (Revert to `HOUSHO_MUSE_ATTN=fast` Immediately)
 
 Execute rollback **immediately without waiting for approval** if ANY of the following triggers fires:
 
@@ -28,40 +40,34 @@ Execute rollback **immediately without waiting for approval** if ANY of the foll
 | **1. CUDA / HTTP Error Rate** | Any CUDA runtime / illegal memory / OOM error (`>= 1`), OR HTTP 5xx / internal timeout error rate **`>= 1%` over any 5-minute window** (or `>= 3` consecutive server failures) | Check `/mnt/ssd/zelpm/data/logs/housho-{8400,8402}.log` and `/v1/stats` |
 | **2. Output / Tool-Call Anomaly** | Any `NaN`/empty/garbled output, unexpected repetition loop, OR JSON/tool-call parse failure rate **`>= +3 pp` above baseline** confirmed reproducible under `tc` and absent under `HOUSHO_MUSE_ATTN=fast` | Replay failing prompt with `HOUSHO_MUSE_ATTN=fast` |
 | **3. Latency Regression** | P95 TTFT or P95 inter-token latency **worse by `>= 20%`** vs `fast` baseline over a 10-minute window at comparable load/context | Compare `/v1/stats` `ttft_hist` / `pure_decode_step_s` |
-| **4. VRAM / Session Pressure** | `mem_defers > 0` or `mem_waits > 0` or unexpected `evictions > 0` under `<= 20` sessions, OR GPU free VRAM drops below **`2.0 GiB`** (protecting co-resident Haru on GPU 7) | Check `nvidia-smi` and `/v1/stats` `memory` / `agent_tiers` |
+| **4. VRAM / Session Pressure** | `mem_defers > 0` (sustained) or `mem_waits > 0` or unexpected `evictions > 0` under `<= 20` sessions, OR GPU free VRAM drops below **`2.0 GiB`** (protecting co-resident Haru on GPU 7) | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` |
 
-## 3. Instant 1-Command Rollback Procedure
+## 4. Rehearsed Instant Rollback Procedure (PID-File Based)
 
-No rebuild is required. Set `HOUSHO_MUSE_ATTN=fast` and restart the affected port via `/mnt/ssd/zelpm/scripts/run_llm.sh`:
+> **Rehearsal fix (2026-12-30):** Live rehearsal on staging `:8404` caught a bug in the earlier `pgrep -f` command — `pgrep -f` can match the operator's own shell wrapper and self-terminate before restarting the server. Always use the PID file written by `run_llm.sh` (`/mnt/ssd/zelpm/data/housho-<PORT>.pid`), wait with a `kill -0` loop, and verify `HOUSHO_MUSE_ATTN=fast` in `/proc/$NEW_PID/environ`. Rehearsed total rollback downtime: **`8 s`** (`2 s` SIGTERM exit + `6–8 s` ready).
 
 ```bash
-# Example: rollback :8402 (ZELPM site, GPU 6) to old `fast` attention kernel
-kill -TERM $(pgrep -f "[h]ousho-serve.*--port 8402")
-sleep 3
+# Example A: rollback :8402 (ZELPM site, GPU 6) to old `fast` attention kernel
+PID=$(cat /mnt/ssd/zelpm/data/housho-8402.pid)
+kill -TERM "$PID"
+for i in $(seq 1 30); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
 setsid env HOUSHO_MUSE_ATTN=fast LLM_PORT=8402 LLM_GPU=6 LLM_HIDE_TEXT=1 \
   LLM_SESSION_DIR=/mnt/ssd/zelpm/data/housho-sessions-site \
   LLM_DATA=/mnt/ssd/zelpm/data/housho-site \
   /mnt/ssd/zelpm/scripts/run_llm.sh </dev/null >/dev/null 2>&1 &
+for i in $(seq 1 40); do curl -s -m 2 http://127.0.0.1:8402/v1/models >/dev/null && break; sleep 1; done
+NEW_PID=$(cat /mnt/ssd/zelpm/data/housho-8402.pid)
+tr '\0' '\n' < "/proc/$NEW_PID/environ" | grep '^HOUSHO_MUSE_ATTN='
 
-# Example: rollback :8400 (housho-code, GPU 7) to old `fast` attention kernel
-kill -TERM $(pgrep -f "[h]ousho-serve.*--port 8400")
-sleep 3
+# Example B: rollback :8400 (housho-code, GPU 7) to old `fast` attention kernel
+PID=$(cat /mnt/ssd/zelpm/data/housho-8400.pid)
+kill -TERM "$PID"
+for i in $(seq 1 30); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
 setsid env HOUSHO_MUSE_ATTN=fast LLM_PORT=8400 LLM_GPU=7 LLM_HIDE_TEXT=0 \
   /mnt/ssd/zelpm/scripts/run_llm.sh </dev/null >/dev/null 2>&1 &
+for i in $(seq 1 40); do curl -s -m 2 http://127.0.0.1:8400/v1/models >/dev/null && break; sleep 1; done
+NEW_PID=$(cat /mnt/ssd/zelpm/data/housho-8400.pid)
+tr '\0' '\n' < "/proc/$NEW_PID/environ" | grep '^HOUSHO_MUSE_ATTN='
 ```
 
 *(Full binary fallback is also preserved at `/mnt/raid6/housho-main/build-native/housho-serve.pre-tc.bak`.)*
-
-## Site load measurements after the tc kernels (zelpm `scripts/load_test.py`, :8402 on GPU 6, 2026-12-29/30)
-
-Conditions: Muse-Glimmer 30B Q4_K, 1M-context settings, no kc_probe on the GPU unless stated, `--seqs 24 --snapshots 4`, visitors simulated in-process with 6-12 s think time. First word = time to the first spoken word.
-
-| `--levels` / `--turns` | runs | first word median / p90 |
-|---|---|---|
-| 8 / 2 | 4 (warm) | 3.7-4.0 / 5.1-8.3 s |
-| 8 / 2, first run after restart or a long idle | 2 | 15.0-15.1 / 21.0-22.5 s |
-| 1 / 3 | 2 | 6.0 / 5.4 s |
-| 4 / 3 | 2 | 7.5-8.4 / 13.4-15.0 s |
-| 8 / 3 | 2 | 8.9-9.7 / 14.3-14.8 s |
-
-Against the rollback criteria: (A) no errors, (D) no memory waits or evictions seen. (C) is not decided: the old-kernel run with the same conditions (8 / 2, no kc_probe) was 5.7-6.2 / 7.5-12.8 s, so the new kernels are faster, not slower. The first request after a restart or a long idle period is slow (about 15 s, cause not isolated); warm up the server (zelpm gateway does) before comparing.

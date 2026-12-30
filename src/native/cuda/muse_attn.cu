@@ -483,10 +483,6 @@ int env_int(const char * name, int dflt) {
 // paged FP16 KV pool (page_len == 64 == BN), so every 64-key tile is a single contiguous page with zero per-token
 // page-table lookups, zero 272 MiB score-workspace cliff (works up to 1M context), and strict ring-KV/poison safety.
 
-__device__ __forceinline__ __half clamp_f2h(float v) {
-    return __float2half_rn(fminf(fmaxf(v, -65504.f), 65504.f));
-}
-
 __device__ __forceinline__ __half2 clamp_f2h2(float a, float b) {
     return __floats2half2_rn(fminf(fmaxf(a, -65504.f), 65504.f), fminf(fmaxf(b, -65504.f), 65504.f));
 }
@@ -1091,7 +1087,7 @@ void ensure_tc_dec_rows(int n_dec) {
 }
 
 inline bool tc_use_prefill_fa2(int run_len, int pos0) {
-    return (run_len >= 64) || (run_len >= 32 && pos0 >= 192) || (run_len >= 16 && pos0 >= 448);
+    return (run_len >= 96) || (run_len >= 64 && pos0 >= 48) || (run_len >= 32 && pos0 >= 192) || (run_len >= 16 && pos0 >= 448);
 }
 
 inline bool tc_use_decode_gqa(int n_dec, int max_pos) {

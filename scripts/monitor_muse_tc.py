@@ -2,15 +2,19 @@
 """Production telemetry monitor for housho-serve (:8400 / :8402) under HOUSHO_MUSE_ATTN=tc.
 Polls /v1/stats, /v1/live, and nvidia-smi, computes TTFT & queue-wait p50/p95/p99/max,
 global/local KV pool utilization, and live tool-call parse failure counters, and evaluates
-alert conditions with hysteresis (KV fire >=85% sustained N samples, clear <80%) and
-event-delta tracking (mem_waits / evictions / kv_stalls fire on new increments, not forever)
-so alert fire counts themselves are observable across time.
+alert conditions with:
+  - Hysteresis on KV util (fire >=85% sustained N samples, clear <80%) and free VRAM (<2GiB / >=3GiB)
+  - Monotonic counter delta tracking with explicit server-restart handling (uptime_h drop or counter reset
+    never produces a negative delta; resets hysteresis state cleanly and tracks restart_count)
+  - Persistent alert fire counts + last_poll_epoch for independent freshness/liveness checking
+    (`--check-freshness --max-age-sec 900`, exits 3 if monitor stopped polling).
 """
 import argparse
 import datetime
 import json
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -23,7 +27,6 @@ def fetch_json(url: str) -> dict:
 
 
 def hist_percentile(counts: list, edges: list, q: float, max_val: float) -> float:
-    """Linear-interpolated percentile over WaitHist buckets (15 edges -> 16 buckets), capped by max_val."""
     total = sum(counts)
     if total <= 0 or not edges:
         return 0.0
@@ -42,7 +45,6 @@ def hist_percentile(counts: list, edges: list, q: float, max_val: float) -> floa
 
 
 def ttft_tail_buckets(counts: list, edges: list) -> dict:
-    """Return non-zero TTFT bucket counts above ~15.8s for outlier visibility."""
     out = {}
     for i, c in enumerate(counts):
         if not c:
@@ -86,16 +88,16 @@ def evaluate_alerts_with_state(
     vram_lo_mib: int = 2048,
     vram_clear_mib: int = 3072,
 ) -> tuple[list, list, dict]:
-    """Stateful alert evaluator with hysteresis and delta event counting.
-    Returns (active_alerts, new_alerts, updated_pstate).
-    """
+    """Stateful alert evaluator with hysteresis, restart-safe delta counting, and fire counts."""
     st = {
         "kv_active": bool(pstate.get("kv_active", False)),
         "kv_streak": int(pstate.get("kv_streak", 0)),
         "vram_active": bool(pstate.get("vram_active", False)),
+        "prev_uptime_h": pstate.get("prev_uptime_h"),
         "prev_mem_waits": pstate.get("prev_mem_waits"),
         "prev_evictions": pstate.get("prev_evictions"),
         "prev_kv_stalls": pstate.get("prev_kv_stalls"),
+        "restart_count": int(pstate.get("restart_count", 0)),
         "fire_counts": dict(
             pstate.get(
                 "fire_counts",
@@ -105,6 +107,32 @@ def evaluate_alerts_with_state(
     }
     for k in ("kv_global_util", "mem_waits", "evictions", "kv_stalls", "low_vram", "tool_malformed"):
         st["fire_counts"].setdefault(k, 0)
+
+    # Detect server restart via uptime drop (or monotonic counter reset)
+    cur_up = rec.get("uptime_h")
+    restarted = False
+    if cur_up is not None and st["prev_uptime_h"] is not None and float(cur_up) + 1e-4 < float(st["prev_uptime_h"]):
+        restarted = True
+    if not restarted:
+        for field, prev_key in (
+            ("mem_waits", "prev_mem_waits"),
+            ("evictions", "prev_evictions"),
+            ("kv_compute_stalls", "prev_kv_stalls"),
+        ):
+            if st[prev_key] is not None and int(rec.get(field, 0)) < int(st[prev_key]):
+                restarted = True
+                break
+    if cur_up is not None:
+        st["prev_uptime_h"] = float(cur_up)
+    if restarted:
+        st["restart_count"] += 1
+        # Reset stale hysteresis latch on fresh server process; keep fire_counts & restart_count cumulative
+        st["kv_active"] = False
+        st["kv_streak"] = 0
+        st["vram_active"] = False
+
+    rec["server_restarted"] = restarted
+    rec["restart_count"] = st["restart_count"]
 
     active = []
     new_alerts = []
@@ -140,15 +168,12 @@ def evaluate_alerts_with_state(
     if st["vram_active"]:
         active.append(f"LOW_FREE_VRAM:{free_mib}MiB<{vram_lo_mib}MiB")
 
-    # 3. Monotonic counters -> delta alerting (fires ONLY on new increments, not forever on historical count)
+    # 3. Monotonic counters -> restart-safe non-negative delta alerting
     def check_delta(field: str, prev_key: str, count_key: str, tag: str) -> int:
-        cur = int(rec.get(field, 0))
+        cur = max(0, int(rec.get(field, 0)))
         prev = st[prev_key]
-        if prev is None:
-            # First sample with state initialized: record baseline; only fire if cur > 0 on brand-new observation
-            delta = cur
-        elif cur < int(prev):
-            # Server restarted (counter reset)
+        if prev is None or restarted or cur < int(prev):
+            # Counter reset on restart (or initial sample): never negative; 0 stays silent, >0 counts new events since boot
             delta = cur
         else:
             delta = cur - int(prev)
@@ -177,9 +202,26 @@ def evaluate_alerts_with_state(
     rec["kv_streak"] = st["kv_streak"]
     rec["active_alerts"] = active
     rec["new_alerts"] = new_alerts
-    rec["alerts"] = active  # backwards-compatible key
+    rec["alerts"] = active
     rec["alert_fire_counts"] = dict(st["fire_counts"])
     return active, new_alerts, st
+
+
+def check_freshness(state_path: Path, max_age_sec: int, now_epoch: float | None = None) -> tuple[int, str]:
+    """Independent liveness check: verifies monitor state file exists and was updated within max_age_sec."""
+    now = time.time() if now_epoch is None else float(now_epoch)
+    if not state_path.exists():
+        return 3, f"STALE_MONITOR: state file missing ({state_path})"
+    try:
+        st = json.loads(state_path.read_text(encoding="utf-8"))
+        last_ep = float(st.get("last_poll_epoch", 0.0))
+        last_utc = st.get("last_poll_utc", "unknown")
+    except Exception as e:
+        return 3, f"STALE_MONITOR: unreadable state file ({e})"
+    age = now - last_ep
+    if last_ep <= 0.0 or age > max_age_sec:
+        return 3, f"STALE_MONITOR: last_poll={last_utc} age={age:.1f}s > max_age={max_age_sec}s"
+    return 0, f"FRESH_MONITOR: last_poll={last_utc} age={age:.1f}s <= max_age={max_age_sec}s"
 
 
 def collect_port(
@@ -279,27 +321,39 @@ def collect_port(
 
 
 def self_test() -> int:
-    """Verify hysteresis (85% fire x2 sustain, <80% clear) and monotonic delta counting."""
+    """Verify hysteresis, restart reset (no negative delta!), and freshness check."""
     st = {}
+    # (uptime_h, g_pct, mw, exp_kv_act, exp_kv_new, exp_kv_cnt, exp_mw_delta, exp_mw_cnt, exp_restarted)
     seq = [
-        (84.0, 0, False, False, 0, 0),  # below hi
-        (85.5, 0, False, False, 0, 0),  # 1st sample >= 85 (sustain=2 -> pending, not fired yet)
-        (86.0, 1, True,  True,  1, 1),  # 2nd sample >= 85 -> KV fire #1; mem_waits +1 -> fire #1
-        (82.0, 1, True,  False, 1, 1),  # between 80..85 -> KV stays active (no new fire); mem_waits delta=0 (quiet!)
-        (79.9, 1, False, False, 1, 1),  # < 80 -> KV clears!
-        (85.0, 1, False, False, 1, 1),  # 1st sample >= 85 again -> pending
-        (85.2, 2, True,  True,  2, 2),  # 2nd sample >= 85 -> KV fire #2; mem_waits +1 -> fire #2
+        (1.0, 84.0, 0, False, False, 0, 0, 0, False),  # below hi
+        (2.0, 85.5, 0, False, False, 0, 0, 0, False),  # 1st >= 85 (pending)
+        (3.0, 86.0, 5, True,  True,  1, 5, 1, False),  # 2nd >= 85 -> KV fire #1; mw +5 -> fire #1
+        (4.0, 82.0, 5, True,  False, 1, 0, 1, False),  # hysteresis hold; mw delta=0 (quiet)
+        (0.1, 10.0, 0, False, False, 1, 0, 1, True),   # SERVER RESTART: mw 5->0 => delta=0 (NOT -5!), kv cleared
+        (0.2, 85.0, 0, False, False, 1, 0, 1, False),  # 1st >= 85 after restart (pending)
+        (0.3, 86.0, 2, True,  True,  2, 2, 2, False),  # 2nd >= 85 -> KV fire #2; mw +2 -> fire #2
+        (0.05, 5.0, 1, False, False, 2, 1, 3, True),   # RESTART with 1 immediate wait => delta=1 (not -1), fire #3
     ]
-    for idx, (g_pct, mw, exp_kv_act, exp_kv_new, exp_kv_cnt, exp_mw_cnt) in enumerate(seq):
-        rec = {"kv_global_util_pct": g_pct, "mem_waits": mw, "evictions": 0, "kv_compute_stalls": 0, "gpu": {"mem_free_mib": 25000}}
+    for idx, (up, g_pct, mw, exp_kv_act, exp_kv_new, exp_kv_cnt, exp_mw_d, exp_mw_cnt, exp_rst) in enumerate(seq):
+        rec = {"uptime_h": up, "kv_global_util_pct": g_pct, "mem_waits": mw, "evictions": 0, "kv_compute_stalls": 0, "gpu": {"mem_free_mib": 25000}}
         active, new_a, st = evaluate_alerts_with_state(rec, st, kv_hi=85.0, kv_lo=80.0, kv_sustain=2)
-        kv_act = any(a.startswith("KV_GLOBAL_UTIL:") for a in active)
-        kv_new = any(a.startswith("KV_GLOBAL_UTIL:") for a in new_a)
-        assert kv_act == exp_kv_act, f"step {idx}: kv_act={kv_act} != {exp_kv_act}"
-        assert kv_new == exp_kv_new, f"step {idx}: kv_new={kv_new} != {exp_kv_new}"
-        assert st["fire_counts"]["kv_global_util"] == exp_kv_cnt, f"step {idx}: kv_cnt={st['fire_counts']['kv_global_util']} != {exp_kv_cnt}"
-        assert st["fire_counts"]["mem_waits"] == exp_mw_cnt, f"step {idx}: mw_cnt={st['fire_counts']['mem_waits']} != {exp_mw_cnt}"
-    print("SELF-TEST PASS: KV hysteresis (fire>=85% x2, clear<80%) & mem_waits delta fire counts verified (7/7 steps)")
+        assert rec["mem_waits_delta"] == exp_mw_d and rec["mem_waits_delta"] >= 0, f"step {idx}: mw_delta={rec['mem_waits_delta']}"
+        assert rec["server_restarted"] == exp_rst, f"step {idx}: restarted={rec['server_restarted']} != {exp_rst}"
+        assert any(a.startswith("KV_GLOBAL_UTIL:") for a in active) == exp_kv_act, f"step {idx}: kv_act mismatch"
+        assert any(a.startswith("KV_GLOBAL_UTIL:") for a in new_a) == exp_kv_new, f"step {idx}: kv_new mismatch"
+        assert st["fire_counts"]["kv_global_util"] == exp_kv_cnt, f"step {idx}: kv_cnt mismatch"
+        assert st["fire_counts"]["mem_waits"] == exp_mw_cnt, f"step {idx}: mw_cnt mismatch"
+    assert st["restart_count"] == 2
+
+    # Freshness check unit test
+    tmp_st = Path("/tmp/muse-tc-monitor-selftest-state.json")
+    tmp_st.write_text(json.dumps({"last_poll_epoch": 1000.0, "last_poll_utc": "2026-12-30T00:00:00Z"}))
+    rc_ok, _ = check_freshness(tmp_st, max_age_sec=900, now_epoch=1500.0)
+    rc_stale, _ = check_freshness(tmp_st, max_age_sec=900, now_epoch=2500.0)
+    tmp_st.unlink(missing_ok=True)
+    assert rc_ok == 0 and rc_stale == 3, f"freshness test failed: ok={rc_ok} stale={rc_stale}"
+
+    print("SELF-TEST PASS: hysteresis (85% x2 / <80%), restart reset (zero negative deltas, 2 restarts), and freshness check (rc=0/3) verified (8+2 steps)")
     return 0
 
 
@@ -310,6 +364,8 @@ def main() -> int:
     ap.add_argument("--kv-hi", type=float, default=85.0)
     ap.add_argument("--kv-lo", type=float, default=80.0)
     ap.add_argument("--kv-sustain", type=int, default=2)
+    ap.add_argument("--check-freshness", action="store_true", help="Exit 0 if last poll <= max-age-sec, else exit 3")
+    ap.add_argument("--max-age-sec", type=int, default=900)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
@@ -317,6 +373,11 @@ def main() -> int:
         return self_test()
 
     state_path = Path(args.state)
+    if args.check_freshness:
+        rc, msg = check_freshness(state_path, args.max_age_sec)
+        print(msg)
+        return rc
+
     state = {}
     if state_path.exists():
         try:
@@ -324,21 +385,23 @@ def main() -> int:
         except Exception:
             state = {}
 
+    now_ep = time.time()
+    ts_utc = datetime.datetime.fromtimestamp(now_ep, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     port_recs = []
-    new_state = {}
+    ports_state = state.get("ports", state) if isinstance(state.get("ports"), dict) else state
+    new_ports_state = {}
     for port, gpu_idx, role in PORTS:
-        rec, pstate = collect_port(port, gpu_idx, role, state.get(str(port), {}), args.kv_hi, args.kv_lo, args.kv_sustain)
+        rec, pstate = collect_port(port, gpu_idx, role, ports_state.get(str(port), {}), args.kv_hi, args.kv_lo, args.kv_sustain)
         port_recs.append(rec)
-        new_state[str(port)] = pstate
+        new_ports_state[str(port)] = pstate
 
-    snap = {
-        "ts_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "ports": port_recs,
-    }
+    snap = {"ts_utc": ts_utc, "ts_epoch": round(now_ep, 2), "ports": port_recs}
     log_path = Path(args.log)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(snap, ensure_ascii=False) + "\n")
+
+    new_state = {"last_poll_utc": ts_utc, "last_poll_epoch": round(now_ep, 2), "ports": new_ports_state}
     state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     any_new = False

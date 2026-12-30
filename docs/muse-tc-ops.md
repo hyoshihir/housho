@@ -56,7 +56,7 @@ Execute rollback **immediately without waiting for approval** if ANY of the foll
 | **1. CUDA / HTTP Error Rate** | Any CUDA runtime / illegal memory / OOM error (`>= 1`), OR HTTP 5xx / internal timeout error rate **`>= 1%` over any 5-minute window** (or `>= 3` consecutive server failures) | Check `/mnt/ssd/zelpm/data/logs/housho-{8400,8402}.log` and `/v1/stats` |
 | **2. Output / Tool-Call Anomaly** | Any `NaN`/empty/garbled output, unexpected repetition loop, OR JSON/tool-call parse failure rate **`>= +3 pp` above baseline** confirmed reproducible under `tc` and absent under `HOUSHO_MUSE_ATTN=fast` | Replay failing prompt with `HOUSHO_MUSE_ATTN=fast` |
 | **3. Latency Regression** | P95 TTFT or P95 inter-token latency **worse by `>= 20%`** vs `fast` baseline over a 10-minute window at comparable load/context | Compare `/v1/stats` `ttft_hist` / `pure_decode_step_s` |
-| **4. VRAM / Session Pressure** | Global KV util **`>= 85%` sustained 2 samples (hysteresis clear `< 80%`)**, OR new increment (`delta > 0`) in `mem_waits` / `evictions` / `kv_compute_stalls`, OR GPU free VRAM `< 2.0 GiB` (clear `>= 3.0 GiB`, protecting co-resident Haru on GPU 7). Alert fire counts are persisted across polls in `muse-tc-monitor-state.json`. | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` (`active_alerts`, `new_alerts`, `alert_fire_counts`) |
+| **4. VRAM / Session Pressure** | Global KV util **`>= 85%` sustained 2 samples (hysteresis clear `< 80%`)**, OR new increment (`delta > 0`, restart-safe: `uptime_h` drop / counter reset never produces negative delta) in `mem_waits` / `evictions` / `kv_compute_stalls`, OR GPU free VRAM `< 2.0 GiB` (clear `>= 3.0 GiB`). Alert fire counts, `restart_count`, and `last_poll_epoch` are persisted in `muse-tc-monitor-state.json`; liveness checked via `--check-freshness --max-age-sec 900` (exits `3` if monitor stops). | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` (`--check-freshness`, `active_alerts`, `new_alerts`, `alert_fire_counts`) |
 
 ## 4. Rehearsed Instant Rollback Procedure (PID-File Based)
 
@@ -114,11 +114,26 @@ Evaluated `--prefill-policy 0` (equal shares) vs `--prefill-policy 1` (SJF, `pre
 | **S2: Mixed burst** *(same)* | `policy=1` (SJF `60s`) | **`8.33` (`-50.7%`) / `14.52` (`-15.0%`)** / `14.58` / `9.06 s` | **`43.12 / 43.27 s` (`-2.1%`)** | `519.4 / 633.5 / 649.7 ms` | `21.24` | `12.45 s` |
 | **S2: Mixed burst** *(same)* | **`policy=2` (Weighted SJF `0.625`: `640/384`)** | **`8.32` (`-50.7%`) / `14.50` (`-15.2%`)** / `14.58` / `9.05 s` | **`43.08 / 43.24 s` (`-2.1%`)** | **`519.5 / 633.2 / 651.5 ms`** | **`20.99`** | `12.45 s` |
 
-- **Weighted SJF (`--prefill-policy 2`, `--prefill-aged-share 0.625` default) eliminates the 60s short-tail cliff:**
-  - When both aged (`age > prefill_age_s`) and fresh prompts wait concurrently, `policy=2` reserves `prefill_aged_share` (default `62.5%` → `640` tokens of a `1,024`-token chunk, aligned to `64`-token FA2 tiles & KV pages) for aged prompts while guaranteeing the remaining `37.5%` (`384` tokens) to the shortest fresh prompt (spilling unused tokens in pass 1 so GPU utilization never drops).
-  - In **S1**, `policy=2 (0.625)` cuts short `p95/max` from **`46.14 s` (`policy=1`) / `25.66 s` (`policy=0`) down to `10.91 s` (`-76.4%` vs `policy=1`, `-57.5%` vs `policy=0`)** and `qwait_max` from **`42.33 s → 0.53 s`**, while preserving **short `p50` (`4.91 s`, `-76.5%`), long TTFT (`104.84 s`, `-3.8%`), and background decode ITL (`p95 613.6 ms`, `-1.0%`)** — beating both `policy=0` and `policy=1` across every metric simultaneously. In **S2**, `policy=2` matches `policy=1`'s pure win across all metrics. Production flags remain unchanged pending owner approval.
+- **S1 3-Repetition Repeatability (`policy=2`: `aged_share=0.50` vs `0.625`, `median [min..max]`, identical conditions):**
+  - `aged_share = 0.625` (`640/384`): Short `p50 = 4.92 s [4.85..4.98]`, **Short `p95/max = 10.79 s [10.64..10.97]`**, Long `105.96 s [104.90..106.15]`, ITL `p95 = 620.8 ms [616.7..629.7]`, `qwait_max = 0.50–0.54 s`.
+  - **`aged_share = 0.50` (`512/512`)**: Short `p50 = 4.92 s [4.91..4.96]`, **Short `p95/max = 8.55 s [8.52..8.58]` (`-20.8%`, non-overlapping!)**, Long `106.22 s [106.15..106.28]` (`+0.26 s` diff), ITL `p95 = 625.9 ms [625.4..626.5]`, `qwait_max = 0.44–0.53 s`.
+
+- **S3 Multi-Aged-Long Evaluation (`2 × ~64K` long prompts BOTH exceeding `age > 60 s` + `24 × 6.1K` short arriving every `3.8 s` + `200`-tok BG-Decode):**
+
+| Policy (`S3`, `chunk=1024`) | Short `p50` | Short `p95 / max` | Short `mean` | Long #1 / Long #2 TTFT | BG-Decode ITL `p50 / p95` | `pure_dec` | Wall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `policy=0` (equal) | `32.37 s` | `43.18 / 43.71 s` | `32.17 s` | `158.83 / 157.83 s` | `578.0 / 604.0 ms` | `21.14 ms` | `160.60 s` |
+| `policy=1` (exclusive SJF) | `5.10 s` | `67.79 / 68.43 s` (`+57.0%`) | `27.74 s` | `87.83 / 122.93 s` | `527.0 / 650.3 ms` | `20.78 ms` | `150.19 s` |
+| `policy=2` (`aged=0.625`: `640/384`) | `5.14 s` | `44.00 / 49.08 s` *(worse than `p0`)* | `13.78 s` | **`100.73` / `147.21 s`** | `526.6 / 602.9 ms` | `20.82 ms` | `149.97 s` |
+| **`policy=2` (`aged=0.50`: `512/512`)** | **`5.12 s`** | **`28.59 / 30.73 s` (`-33.8%` vs `p0`)** | **`10.19 s`** | `110.14 / 148.32 s` *(both beat `p0`)* | **`527.1 / 592.2 ms`** | `20.77 ms` | `151.08 s` |
+
+- **Balanced comparison of `0.50` (updated default) vs `0.625` (alternative candidate) for owner decision:**
+  - In **S2** (no `>60 s` aging), `policy=1` and `policy=2` are virtually identical (`p50 8.32–8.33 s`, `p95 14.50–14.52 s`, long `43.08–43.27 s`).
+  - In **S1 (3-rep)** and **S3 (2 aged longs)**, **`aged_share = 0.50` (`512/512`)** is stronger on short-tail protection (**S1 `p95 8.55 s` vs `10.79 s`**; **S3 `p95 28.59 s` vs `44.00 s`**, where `0.625`'s `384`-tok fresh share falls behind the `6.1K / 3.8 s` arrival rate), while **`0.625`** finishes the 1st aged long prompt ~`9.4 s` earlier in S3 (`100.73 s` vs `110.14 s`) with the 2nd aged long nearly tied (`147.21 s` vs `148.32 s`). Both `0.50` (default) and `0.625` (`--prefill-aged-share 0.625`) remain selectable candidates; production flags remain unchanged pending owner approval.
 
 ### 5.2 Exact GPU 7 Effective VRAM Budget for `HOUSHO_MUSE_KV_GLOBAL_PAGES` Expansion (Decision Material Only — Prod Unchanged)
+
+> **Live status note (`2026-12-30T15:47Z`, `18.48 h` uptime):** Production `:8400` is **already actively firing `KV_GLOBAL_UTIL:90.0%>=85%`** (`15,297 / 17,000` global pages in use, `mem_defers = 15`, `mem_waits = 1`, `evictions = 0`, GPU 7 free VRAM `25,008 MiB`). This active alert is included as a live decision input for whether to expand `HOUSHO_MUSE_KV_GLOBAL_PAGES` on the next scheduled restart.
 
 Derived from `telemetry.csv` (`118,694` samples over `16.5 h` on GPU 7), `nvidia-smi`, `/v1/stats`, and `src/native/cuda/muse_{model,attn}.cu`:
 

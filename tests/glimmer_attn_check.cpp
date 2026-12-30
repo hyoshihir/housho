@@ -480,7 +480,8 @@ int main(int argc, char ** argv) {
                 {33, 128, false}, {33, 192, true},
                 {48, 0, false}, {48, 64, false}, {48, 128, false}, {48, 192, true}, {48, 256, true}, {48, 512, true},
                 {63, 128, false}, {63, 192, true},
-                {64, 0, true}, {64, 64, true}, {64, 128, true}, {64, 512, true}, {512, 2560, true},
+                {64, 0, false}, {64, 16, false}, {64, 32, false}, {64, 47, false}, {64, 48, true}, {64, 64, true}, {64, 128, true}, {64, 512, true},
+                {80, 0, false}, {96, 0, true}, {128, 0, true}, {512, 2560, true},
             };
             int p0_fail = 0;
             for (const auto & pt : p0_pts) {

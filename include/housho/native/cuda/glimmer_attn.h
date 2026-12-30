@@ -10,11 +10,11 @@
 namespace housho::native::cuda {
 
 // Single source of truth for empirically calibrated P0/P1 dispatch gates (11-rep median [IQR] on idle GX10 and
-// 56%-shared A100; tightened conservatively so no observed loss occurred under that shared-GPU contention,
-// trading 0.51-3.75 ms of idle-GX10 52L attention gain in the tightened edge band — not a universal threshold).
-// Verified mechanically by tests/glimmer_attn_check.cpp against 104 measured crossover points.
+// 4 distinct 100%-contention A100 profiles; tightened conservatively so no observed loss occurred under any tested
+// contention profile — not a universal threshold).
+// Verified mechanically by tests/glimmer_attn_check.cpp against 110 measured crossover points.
 inline bool glimmer_use_prefill_fa2(int run_len, int pos_start) {
-    return (run_len >= 64) || (run_len >= 32 && pos_start >= 192) || (run_len >= 16 && pos_start >= 448);
+    return (run_len >= 96) || (run_len >= 64 && pos_start >= 48) || (run_len >= 32 && pos_start >= 192) || (run_len >= 16 && pos_start >= 448);
 }
 
 inline bool glimmer_use_decode_gqa(int batch_n, int max_pos) {

@@ -121,8 +121,12 @@ struct SchedConfig {
     //   1: shortest remaining first, whole room in that order; a context that has waited longer than
     //      prefill_age_s goes first regardless. Prompts finish one after the other, so their contexts start
     //      generating earlier and the evaluated runs are long. Results per context do not depend on the policy.
+    //   2: weighted shortest remaining first; behaves like policy 1 until a prompt exceeds prefill_age_s while
+    //      fresh prompts are also waiting, then reserves prefill_aged_share (default 62.5%, rounded to 64-tok tiles)
+    //      for aged prompts and keeps the remaining share (37.5%) for fresh short prompts so neither starves.
     int   prefill_policy = 0;
     float prefill_age_s  = 60;
+    float prefill_aged_share = 0.625f;
     // Rotation under memory pressure (engines with a host tier). 0 (default): off; a context that does not fit beside
     // the running ones waits until one of them ends its turn, however long that takes.
     // > 0: the contexts that fit on the GPU together run for this long, then the one that has run longest gives its

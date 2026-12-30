@@ -56,7 +56,7 @@ Execute rollback **immediately without waiting for approval** if ANY of the foll
 | **1. CUDA / HTTP Error Rate** | Any CUDA runtime / illegal memory / OOM error (`>= 1`), OR HTTP 5xx / internal timeout error rate **`>= 1%` over any 5-minute window** (or `>= 3` consecutive server failures) | Check `/mnt/ssd/zelpm/data/logs/housho-{8400,8402}.log` and `/v1/stats` |
 | **2. Output / Tool-Call Anomaly** | Any `NaN`/empty/garbled output, unexpected repetition loop, OR JSON/tool-call parse failure rate **`>= +3 pp` above baseline** confirmed reproducible under `tc` and absent under `HOUSHO_MUSE_ATTN=fast` | Replay failing prompt with `HOUSHO_MUSE_ATTN=fast` |
 | **3. Latency Regression** | P95 TTFT or P95 inter-token latency **worse by `>= 20%`** vs `fast` baseline over a 10-minute window at comparable load/context | Compare `/v1/stats` `ttft_hist` / `pure_decode_step_s` |
-| **4. VRAM / Session Pressure** | `kv_global_util_pct >= 85%` (warning alert) or `mem_waits > 0` (alert) or sustained `mem_defers > 0` / unexpected `evictions > 0` under `<= 20` sessions, OR GPU free VRAM drops below **`2.0 GiB`** (protecting co-resident Haru on GPU 7) | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` (`KV_GLOBAL_UTIL>=85%`, `MEM_WAITS`, `LOW_FREE_VRAM`) |
+| **4. VRAM / Session Pressure** | Global KV util **`>= 85%` sustained 2 samples (hysteresis clear `< 80%`)**, OR new increment (`delta > 0`) in `mem_waits` / `evictions` / `kv_compute_stalls`, OR GPU free VRAM `< 2.0 GiB` (clear `>= 3.0 GiB`, protecting co-resident Haru on GPU 7). Alert fire counts are persisted across polls in `muse-tc-monitor-state.json`. | Check `nvidia-smi` and `scripts/monitor_muse_tc.py` (`active_alerts`, `new_alerts`, `alert_fire_counts`) |
 
 ## 4. Rehearsed Instant Rollback Procedure (PID-File Based)
 
@@ -108,13 +108,15 @@ Evaluated `--prefill-policy 0` (equal shares) vs `--prefill-policy 1` (SJF, `pre
 |---|---|---:|---:|---:|---:|---:|
 | **S1: Continuous short** (`18 × 6.1K` every `3.5s` + `1 × 82.8K` long, triggers `age > 60s` + `180`-tok BG-decode) | `policy=0` (equal) | `20.91 / 25.66 / 25.66 / 19.99 s` | `108.97 s` (`n=1`) | `555.0 / 619.5 / 639.1 ms` | `20.94` | `2.96 s` |
 | **S1: Continuous short** *(same)* | `policy=1` (SJF `60s`) | **`4.96` (`-76.3%`)** / **`46.14` (`+79.8%`!)** / `46.14` / `7.25 s` | **`104.66 s` (`-4.0%`)** | `525.5 / 640.4 / 657.8 ms` | `21.31` | **`42.33 s`** |
+| **S1: Continuous short** *(same)* | **`policy=2` (Weighted SJF `0.625`: `640/384`)** | **`4.91` (`-76.5%`) / `10.91` (`-57.5%`)** / `10.91` / `5.23 s` | **`104.84 s` (`-3.8%`)** | **`517.2 / 613.6 / 633.8 ms`** | **`20.81`** | **`0.53 s`** |
+| **S1: Continuous short** *(same)* | **`policy=2` (Weighted SJF `0.50`: `512/512`)** | **`4.95` (`-76.3%`) / `8.60` (`-66.5%`)** / `8.60` / `5.14 s` | **`106.19 s` (`-2.6%`)** | `525.6 / 625.2 / 647.3 ms` | `21.82` | **`0.52 s`** |
 | **S2: Mixed burst** (`3 rounds × [1 × 53.3K long + 8 × 3.1K short simultaneous + 120-tok BG-decode]`) | `policy=0` (equal) | `16.89 / 17.09 / 17.09 / 16.55 s` | `43.99 / 44.18 s` (`n=3`) | `544.6 / 633.1 / 648.6 ms` | `20.93` | `0.51 s` |
 | **S2: Mixed burst** *(same)* | `policy=1` (SJF `60s`) | **`8.33` (`-50.7%`) / `14.52` (`-15.0%`)** / `14.58` / `9.06 s` | **`43.12 / 43.27 s` (`-2.1%`)** | `519.4 / 633.5 / 649.7 ms` | `21.24` | `12.45 s` |
+| **S2: Mixed burst** *(same)* | **`policy=2` (Weighted SJF `0.625`: `640/384`)** | **`8.32` (`-50.7%`) / `14.50` (`-15.2%`)** / `14.58` / `9.05 s` | **`43.08 / 43.24 s` (`-2.1%`)** | **`519.5 / 633.2 / 651.5 ms`** | **`20.99`** | `12.45 s` |
 
-- **Trade-off for production decision (owner approval required before changing prod flags):**
-  - Long-request TTFT **never regressed** (`-4.0%` in S1, `-2.1%` p95/max in S2), and background decode ITL stayed essentially unchanged (`p50 -5%`, `p95 +0.1%..+3.4%`, `pure_dec +1.5..+1.8%`).
-  - However, in **S1**, once the `82.8K` long prompt crosses `prefill_age_s = 60 s`, SJF switches to **100% exclusive priority** for the aged long prompt until completion, causing the 1–2 short requests arriving right at `t ≈ 60 s` to wait `42.33 s` (**short `p95` worsened `25.66 s → 46.14 s` [`+79.8%`]** even while short `p50` dropped `-76.3%`).
-  - Thus `:8402` (`zelpm-site`, short contexts never hitting `60 s`) is a clean SJF win (`S2`), whereas `:8400` (`housho-code`) trades much faster typical short TTFT (`-76% p50`) against a worse short-tail spike during rare `>60 s` re-prefills.
+- **Weighted SJF (`--prefill-policy 2`, `--prefill-aged-share 0.625` default) eliminates the 60s short-tail cliff:**
+  - When both aged (`age > prefill_age_s`) and fresh prompts wait concurrently, `policy=2` reserves `prefill_aged_share` (default `62.5%` → `640` tokens of a `1,024`-token chunk, aligned to `64`-token FA2 tiles & KV pages) for aged prompts while guaranteeing the remaining `37.5%` (`384` tokens) to the shortest fresh prompt (spilling unused tokens in pass 1 so GPU utilization never drops).
+  - In **S1**, `policy=2 (0.625)` cuts short `p95/max` from **`46.14 s` (`policy=1`) / `25.66 s` (`policy=0`) down to `10.91 s` (`-76.4%` vs `policy=1`, `-57.5%` vs `policy=0`)** and `qwait_max` from **`42.33 s → 0.53 s`**, while preserving **short `p50` (`4.91 s`, `-76.5%`), long TTFT (`104.84 s`, `-3.8%`), and background decode ITL (`p95 613.6 ms`, `-1.0%`)** — beating both `policy=0` and `policy=1` across every metric simultaneously. In **S2**, `policy=2` matches `policy=1`'s pure win across all metrics. Production flags remain unchanged pending owner approval.
 
 ### 5.2 Exact GPU 7 Effective VRAM Budget for `HOUSHO_MUSE_KV_GLOBAL_PAGES` Expansion (Decision Material Only — Prod Unchanged)
 

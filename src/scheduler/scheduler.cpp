@@ -1525,7 +1525,7 @@ bool Scheduler::step() {
                 if (ka != kb) return ka > kb;
                 return a->id < b->id;
             });
-        } else if (cfg_.prefill_policy == 1) {
+        } else if (cfg_.prefill_policy == 1 || cfg_.prefill_policy == 2) {
             const auto now = Clock::now();
             const double age = cfg_.prefill_age_s;
             std::sort(pre.begin(), pre.end(), [now, age](const Ctx * a, const Ctx * b) {
@@ -1659,8 +1659,28 @@ bool Scheduler::step() {
                 pol_in_order = true;
             }
         }
-        // equal shares first, then hand the remainder out in order
-        int share = cfg_.prefill_policy == 1 || pol_in_order ? budget : std::max(1, budget / (int) pre.size());
+        // equal shares (policy 0), exclusive SJF (policy 1), or weighted aged/fresh SJF (policy 2)
+        const bool weighted_sjf = (cfg_.prefill_policy == 2 && !pol_in_order);
+        const auto now_w = weighted_sjf ? Clock::now() : Clock::time_point{};
+        int aged_budget = 0, fresh_budget = 0;
+        bool use_weighted_split = false;
+        if (weighted_sjf && pre.size() >= 2 && budget >= 2) {
+            int n_aged = 0, n_fresh = 0;
+            for (const Ctx * c : pre) {
+                if (std::chrono::duration<double>(now_w - c->job->t_submit).count() > cfg_.prefill_age_s) ++n_aged;
+                else ++n_fresh;
+            }
+            if (n_aged > 0 && n_fresh > 0) {
+                const float frac = std::max(0.1f, std::min(0.9f, cfg_.prefill_aged_share));
+                int ab = (int) std::lround((double) budget * frac);
+                if (budget >= 128) ab = std::max(64, std::min(budget - 64, (ab + 32) / 64 * 64));
+                else ab = std::max(1, std::min(budget - 1, ab));
+                aged_budget = ab;
+                fresh_budget = budget - ab;
+                use_weighted_split = true;
+            }
+        }
+        int share = (cfg_.prefill_policy == 1 || cfg_.prefill_policy == 2 || pol_in_order) ? budget : std::max(1, budget / (int) pre.size());
         for (int pass = 0; pass < 2 && budget > 0; ++pass) {
             for (Ctx * c : pre) {
                 if (budget <= 0) break;
@@ -1670,7 +1690,13 @@ bool Scheduler::step() {
                 if (rp_on && c->grant >= 0) left = std::min(left, c->grant - already);
                 if (c->snapshot_at > c->len + already) left = std::min(left, c->snapshot_at - c->len - already);
                 else if (c->snapshot_at == c->len + already && already > 0) left = 0;   // stop at the snapshot boundary
-                int n = std::min({left, budget, pass == 0 ? share : budget});
+                int cap = (pass == 0) ? share : budget;
+                bool is_aged = false;
+                if (pass == 0 && use_weighted_split) {
+                    is_aged = std::chrono::duration<double>(now_w - c->job->t_submit).count() > cfg_.prefill_age_s;
+                    cap = is_aged ? aged_budget : fresh_budget;
+                }
+                int n = std::min({left, budget, cap});
                 if (n <= 0) continue;
                 const int first = (int) items.size();
                 for (int i = 0; i < n; ++i) {
@@ -1681,6 +1707,10 @@ bool Scheduler::step() {
                 }
                 parts.push_back({c, first, n});
                 budget -= n;
+                if (pass == 0 && use_weighted_split) {
+                    if (is_aged) aged_budget -= n;
+                    else fresh_budget -= n;
+                }
                 n_prefill += n;
                 if (!c->job->scheduled) {
                     c->job->scheduled = true;

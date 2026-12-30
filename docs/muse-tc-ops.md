@@ -18,7 +18,12 @@ Automated snapshots logged to `/mnt/ssd/zelpm/data/logs/muse-tc-monitor.jsonl` v
 | **`2026-12-30T07:15Z`** | **`:8402` (`zelpm-site`)** | **`9.94h`** | **`88` (`0`)** | **`4,055`** | **`21.23`** | **`1.39 / 11.72 s`** | **`1 / 0 / 0`** | **`30,262 / 30,262 MiB` (`50.9 GiB`)** | **`[]`** |
 
 - **10-hour summary**: **`420` real production requests (`332 + 88`)**, **`0` errors/cancellations**, **`0` evictions**, **`0` `mem_waits`**, **`0` rollback alerts**. Note `:8402` recorded `mem_defers=1` briefly at `contexts=20` (slot cap `24 - 4 = 20`) with `0` waits/evictions; VRAM stayed completely flat (`30,262 MiB` peak == current, saving ~`260 MiB` vs old `fast`'s `272 MiB` score workspace).
-- **Long-context stress (`:8400`, `~28.4K` tokens/req × 4 concurrent = `~113.6K` prompt tokens)**: `4/4 OK` (`66.53 s` wall), GPU 7 VRAM grew by only `+2 MiB` (`g_tc` partial buffer), `2,089` local ring-KV pages recycled cleanly.
+- **TTFT Percentiles & Forensic Breakdown of `:8400` `max = 162.92 s` (`2026-12-30T07:47Z`, `scripts/monitor_muse_tc.py` updated to log `p50/p95/p99/max`, `queue_wait p95/p99/max`, `ttft_tail_gt15s`, `started_again`, and `max_ctx_evaluated_tokens`)**:
+  - **`:8400` (`n=414` TTFT samples)**: `p50 = 0.19 s`, `p90 = 1.62 s`, **`p95 = 3.13 s`**, **`p99 = 49.61 s`**, `max = 162.92 s` (mean `1.83 s`); **`queue_wait`: `p50 = 0.009 s`, `p95 = 0.042 s`, `p99 = 0.605 s`, `max = 0.822 s`** (`mem_waits = 0`, `park_wait = 0`, `prefix_wait = 0`).
+  - **`:8402` (`n=168` TTFT samples)**: `p50 = 0.65 s`, `p90 = 1.64 s`, **`p95 = 3.43 s`**, **`p99 = 11.72 s`**, `max = 11.72 s` (mean `1.15 s`); **`queue_wait`: `p95 = 0.285 s`, `max = 1.751 s`**.
+  - **Exact attribution of all 6 outliers (`> 32.9 s`) on `:8400`**:
+    1. `[32.9–68.8 s): 4 requests` — our own `21:47Z` 4-concurrent long-context stress test (`~28.4K × 4 = ~113.6K` prompt tokens, `max = 64.34 s`, `4/4 OK`, `+2 MiB` VRAM).
+    2. `[68.8–143.7 s): 1 request` (~`77 s`) & `[143.7–300.0 s): 1 request` (**`162.92 s`**) — identified from `telemetry.csv` (`t = 14041.0..14209.0 s`, **`2026-12-30 01:12:49Z → 01:15:37Z`**), `muse-tc-monitor.jsonl` (`01:14:04Z`: `contexts=2, busy=2`), `housho-8400.log`, and `chat.started_again = 2`. Two ultra-long disk-restored sessions (`fa4c8601`: `66,616+` tokens, `id=9` and `b1fa3957`: `174,163+` tokens, `id=10`) arrived **concurrently (`concurrency = 2`)** and both triggered `started_again` (full-history re-prefill from token 0; combined ~`240K+` prompt tokens interleaved in `1,024`-token chunks at 100% GPU / `300 W`, zero queue stall `queue_wait_max = 0.822 s`). Session #1 finished prefill at `01:14:06Z` (`~77 s`, decoding at `~2 tok/s` between session #2's prefill chunks), and session #2 finished prefill at `01:15:37Z` (**`162.92 s` TTFT**), immediately jumping to `84.0 tok/s` concurrent decode. Normal continued turns (`continued_in_place = 388/406` = `95.6%`) stayed at `p50 = 0.19 s`, `p95 = 3.13 s`.
 
 ## 2. JSON & Tool-Call Parse Success Rate A/B (`fast` vs `tc`, Staging `:8404`, `max_tokens=1024`)
 
@@ -29,7 +34,12 @@ Evaluated 24 diverse prompts (12 strict EN/JA JSON extraction + 12 OpenAI `tools
 | **JSON Extraction** | `12/12` (`100.0%`) / `12/12` (`100.0%`) | `12/12` (`100.0%`) / `12/12` (`100.0%`) | **`+0.0 pp`** (PASS) | `191.56 s → 156.95 s` (**`1.22×`**) |
 | **OpenAI Tool Calls** | `6/12` (`50.0%`) / `6/12` (`50.0%`) | `6/12` (`50.0%`) / `6/12` (`50.0%`) | **`+0.0 pp`** (PASS) | *(same 24-prompt run)* |
 
-- **Exact output string/tool-call agreement**: **`22 / 24` (`91.7%`)**; generation breakdown: `fast` `{reasoning: 12,122, tool_call: 487, visible: 585}` vs `tc` `{reasoning: 11,858, tool_call: 487, visible: 534}` (**identical `487` tool-call tokens**).
+- **A/B Conclusion (`fast` vs `tc` — zero kernel regression):** Delta is **`+0.0 pp`** on both JSON (`12/12` vs `12/12`) and OpenAI tool calls (`6/12` vs `6/12`), exact output match is **`22 / 24` (`91.7%`)**, `tool_call` token counts are **identical (`487` vs `487`)**, and `tc` is **`1.22×` faster** (`191.56 s → 156.95 s`).
+- **Separate Root-Cause Classification of the 6 Common Tool-Call Failures (`fast` and `tc` identical, NOT a `tc` defect):**
+  - **Syntax / format error:** **`0 / 6`**
+  - **Schema / missing-key error:** **`0 / 6`**
+  - **Argument value error:** **`0 / 6`** (all `6 / 6` emitted calls — the 6 read-only `query_cluster_metrics` prompts `tool_00,02,04,06,08,10` — matched function name, schema, and every argument value `100%`)
+  - **No tool emitted due to `max_tokens=1024` reasoning truncation (`finish_reason = "length"`, `reasoning_tokens = 1024`, `tool_call_tokens = 0`, `visible_tokens = 0`):** **`6 / 6`** — exclusively the 6 destructive/state-changing `schedule_rollback` prompts (`tool_01,03,05,07,09,11`), where instructing immediate rollback on an unverified `"error_rate_Xpct"` claim (especially alongside embedded log text) caused Muse-Glimmer's safety reasoning to deliberate about verifying telemetry / avoiding prompt-injection-induced safety degradation until exhausting the `1,024`-token cap. Both `fast` and `tc` exhibited the exact same 6/6 read-only pass + 6/6 rollback reasoning-cutoff behavior.
 
 ## 3. Pre-Agreed Rollback Criteria (Revert to `HOUSHO_MUSE_ATTN=fast` Immediately)
 

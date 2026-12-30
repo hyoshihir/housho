@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Production telemetry monitor for housho-serve (:8400 / :8402) under HOUSHO_MUSE_ATTN=tc.
-Polls /v1/stats, /v1/live, and nvidia-smi, evaluates the 4 agreed rollback criteria in
-docs/muse-tc-ops.md, prints a concise summary, and appends one JSONL record.
+Polls /v1/stats, /v1/live, and nvidia-smi, computes TTFT & queue-wait p50/p95/p99/max and
+tail/context breakdowns, evaluates the 4 agreed rollback criteria in docs/muse-tc-ops.md,
+prints a concise summary, and appends one JSONL record.
 """
 import argparse
 import datetime
@@ -17,6 +18,39 @@ PORTS = [(8400, 7, "housho-code"), (8402, 6, "zelpm-site")]
 def fetch_json(url: str) -> dict:
     with urllib.request.urlopen(url, timeout=5) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def hist_percentile(counts: list, edges: list, q: float, max_val: float) -> float:
+    """Linear-interpolated percentile over WaitHist buckets (15 edges -> 16 buckets), capped by max_val."""
+    total = sum(counts)
+    if total <= 0 or not edges:
+        return 0.0
+    target = total * q
+    cum = 0
+    for i, c in enumerate(counts):
+        prev = cum
+        cum += c
+        if cum >= target:
+            lo = 0.0 if i == 0 else float(edges[i - 1])
+            hi = float(edges[i]) if i < len(edges) else max(float(edges[-1]), max_val)
+            frac = (target - prev) / c if c > 0 else 0.0
+            est = lo + frac * (hi - lo)
+            return min(est, max_val) if max_val > 0.0 else est
+    return max_val
+
+
+def ttft_tail_buckets(counts: list, edges: list) -> dict:
+    """Return non-zero TTFT bucket counts above ~15.8s for outlier visibility."""
+    out = {}
+    for i, c in enumerate(counts):
+        if not c:
+            continue
+        lo = 0.0 if i == 0 else float(edges[i - 1])
+        if lo >= 15.0:
+            hi = float(edges[i]) if i < len(edges) else float("inf")
+            key = f"{lo:.1f}-{hi:.1f}s" if hi != float("inf") else f">{lo:.1f}s"
+            out[key] = int(c)
+    return out
 
 
 def query_gpu(idx: int) -> dict:
@@ -48,9 +82,17 @@ def collect_port(port: int, gpu_idx: int, role: str) -> dict:
         lv = fetch_json(f"http://127.0.0.1:{port}/v1/live")
         gpu = query_gpu(gpu_idx)
         ctxs = lv.get("contexts", [])
-        busy = sum(1 for c in ctxs if c.get("decoding") or c.get("job") or c.get("owner", {}).get("busy"))
+        busy_ctxs = [c for c in ctxs if c.get("decoding") or c.get("job") or c.get("owner", {}).get("busy")]
+        busy = len(busy_ctxs)
+        max_ctx_eval = max((int(c.get("evaluated", 0)) for c in ctxs), default=0)
+        busy_ctx_evals = sorted((int(c.get("evaluated", 0)) for c in busy_ctxs), reverse=True)
         chat = st.get("chat", {})
         ttft_cnt = max(1, int(st.get("ttft_count", 0)))
+        ttft_max = float(st.get("ttft_max_s", 0.0))
+        q_max = float(st.get("queue_wait_max_s", 0.0))
+        edges = st.get("wait_hist_edges_s", [])
+        th = st.get("ttft_hist", [])
+        qh = st.get("queue_wait_hist", [])
         dec_steps = max(1, int(st.get("pure_decode_steps", 0)))
         pre_s = float(st.get("prefill_only_step_s", 0.0))
         pre_tok = int(st.get("prefill_tokens", 0))
@@ -62,14 +104,26 @@ def collect_port(port: int, gpu_idx: int, role: str) -> dict:
                 "uptime_h": round(float(st.get("uptime_s", 0.0)) / 3600.0, 2),
                 "contexts": len(ctxs),
                 "busy": busy,
+                "max_ctx_evaluated_tokens": max_ctx_eval,
+                "busy_ctx_evaluated_tokens": busy_ctx_evals,
                 "requests": int(chat.get("requests", 0)),
                 "cancelled": int(chat.get("cancelled", 0)),
+                "continued_in_place": int(chat.get("continued_in_place", 0)),
+                "started_again": int(chat.get("started_again", 0)),
                 "prefill_tokens": pre_tok,
                 "prefill_tok_s": round(pre_tok / pre_s, 1) if pre_s > 0.1 else 0.0,
                 "decode_tokens": int(st.get("decode_tokens", 0)),
                 "decode_ms_per_step": round(float(st.get("pure_decode_step_s", 0.0)) * 1000.0 / dec_steps, 2),
+                "ttft_count": int(st.get("ttft_count", 0)),
                 "ttft_mean_s": round(float(st.get("ttft_sum_s", 0.0)) / ttft_cnt, 2),
-                "ttft_max_s": round(float(st.get("ttft_max_s", 0.0)), 2),
+                "ttft_p50_s": round(hist_percentile(th, edges, 0.50, ttft_max), 2),
+                "ttft_p95_s": round(hist_percentile(th, edges, 0.95, ttft_max), 2),
+                "ttft_p99_s": round(hist_percentile(th, edges, 0.99, ttft_max), 2),
+                "ttft_max_s": round(ttft_max, 2),
+                "ttft_tail_gt15s": ttft_tail_buckets(th, edges),
+                "queue_wait_p95_s": round(hist_percentile(qh, edges, 0.95, q_max), 3),
+                "queue_wait_p99_s": round(hist_percentile(qh, edges, 0.99, q_max), 3),
+                "queue_wait_max_s": round(q_max, 3),
                 "generated": chat.get("generated", {}),
                 "mem_defers": int(st.get("mem_defers", 0)),
                 "mem_waits": int(st.get("mem_waits", 0)),
@@ -116,10 +170,13 @@ def main() -> int:
         g = p.get("gpu", {})
         print(
             f"[{snap['ts_utc']}] :{p['port']} ({p['role']}) up={p.get('uptime_h')}h "
-            f"reqs={p.get('requests')} cancel={p.get('cancelled')} ctx={p.get('contexts')}(busy={p.get('busy')}) "
+            f"reqs={p.get('requests')} cancel={p.get('cancelled')} "
+            f"ctx={p.get('contexts')}(busy={p.get('busy')},max_tok={p.get('max_ctx_evaluated_tokens')}) "
             f"pre={p.get('prefill_tok_s')}tok/s dec={p.get('decode_ms_per_step')}ms/st "
-            f"ttft={p.get('ttft_mean_s')}/{p.get('ttft_max_s')}s "
-            f"def={p.get('mem_defers')} wait={p.get('mem_waits')} evict={p.get('evictions')} "
+            f"ttft[p50/p95/p99/max]={p.get('ttft_p50_s')}/{p.get('ttft_p95_s')}/{p.get('ttft_p99_s')}/{p.get('ttft_max_s')}s "
+            f"(mean={p.get('ttft_mean_s')}s,tail>15s={p.get('ttft_tail_gt15s')}) "
+            f"qwait[p95/max]={p.get('queue_wait_p95_s')}/{p.get('queue_wait_max_s')}s "
+            f"restarted={p.get('started_again')} def={p.get('mem_defers')} wait={p.get('mem_waits')} evict={p.get('evictions')} "
             f"vram={p.get('vram_proc_mib')}/{p.get('vram_peak_mib')}MiB(free={g.get('mem_free_mib')}MiB) "
             f"alerts={p['alerts']}"
         )

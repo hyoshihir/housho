@@ -24,6 +24,32 @@ Web search: the `web_search` tool queries a local RustXNG metasearch server at `
 (`$HOUSHO_WEB_SEARCH_URL` to override). It is read-only, so it also runs in plan mode. Verify it without a model:
 `python3 skills/housho-web-search/scripts/check_web_search.py`.
 
+Images: `read` on a PNG, JPEG, GIF or WebP shows the picture to the model when the server can see (llama-server with `--mmproj`,
+as `scripts/serve_llamacpp_rtx4090.sh` starts it; detected from `/props`, or from housho-gate's `/v1/stats`). The tool result is
+a one-line note and the picture follows as the next user turn (an OpenAI `image_url` part). With Pillow installed, pictures over
+`$HOUSHO_IMAGE_MAX_SIDE` px (default 1568) are scaled down. `HOUSHO_IMAGES=0/1` forces it off or on; if the server refuses
+images, they are turned into notes and the request is sent again. Other binary files are refused instead of being read as text,
+and every tool result is capped (30,000 chars) so that one call cannot overflow the context.
+
+## Using Pi as the terminal frontend
+
+From the repository root, with the Pi coding agent on PATH (tested with 0.85.1):
+
+```sh
+./housho --frontend pi                              # managed ComfyUI Wrapper, qwen3.8
+./housho --frontend pi --url http://127.0.0.1:20561 # an already running HOUSHO API
+./housho --frontend pi --url http://127.0.0.1:20561 -c
+```
+
+Pi mode uses the current working directory, Pi tools and Pi session files. It connects to the
+selected endpoint without starting a GPU runtime. For a HOUSHO endpoint, the bundled extension
+sends Pi's current session ID on every request, including tool results and resumed conversations.
+The managed Wrapper accepts standard chat completions and releases the GPU after each request.
+Pi's `-c` resumes a Pi conversation. Use `housho-code -r` for importing other agents' histories.
+
+The repository's `.pi/settings.json` gives queued requests 1900 seconds and disables automatic
+retry. When launching from a different project, apply those retry settings there as well.
+
 ## Taking over sessions of other agents
 
 | Agent | Where it is read from | Notes |

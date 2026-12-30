@@ -166,7 +166,7 @@ class H(BaseHTTPRequestHandler):
             return self.wfile.write(b)
         if u.path == "/v1/live":
             return self.reply(200, LIVE.live())
-        if self.path in ("/health", "/v1/models", "/slots", "/metrics"):
+        if self.path in ("/health", "/v1/models", "/slots", "/metrics", "/props"):
             return self.passthrough(self.path)
         if self.path == "/v1/chat/sessions":
             with LOCK:

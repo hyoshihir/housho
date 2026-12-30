@@ -122,6 +122,116 @@ def test_escalate():
         assert "not installed" in H.Tools(tmp).run("escalate", {"task": "x"})
 
 
+def test_read_refuses_binary_and_caps_output():
+    with tempfile.TemporaryDirectory() as tmp:
+        t = H.Tools(tmp)
+        open(os.path.join(tmp, "a.png"), "wb").write(b"\x89PNG\r\n\x1a\n" + os.urandom(200000))
+        open(os.path.join(tmp, "blob.bin"), "wb").write(os.urandom(5000))
+        open(os.path.join(tmp, "big.txt"), "w").write("\n".join("行" * 50 for _ in range(5000)))
+        open(os.path.join(tmp, "min.js"), "w").write("x" * 100000)
+        H.VISION["on"] = False
+        out = t.run("read", {"path": "a.png"})
+        assert out.startswith("error:") and "PNG image" in out and "cannot see images" in out and len(out) < 500 and not t.images
+        assert "binary" in t.run("read", {"path": "blob.bin"})
+        big = t.run("read", {"path": "big.txt"})
+        assert len(big) <= H.READ_MAX_CHARS + 200 and "continue with offset=" in big
+        assert "chars cut" in t.run("read", {"path": "min.js"}) and len(t.run("read", {"path": "min.js"})) < 3000
+        assert "    10\t" in t.run("read", {"path": "big.txt", "offset": 10, "limit": 1})
+        assert len(t.run("bash", {"command": "head -c 300000 /dev/zero | tr '\\0' a"})) <= H.TOOL_RESULT_MAX + 100
+
+
+def _png(w, h):
+    import struct, zlib
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def test_read_image_with_vision():
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, "red.png"), "wb").write(_png(40, 30))
+        t = H.Tools(tmp)
+        H.VISION["on"] = True
+        try:
+            out = t.run("read", {"path": "red.png"})
+            assert out.startswith("[image red.png: 40x30 PNG") and len(t.images) == 1
+            part = t.images[0][1]
+            assert part["type"] == "image_url" and part["image_url"]["url"].startswith("data:image/png;base64,iVBOR")
+            open(os.path.join(tmp, "x.bin"), "wb").write(b"\x00" * 99)
+            assert "binary" in t.run("read", {"path": "x.bin"}) and len(t.images) == 1
+            # run_turn: the tool result is text, the picture follows as a user turn; then the answer
+            sent = []
+            def fake(a, sid, msgs, ui, skills):
+                sent.append(json.loads(json.dumps(msgs)))
+                if len(sent) == 1:
+                    return {"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": json.dumps({"path": "red.png"})}}]}
+                return {"content": "赤い四角です"}
+            old, H._request = H._request, fake
+            try:
+                class A: max_turns = 4; ctx_limit = 900000
+                class U:
+                    note = staticmethod(lambda *x: None); tool_start = staticmethod(lambda *x: None); tool_end = staticmethod(lambda *x: None); tool_out = None
+                msgs = [{"role": "user", "content": "red.png を見て"}]
+                assert H.run_turn(A, "s", msgs, H.Tools(tmp), H.Permissions("bypassPermissions", [], False), {"sub": True}, U) == "赤い四角です"
+            finally:
+                H._request = old
+            last = sent[1]
+            assert [m["role"] for m in last] == ["user", "assistant", "tool", "user"] and last[2]["content"].startswith("[image red.png")
+            assert last[3]["content"][0]["type"] == "text" and last[3]["content"][1]["type"] == "image_url"
+            assert H._size(last[3]) >= H.IMAGE_TOKENS and "[image]" in H.content_text(last[3]["content"])
+            # compaction never starts the kept part at a picture turn, and digests pictures as text
+            many = [m for i in range(40) for m in ({"role": "user", "content": f"依頼{i} " + "あ" * 300}, {"role": "assistant", "content": "ok"})] + last
+            out = H.compact(many, 3000)
+            assert isinstance(out[2]["content"], str) and out[0]["role"] == "user"
+            # a server without vision: pictures become notes and the request is sent again
+            import io, urllib.error
+            seen = []
+            def refuse(a, sid, msgs, ui, skills):
+                seen.append(any(isinstance(m.get("content"), list) for m in msgs))
+                if len(seen) == 1:
+                    raise urllib.error.HTTPError("u", 500, "x", {}, io.BytesIO(b'{"error":"image input is not supported - hint: you may need to provide the mmproj"}'))
+                return {"content": "見えません"}
+            H._request = refuse
+            try:
+                msgs2 = json.loads(json.dumps(last))
+                assert H.run_turn(A, "s", msgs2, H.Tools(tmp), None, {"sub": True}, U) == "見えません"
+            finally:
+                H._request = old
+            assert seen == [True, False] and not H.VISION["on"] and "cannot see images" in msgs2[3]["content"]
+        finally:
+            H.VISION["on"] = False
+
+
+def test_context_exceeded_is_fitted_and_reported():
+    import io, urllib.error
+    def err():
+        return urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(
+            b'{"error":"context_length_exceeded: the prompt has 20000 tokens, the limit is 16384"}'))
+    assert "the limit is 16384" in H.http_error_text(err()) and "start a new session" in H.http_error_text(err())
+    calls = []
+    def fake(a, sid, msgs, ui, skills):
+        calls.append(a.ctx_limit)
+        if len(calls) == 1:
+            raise err()
+        return {"content": "done"}
+    old, H._request = H._request, fake
+    try:
+        class A: max_turns = 3; ctx_limit = 900000
+        notes = []
+        class U: note = staticmethod(notes.append)
+        out = H.run_turn(A, "s", [{"role": "user", "content": "hi"}], None, None, {"sub": True}, U)
+        assert out == "done" and calls == [900000, 16384 * 6 // 10] and "16384" in notes[0]
+        try:                                                     # already fitted: the error goes up, and main() prints it
+            H.run_turn(A, "s", [{"role": "user", "content": "hi"}], None, None, {"sub": True}, U)
+            calls.clear(); H._request = lambda *x: (_ for _ in ()).throw(err())
+            H.run_turn(A, "s", [{"role": "user", "content": "hi"}], None, None, {"sub": True}, U)
+            assert False
+        except urllib.error.HTTPError:
+            pass
+    finally:
+        H._request = old
+
+
 def test_compact():
     msgs = []
     for i in range(60):

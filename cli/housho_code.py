@@ -45,11 +45,131 @@ READ_ONLY = {"read", "glob", "grep", "skill", "web_search"}
 WEB_SEARCH_URL = os.environ.get("HOUSHO_WEB_SEARCH_URL", "http://127.0.0.1:29483")
 ESCALATE_CMD = os.environ.get("HOUSHO_ESCALATE_CMD", "agy")      # the agent called when housho-code cannot solve something itself
 ESCALATE_TIMEOUT = int(os.environ.get("HOUSHO_ESCALATE_TIMEOUT", "1800"))
+READ_MAX_CHARS = 30000       # one read result; the model pages through longer files with offset
+READ_LINE_MAX = 2000         # minified or generated lines
+TOOL_RESULT_MAX = 30000      # any tool result, so one call can never push the conversation past the server's context
+
+
+IMAGE_KINDS = {"PNG image": "image/png", "JPEG image": "image/jpeg", "GIF image": "image/gif", "WebP image": "image/webp"}
+IMAGE_MAX_SIDE = int(os.environ.get("HOUSHO_IMAGE_MAX_SIDE", "1568"))   # longer side after downscaling (when Pillow is there)
+IMAGE_MAX_BYTES = 8 << 20
+IMAGE_TOKENS = 1500          # what one image is counted as in the context estimate
+VISION = {"on": False}       # set by detect_vision(): the server takes image_url parts (llama-server with --mmproj)
+
+
+def _image_size(data: bytes, kind: str) -> tuple[int, int] | None:
+    import struct
+    try:
+        if kind == "PNG image":
+            return struct.unpack(">II", data[16:24])
+        if kind == "GIF image":
+            return struct.unpack("<HH", data[6:10])
+        if kind == "JPEG image":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1; continue
+                mk, ln = data[i + 1], struct.unpack(">H", data[i + 2:i + 4])[0]
+                if mk in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                    return w, h
+                i += 2 + ln
+    except struct.error:
+        pass
+    return None
+
+
+def image_part(path: str, kind: str) -> tuple[dict, str]:
+    """-> (an OpenAI image_url content part, a description such as '1179x2556 PNG, sent as 723x1568 JPEG').
+    Large pictures are scaled down with Pillow when it is installed (fewer tokens); otherwise the file goes as it is."""
+    import base64, io
+    data = open(path, "rb").read()
+    size, mime, note = _image_size(data, kind), IMAGE_KINDS[kind], ""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        w, h = im.size
+        if max(w, h) > IMAGE_MAX_SIDE or len(data) > (2 << 20):
+            r = min(1.0, IMAGE_MAX_SIDE / max(w, h))
+            im = im.convert("RGB").resize((max(1, round(w * r)), max(1, round(h * r))))
+            buf = io.BytesIO(); im.save(buf, "JPEG", quality=85)
+            data, mime, note = buf.getvalue(), "image/jpeg", f", sent as {im.size[0]}x{im.size[1]} JPEG"
+        size = (w, h)
+    except ImportError:
+        pass
+    if len(data) > IMAGE_MAX_BYTES:
+        raise ValueError(f"image too large to send ({len(data)} bytes); scale it down first (e.g. with bash)")
+    desc = (f"{size[0]}x{size[1]} " if size else "") + kind.split()[0] + note
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64," + base64.b64encode(data).decode()}}, desc
+
+
+def content_text(c) -> str:
+    """Text of a message's content, which is a string or a list of parts (text and images)."""
+    if isinstance(c, list):
+        return "\n".join(x.get("text", "") if x.get("type") == "text" else "[image]" for x in c if isinstance(x, dict))
+    return c or ""
+
+
+def strip_images(msgs: list) -> bool:
+    """Replace every image part by a note (for a server without vision). -> whether there was one."""
+    found = False
+    for m in msgs:
+        if isinstance(m.get("content"), list):
+            found = True
+            m["content"] = content_text(m["content"]).replace("[image]", "[image not shown: the server cannot see images]")
+    return found
+
+
+def detect_vision(url: str) -> bool:
+    """llama-server says so in /props (modalities.vision); housho-gate older than /props passthrough: its /v1/stats names llama.cpp.
+    HOUSHO_IMAGES=1/0 decides instead. A wrong guess is corrected on the first refusal (run_turn)."""
+    env = os.environ.get("HOUSHO_IMAGES")
+    if env in ("0", "1"):
+        return env == "1"
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/props", timeout=3) as r:
+            return bool((json.load(r).get("modalities") or {}).get("vision"))
+    except urllib.error.HTTPError:
+        pass
+    except Exception:
+        return False
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/v1/stats", timeout=3) as r:
+            return "llama.cpp" in str(json.load(r).get("architecture", ""))
+    except Exception:
+        return False
+
+
+def _binary_kind(head: bytes) -> str:
+    """'' for text, else a short name of what the bytes look like."""
+    sigs = [(b"\x89PNG", "PNG image"), (b"\xff\xd8\xff", "JPEG image"), (b"GIF8", "GIF image"), (b"%PDF", "PDF"),
+            (b"PK\x03\x04", "zip archive"), (b"\x7fELF", "ELF executable"), (b"\x1f\x8b", "gzip archive"), (b"GGUF", "GGUF model")]
+    for sig, name in sigs:
+        if head.startswith(sig):
+            return name
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "WebP image"
+    if b"\x00" in head:
+        return "binary data"
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as e:
+        if e.start < len(head) - 4:                          # not just a multibyte character cut at the end of the sample
+            bad = sum(1 for b in head if b < 9 or 13 < b < 32)
+            if bad * 20 > len(head) or head.decode("utf-8", "replace").count("\ufffd") * 10 > len(head):
+                return "binary data"
+    return ""
+
+
+def _cap(out: str, limit: int = TOOL_RESULT_MAX) -> str:
+    if len(out) <= limit:
+        return out
+    return out[:limit // 2] + f"\n…({len(out) - limit} chars cut)…\n" + out[-limit // 2:]
 
 TOOLS = [
     {"type": "function", "function": {"name": "bash", "description": "Run a shell command in the working directory. Returns stdout+stderr and the exit code.",
         "parameters": {"type": "object", "properties": {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "seconds, default 120"}}, "required": ["command"]}}},
-    {"type": "function", "function": {"name": "read", "description": "Read a text file with line numbers.",
+    {"type": "function", "function": {"name": "read", "description": "Read a text file with line numbers. An image (png, jpg, gif, webp) is shown to you as a picture when the server supports vision.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer", "description": "first line (1-based)"}, "limit": {"type": "integer", "description": "number of lines"}}, "required": ["path"]}}},
     {"type": "function", "function": {"name": "write", "description": "Create or overwrite a file.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
@@ -72,6 +192,7 @@ TOOLS = [
 class Tools:
     def __init__(self, cwd: str, skills: dict | None = None):
         self.cwd, self.skills = cwd, skills or {}
+        self.images: list = []          # (path, image part) that `read` returned; run_turn shows them to the model after the tool results
 
     emit = None
 
@@ -99,7 +220,7 @@ class Tools:
         """`emit(line)` receives the output of a command while it runs (bash, escalate)."""
         self.emit = emit
         try:
-            return getattr(self, "t_" + name)(**a)
+            return _cap(getattr(self, "t_" + name)(**a))
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}"
         except Exception as e:  # a tool never ends the session
@@ -112,10 +233,32 @@ class Tools:
         return f"{out}\n[exit {rc}]" if rc != "timeout" else f"{out}\nerror: timed out after {timeout} s"
 
     def t_read(self, path: str, offset: int = 1, limit: int = 2000) -> str:
-        with open(self._p(path), encoding="utf-8", errors="replace") as f:
+        p = self._p(path)
+        with open(p, "rb") as f:
+            head = f.read(8192)
+        kind = _binary_kind(head)
+        if kind in IMAGE_KINDS and VISION["on"]:
+            part, desc = image_part(p, kind)
+            self.images.append((path, part))
+            return f"[image {path}: {desc}; the picture follows in the next message]"
+        if kind:                                             # bytes of an image or archive as text are noise that fills the context
+            why = "this server cannot see images" if kind in IMAGE_KINDS else "read shows text files and images only"
+            return (f"error: {path} is a binary file ({kind}, {os.path.getsize(p)} bytes); {why}. "
+                    f"Inspect it with bash instead (e.g. `file`, `identify`, or a Python script that prints what you need).")
+        with open(p, encoding="utf-8", errors="replace") as f:
             lines = f.read().split("\n")
         o = max(1, int(offset))
-        return "\n".join(f"{i:6d}\t{l}" for i, l in enumerate(lines[o - 1:o - 1 + int(limit)], o))
+        out, size = [], 0
+        for i, l in enumerate(lines[o - 1:o - 1 + int(limit)], o):
+            if len(l) > READ_LINE_MAX:
+                l = l[:READ_LINE_MAX] + f"…({len(l) - READ_LINE_MAX} chars cut)"
+            row = f"{i:6d}\t{l}"
+            if size + len(row) > READ_MAX_CHARS:
+                out.append(f"…(stopped at {READ_MAX_CHARS} chars; continue with offset={i})")
+                break
+            out.append(row)
+            size += len(row) + 1
+        return "\n".join(out)
 
     def t_write(self, path: str, content: str) -> str:
         p = self._p(path)
@@ -930,7 +1073,9 @@ def parse_calls(msg: dict) -> list:
 
 
 def _size(m: dict) -> int:
-    return S.estimate_tokens((m.get("content") or "") + json.dumps(m.get("tool_calls") or "", ensure_ascii=False))
+    c = m.get("content")
+    pics = sum(1 for x in c if isinstance(x, dict) and x.get("type") == "image_url") if isinstance(c, list) else 0
+    return S.estimate_tokens(content_text(c) + json.dumps(m.get("tool_calls") or "", ensure_ascii=False)) + pics * IMAGE_TOKENS
 
 
 def compact(msgs: list, limit: int) -> list:
@@ -943,7 +1088,7 @@ def compact(msgs: list, limit: int) -> list:
         used += _size(msgs[i])
         if used > limit * 6 // 10:
             break
-        if msgs[i]["role"] == "user":
+        if msgs[i]["role"] == "user" and isinstance(msgs[i].get("content"), str):   # a typed request, not the pictures of a read
             keep = i
     if keep <= 0:
         return msgs
@@ -952,7 +1097,7 @@ def compact(msgs: list, limit: int) -> list:
         if m["role"] == "tool":
             text.append({"role": "user", "content": S._tool_result_text(m["content"])})
         else:
-            c = m.get("content") or ""
+            c = content_text(m.get("content"))
             for tc in m.get("tool_calls") or []:
                 c += "\n" + S._tool_call_text(tc["function"]["name"], tc["function"]["arguments"])
             text.append({"role": m["role"], "content": c})
@@ -1077,38 +1222,58 @@ def run_subagent(a, parent_sid: str, perms: Permissions, skills, args: dict) -> 
         return (out or "(no report)")[:8000]
 
 
+def _request(a, sid: str, msgs: list, ui, skills) -> dict:
+    """One request to the server; the assistant message it returns (streamed to `ui` unless --no-stream)."""
+    body = build_body(a, sid, msgs, skills)
+    if a.no_stream:
+        msg = chat(a.url, body)["choices"][0]["message"]
+        if msg.get("reasoning_content"):
+            ui.think(msg["reasoning_content"])
+        if msg.get("content"):
+            ui.text(msg["content"] + "\n")
+    else:
+        msg = {}
+        meter = Meter(a.url, sid, draw=ui.mode == "text" and sys.stderr.isatty() and not a.no_status).start()
+        try:
+            for kind, val in chat_stream(a.url, body):
+                if kind in ("thinking", "text"):
+                    meter.mark_output()
+                if kind == "thinking":
+                    ui.think(val)
+                elif kind == "text":
+                    ui.text(val)
+                elif kind == "usage":
+                    meter.usage = val
+                else:
+                    msg = val
+        finally:
+            meter.stop()
+        ui.end_text()
+        ui.note(meter.summary())
+    return msg
+
+
 def run_turn(a, sid: str, msgs: list, tools: Tools, perms: Permissions, meta: dict, ui: UI, skills: dict | None = None) -> str:
     """Send until the model answers without a tool call. `msgs` (without the system message) grows in place and is saved.
     Streaming (default): thinking, answer and tool calls appear as they are produced, and a command's output while it runs."""
     final = ""
     for _ in range(a.max_turns):
         msgs[:] = compact(msgs, a.ctx_limit)
-        body = build_body(a, sid, msgs, skills)
-        if a.no_stream:
-            msg = chat(a.url, body)["choices"][0]["message"]
-            if msg.get("reasoning_content"):
-                ui.think(msg["reasoning_content"])
-            if msg.get("content"):
-                ui.text(msg["content"] + "\n")
-        else:
-            msg = {}
-            meter = Meter(a.url, sid, draw=ui.mode == "text" and sys.stderr.isatty() and not a.no_status).start()
-            try:
-                for kind, val in chat_stream(a.url, body):
-                    if kind in ("thinking", "text"):
-                        meter.mark_output()
-                    if kind == "thinking":
-                        ui.think(val)
-                    elif kind == "text":
-                        ui.text(val)
-                    elif kind == "usage":
-                        meter.usage = val
-                    else:
-                        msg = val
-            finally:
-                meter.stop()
-            ui.end_text()
-            ui.note(meter.summary())
+        try:
+            msg = _request(a, sid, msgs, ui, skills)
+        except urllib.error.HTTPError as e:                      # refusals the client can fix itself, once each
+            why = http_reason(e)
+            m = re.search(r"context_length_exceeded.*the limit is (\d+)", why)
+            if m and int(m.group(1)) * 6 // 10 < a.ctx_limit:     # the server's --ctx-per-seq is below --ctx-limit: fit to it
+                a.ctx_limit = int(m.group(1)) * 6 // 10
+                ui.note(f"the server holds {m.group(1)} tokens per conversation; compacting to {a.ctx_limit} and retrying")
+                msgs[:] = compact(msgs, a.ctx_limit)
+            elif not m and re.search(r"image|multimodal|mmproj|vision", why, re.I) and strip_images(msgs):
+                VISION["on"] = False                             # vision was guessed wrong: no pictures from now on
+                ui.note("the server does not take images; sending them as notes instead")
+            else:
+                raise
+            msg = _request(a, sid, msgs, ui, skills)
         text = msg.get("content") or ""
         calls = parse_calls(msg)
         entry = {"role": "assistant", "content": text}
@@ -1148,8 +1313,36 @@ def run_turn(a, sid: str, msgs: list, tools: Tools, perms: Permissions, meta: di
             if c["name"] == "task" and c["id"] in results:
                 ui.tool_end(not out.startswith("error"), _summary("task", out))
             msgs.append({"role": "tool", "tool_call_id": c["id"], "content": out})
+        if tools.images:                                         # a tool message carries text only: the pictures come as the next user turn
+            names = ", ".join(p for p, _ in tools.images)
+            msgs.append({"role": "user", "content": [{"type": "text", "text": f"(images returned by read: {names})"}] + [x for _, x in tools.images]})
+            tools.images = []
         save(sid, meta, msgs)
     return final + "\n(stopped: --max-turns reached)"
+
+
+def http_reason(e: "urllib.error.HTTPError") -> str:
+    """The server's own reason for a refused request (housho-serve answers {"error": "..."}), not just 'Bad Request'.
+    The body can be read once, so it is kept on the exception."""
+    if not hasattr(e, "housho_reason"):
+        try:
+            body = e.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        try:
+            err = json.loads(body).get("error")
+            msg = err.get("message") if isinstance(err, dict) else err
+        except (ValueError, AttributeError):
+            msg = body.strip()[:500]
+        e.housho_reason = str(msg or e.reason)
+    return e.housho_reason
+
+
+def http_error_text(e: "urllib.error.HTTPError") -> str:
+    text = f"housho refused the request (HTTP {e.code}): {http_reason(e)}"
+    if "context_length_exceeded" in text:
+        text += "\n  the conversation no longer fits the server's context; start a new session, or lower --ctx-limit so it is compacted earlier"
+    return text
 
 
 def server_up(url: str) -> bool:
@@ -1243,6 +1436,7 @@ def main(argv=None) -> int:
 
     if a.start_server:
         ensure_server(a.url)
+    VISION["on"] = detect_vision(a.url)
 
     mode = "bypassPermissions" if a.dangerously_skip_permissions else a.permission_mode
     interactive = sys.stdin.isatty() and not a.print_mode
@@ -1297,7 +1491,13 @@ def main(argv=None) -> int:
     try:
         if first:
             msgs.append({"role": "user", "content": first})
-            final = run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+            try:
+                final = run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+            except urllib.error.HTTPError as e:
+                print(http_error_text(e), file=sys.stderr)
+                if not interactive:
+                    save(sid, meta, msgs)
+                    return 3
         if a.print_mode:
             if a.output_format == "json":
                 print(json.dumps({"session_id": sid, "result": final}, ensure_ascii=False))
@@ -1322,7 +1522,10 @@ def main(argv=None) -> int:
                 if warm:
                     warm.wait()                                    # the request would queue behind it on the server anyway
                 msgs.append({"role": "user", "content": line.strip()})
-                run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+                try:
+                    run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+                except urllib.error.HTTPError as e:               # the server is there but refused this request: say why and keep the session
+                    print(http_error_text(e), file=sys.stderr)
     except KeyboardInterrupt:
         pass
     except urllib.error.URLError as e:

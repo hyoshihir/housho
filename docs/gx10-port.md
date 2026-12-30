@@ -360,4 +360,36 @@ To separate genuine per-step flips from autoregressive downstream cascade in Sec
   - **A100 GPU 4 (invalid as idle repeatability due to co-resident load):** Started at `1%` util, but co-resident `llama-server` workloads became active during the 10-min window (`74%` util / `179 W` remained right after soak exit at `T=600s`), yielding shared throughput `1,711.8 → 1,682.1 tok/s (-1.74%)` / `627.7 → 612.4 tok/s (-2.44%)` at `69–70 °C` / `1410 MHz` (zero throttling). Not comparable to idle Run #1 (`3,024 / 1,123 tok/s`); idle A100 independent-day repeatability remains pending an uninterrupted 0%-idle A100 window.
 - **P1 `GQA=4:1 / 8:1` M-packing extension design & correctness-first verification plan:** See [p1-gqa-mpack-design.md](p1-gqa-mpack-design.md).
 
+### 20. Exact Reproduction Procedures (Sections 18–19)
+
+1. **111-Point Mechanical P0/P1 Gate Regression & Attention Correctness (`A100` / `GX10`):**
+   ```bash
+   # On A100 (tsuginosuke):
+   cmake --build build-a100 --target glimmer_attn_check -j8
+   CUDA_VISIBLE_DEVICES=6 ./build-a100/glimmer_attn_check
+   # Expected tail: P0 gate points: 59 checked (0 fail) | P1 gate points: 52 checked (0 fail) -> ok
+
+   # Add --bench to re-run the 52-layer scalar vs FA2/GQA micro-benchmarks (11-rep median [IQR]):
+   CUDA_VISIBLE_DEVICES=6 ./build-a100/glimmer_attn_check --bench
+
+   # On GX10 / DGX Spark (sm_121):
+   cmake --build build-gx10 --target glimmer_attn_check -j8
+   ./build-gx10/glimmer_attn_check
+   ```
+2. **3-Prompt × 256-Token E2E Regression & FP32 Fallback Switches (`Muse-Glimmer-1.5-30B` INT4):**
+   ```bash
+   cmake --build build-a100 --target glimmer_e2e_regression -j8
+   CUDA_VISIBLE_DEVICES=6 ./build-a100/glimmer_e2e_regression /mnt/raid6/models/muse-glimmer-1.5-30b-i4 --gen 256
+   # Strict FP32 fallback verification (switches off P0/P1/P2 individually or together):
+   HOUSHO_GLIMMER_PREFILL_FA2=0 HOUSHO_GLIMMER_DECODE_GQA=0 HOUSHO_GLIMMER_P2_OPT=0 \
+     ./build-a100/glimmer_engine /mnt/raid6/models/muse-glimmer-1.5-30b-i4
+   ```
+3. **52-Layer Step-19 Residual Drift Attribution (`05_md_tables`, `FULL` 13L vs `SWA` 39L & Depth Bands):**
+   - Run `GlimmerGpu::step` through `Muse-Glimmer-1.5-30B` INT4 on prompt `05_md_tables` (`1,152` prompt tokens, exercising SWA-1024 ring wrap) for `19` teacher-forced decode steps on Baseline's trajectory (`HOUSHO_GLIMMER_{PREFILL_FA2,DECODE_GQA,P2_OPT}=0`), comparing against `P0+P1` `(1,1,0)` and `P0+P1+P2` `(1,1,1)` by copying `x_buf` (`4,096` FP32 elements) after each of the 52 transformer blocks (`FULL` layers `{3,7,11,...,51}`, `SWA` all others) and computing layer-wise `RelL2(x_opt, x_ref)` and band deltas `ΔRelL2` over `Early L0–15`, `Mid L16–35`, and `Late L36–51`.
+4. **Automated Documentation Claim Lint:**
+   ```bash
+   python3 scripts/check_doc_claims.py
+   # Expected: [doc-lint] PASS (2 files, 16 throughput pairs, all caveats verified)
+   ```
+
 ![4,096-Pos Flip Decomposition, Contention Sensitivity & GX10 Repeatability](fig_followup_deepdive.png)

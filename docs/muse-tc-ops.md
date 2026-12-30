@@ -16,8 +16,10 @@ Automated snapshots logged to `/mnt/ssd/zelpm/data/logs/muse-tc-monitor.jsonl` v
 | `2026-12-30T01:14Z` | `:8402` (`zelpm-site`) | `3.92h` | `57` (`0`) | `3,882` | `21.20` | `1.92 / 11.72 s` | `1 / 0 / 0` | `30,262 / 30,262 MiB` (`50.9 GiB`) | `[]` |
 | **`2026-12-30T07:15Z`** | **`:8400` (`housho-code`)** | **`9.94h`** | **`332` (`0`)** | **`2,353`** | **`21.85`** | **`2.05 / 162.92 s`** | **`0 / 0 / 0`** | **`30,262 / 30,262 MiB` (`25.3 GiB`)** | **`[]`** |
 | **`2026-12-30T07:15Z`** | **`:8402` (`zelpm-site`)** | **`9.94h`** | **`88` (`0`)** | **`4,055`** | **`21.23`** | **`1.39 / 11.72 s`** | **`1 / 0 / 0`** | **`30,262 / 30,262 MiB` (`50.9 GiB`)** | **`[]`** |
+| **`2026-12-30T13:16Z`** | **`:8400` (`housho-code`)** | **`15.96h`** | **`1,098` (`0`)** | **`2,256`** | **`21.73`** | **`0.98 / 162.92 s` (`p95=2.32s, p99=12.64s`)** | **`0 / 0 / 0`** | **`30,540 / 30,540 MiB` (`25.0 GiB`)** | **`[]`** |
+| **`2026-12-30T13:16Z`** | **`:8402` (`zelpm-site`)** | **`15.96h`** | **`168` (`0`)** | **`3,859`** | **`32.10`** | **`1.15 / 11.72 s` (`p95=3.43s, p99=11.72s`)** | **`1 / 0 / 0`** | **`30,262 / 30,262 MiB` (`50.9 GiB`)** | **`[]`** |
 
-- **10-hour summary**: **`420` real production requests (`332 + 88`)**, **`0` errors/cancellations**, **`0` evictions**, **`0` `mem_waits`**, **`0` rollback alerts**. Note `:8402` recorded `mem_defers=1` briefly at `contexts=20` (slot cap `24 - 4 = 20`) with `0` waits/evictions; VRAM stayed completely flat (`30,262 MiB` peak == current, saving ~`260 MiB` vs old `fast`'s `272 MiB` score workspace).
+- **16-hour summary (`15.96h` uptime, continuing to 24h target `2026-12-30T21:19Z`)**: **`1,266` real production requests (`1,098 + 168`)**, **`0` errors/cancellations**, **`0` evictions**, **`0` `mem_waits`**, **`0` rollback alerts**. Over the latest 6 hours (`+766` requests on `:8400`), **0 new `>15 s` TTFT outliers** occurred (`p95` improved `3.13 s → 2.32 s`, `p99` dropped `49.61 s → 12.64 s`; `max_ctx_evaluated_tokens = 236,650`). Note `:8402` recorded `mem_defers=1` briefly at `contexts=20` (slot cap `24 - 4 = 20`) with `0` waits/evictions; VRAM stayed flat (`30,262–30,540 MiB`).
 - **TTFT Percentiles & Forensic Breakdown of `:8400` `max = 162.92 s` (`2026-12-30T07:47Z`, `scripts/monitor_muse_tc.py` updated to log `p50/p95/p99/max`, `queue_wait p95/p99/max`, `ttft_tail_gt15s`, `started_again`, and `max_ctx_evaluated_tokens`)**:
   - **`:8400` (`n=414` TTFT samples)**: `p50 = 0.19 s`, `p90 = 1.62 s`, **`p95 = 3.13 s`**, **`p99 = 49.61 s`**, `max = 162.92 s` (mean `1.83 s`); **`queue_wait`: `p50 = 0.009 s`, `p95 = 0.042 s`, `p99 = 0.605 s`, `max = 0.822 s`** (`mem_waits = 0`, `park_wait = 0`, `prefix_wait = 0`).
   - **`:8402` (`n=168` TTFT samples)**: `p50 = 0.65 s`, `p90 = 1.64 s`, **`p95 = 3.43 s`**, **`p99 = 11.72 s`**, `max = 11.72 s` (mean `1.15 s`); **`queue_wait`: `p95 = 0.285 s`, `max = 1.751 s`**.
@@ -32,9 +34,10 @@ Evaluated 24 diverse prompts (12 strict EN/JA JSON extraction + 12 OpenAI `tools
 | Task Suite (`n=12` each) | `fast` Parse / Schema | `tc` Parse / Schema | Delta vs `+3 pp` Criterion | Wall Time (`fast` → `tc`) |
 |---|---|---|---|---|
 | **JSON Extraction** | `12/12` (`100.0%`) / `12/12` (`100.0%`) | `12/12` (`100.0%`) / `12/12` (`100.0%`) | **`+0.0 pp`** (PASS) | `191.56 s → 156.95 s` (**`1.22×`**) |
-| **OpenAI Tool Calls** | `6/12` (`50.0%`) / `6/12` (`50.0%`) | `6/12` (`50.0%`) / `6/12` (`50.0%`) | **`+0.0 pp`** (PASS) | *(same 24-prompt run)* |
+| **OpenAI Tool Calls (Original Mix)** | `6/12` (`50.0%`) / `6/12` (`50.0%`) | `6/12` (`50.0%`) / `6/12` (`50.0%`) | **`+0.0 pp`** (PASS) | *(same 24-prompt run)* |
+| **OpenAI Tool Calls (Clean Read-Only EN+JA, `n=12`)** | `12/12` (`100.0%`) / `12/12` (`100.0%`) (`exact_args=12/12`) | `12/12` (`100.0%`) / `12/12` (`100.0%`) (`exact_args=12/12`) | **`+0.0 pp`** (PASS, `12/12` exact match) | `62.97 s → 45.60 s` (**`1.38×`**) |
 
-- **A/B Conclusion (`fast` vs `tc` — zero kernel regression):** Delta is **`+0.0 pp`** on both JSON (`12/12` vs `12/12`) and OpenAI tool calls (`6/12` vs `6/12`), exact output match is **`22 / 24` (`91.7%`)**, `tool_call` token counts are **identical (`487` vs `487`)**, and `tc` is **`1.22×` faster** (`191.56 s → 156.95 s`).
+- **Final Locked A/B Verdict (`fast` vs `tc` — zero kernel regression):** Delta is **`+0.0 pp`** across all three suites (original JSON `12/12`, original Tool Calls `6/12`, and clean EN+JA read-only Tool Calls `12/12` with **`12/12` exact argument accuracy & `12/12` exact `fast == tc` match**, identical `tool_call` tokens `967` vs `967`, and **`1.38×` speedup**). Well within the `+3 pp` rollback criterion.
 - **Separate Root-Cause Classification of the 6 Common Tool-Call Failures (`fast` and `tc` identical, NOT a `tc` defect):**
   - **Syntax / format error:** **`0 / 6`**
   - **Schema / missing-key error:** **`0 / 6`**
@@ -81,3 +84,26 @@ tr '\0' '\n' < "/proc/$NEW_PID/environ" | grep '^HOUSHO_MUSE_ATTN='
 ```
 
 *(Full binary fallback is also preserved at `/mnt/raid6/housho-main/build-native/housho-serve.pre-tc.bak`.)*
+
+## 5. Staging Reproduction of 2-Session Ultra-Long Concurrent Full Re-Prefill & TTFT Mitigation (`:8404`, GPU 6)
+
+Reproduced the `01:12:49Z` production outlier (`66.6K + 174.2K` concurrent full re-prefill) on staging `:8404` (`HOUSHO_MUSE_ATTN=tc`, `65,115 tok + 169,958 tok = 235,073 tok`, `stream=true`, `max_tokens=16`) and measured built-in `housho-serve` scheduler mitigations:
+
+| Config (`HOUSHO_MUSE_ATTN=tc`) | `65.1K` TTFT | `170.0K` TTFT | Mean TTFT | Wall | Prefill `tok/s` | Peak VRAM | `qwait_max` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Baseline (current prod)**: `--prefill-policy 0` (equal shares), `batch=1024`, `chunk=1024` | `76.38 s` | `158.35 s` | `117.36 s` | `158.63 s` | `1,591.0` | `21,264 MiB` | `0.446 s` |
+| **Mitigation 1 (Recommended)**: `--prefill-policy 1` (SJF, `prefill_age_s=60s`), `batch=1024`, `chunk=1024` | **`39.44 s` (`-48.4%`, `1.94×`)** | `159.06 s` (`+0.4%`) | **`99.25 s` (`-15.4%`)** | `159.33 s` | `1,558.2` | `21,264 MiB` (`+0 MiB`) | `37.16 s` *(SJF wait)* |
+| **Mitigation 2**: `--prefill-policy 1` (SJF) + `HOUSHO_NATIVE_BATCH=2048 --prefill-chunk 2048` | **`40.21 s` (`-47.4%`)** | **`156.20 s` (`-1.4%`)** | **`98.20 s` (`-16.3%`)** | **`156.48 s`** | **`1,681.8` (`+5.7%`)** | `21,650 MiB` (`+386 MiB`) | `35.80 s` *(SJF wait)* |
+
+- **Takeaway:** Baseline reproduced live `:8400` (`~77 s / 162.92 s`) within `0.6 s` / `2.8%`. Switching to **`--prefill-policy 1` (Shortest Remaining First with `60 s` anti-starvation guard)** cuts the shorter concurrent session's TTFT nearly in half (**`76.38 s → 39.44 s`, `-48.4%`**) and reduces mean TTFT by **`-15.4%`** with **`+0 MiB` VRAM** and no decode chunk-size impact (no code change required; ready for next scheduled restart if approved).
+
+## 6. Read-Only Security Record: `glibc` & `LANG`/`NLSPATH` Surface (`2026-12-30`, No System Updates Performed)
+
+Per security advisory (`CVE-2026-136270`), **no package upgrades or config changes** were made; read-only inspection results recorded for the security owner:
+
+| Host | OS & `libc6` Version (`CVE-2026-136270` changelog hits) | `sshd_config` Env Acceptance | Runtime Env (`housho-serve` / shell) | `sudo -n true` |
+|---|---|---|---|---|
+| **`tsuginosuke`** | Ubuntu 22.04.5 LTS / `2.35-0ubuntu3.20` | `/etc/ssh/sshd_config:113`: **`AcceptEnv LANG LC_*`** (no `NLSPATH`, no `PermitUserEnvironment`) | Non-root `uid=1000(shi3z)`, `LANG=en_US.UTF-8`, `NLSPATH` unset (`PID 1663363, 1663365`) | *(not invoked)* |
+| **`gx10-b872`** | Ubuntu 24.04.4 LTS / `2.39-0ubuntu8.7` (`0` hits) | `/etc/ssh/sshd_config:121`: **`AcceptEnv LANG LC_*`** (no `NLSPATH`, no `PermitUserEnvironment`) | Non-root `uid=1000(shi3z)`, `LANG=en_US.utf8`, `NLSPATH` unset | `sudo 不可` |
+
+- **Exposure note:** Both hosts accept `LANG`/`LC_*` over SSH (`AcceptEnv LANG LC_*`) and allow local shell modification of `LANG`/`NLSPATH` by standard Linux semantics; operators should avoid unnecessary `LANG`/`LC_*`/`NLSPATH` overrides until the security owner applies the OS patch with owner approval.

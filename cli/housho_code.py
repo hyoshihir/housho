@@ -37,6 +37,8 @@ import unicodedata
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if not sys.executable and os.path.exists("/proc/self/exe"):   # started as `housho-code` (argv[0], see _rename_for_tmux)
+    sys.executable = os.path.realpath("/proc/self/exe")
 import sessions as S  # noqa: E402
 
 HOME = os.environ.get("HOUSHO_HOME") or os.path.expanduser("~/.housho")
@@ -1345,6 +1347,125 @@ def http_error_text(e: "urllib.error.HTTPError") -> str:
     return text
 
 
+# ---------------------------------------------------------------- Terminal Hub
+
+PROC_NAME = "housho-code"     # what tmux shows as #{pane_current_command}; Terminal Hub's agent-state monitor keys on it
+TITLE_IDLE, TITLE_WORKING = "housho: idle", "housho: working"
+PASTE_START, PASTE_END = "\x1b[200~", "\x1b[201~"
+
+
+def _rename_for_tmux() -> None:
+    """In a tmux pane, run again with argv[0] = housho-code: tmux names the pane's command after argv[0] (`python3` otherwise)."""
+    if not os.environ.get("TMUX") or os.environ.get("HOUSHO_NO_RENAME") or not sys.stdin.isatty():
+        return
+    orig = getattr(sys, "orig_argv", None)
+    if not orig or os.path.basename(orig[0]) == PROC_NAME:
+        return
+    try:
+        os.execv(os.path.realpath(sys.executable), [PROC_NAME] + orig[1:])
+    except OSError:
+        pass
+
+
+class Hub:
+    """Reports turns to Terminal Hub like its Claude / Codex / dsh panes do, so its prompt queue, organisations, Swarm and push
+    notifications work with housho-code: turn start -> POST /api/hooks/agent-event (UserPromptSubmit), turn end ->
+    POST /api/hooks/claude-stopped (agent "housho", the whole reply). The OSC title says working / idle. Active only in a tmux pane
+    with $TERMINAL_HUB_URL set (Terminal Hub sets it when it starts the agent); a hub that is down is ignored."""
+
+    def __init__(self, enabled: bool | None = None, url: str | None = None):
+        self.url = (url or os.environ.get("TERMINAL_HUB_URL") or "").rstrip("/")
+        self.on = bool(self.url and os.environ.get("TMUX")) if enabled is None else enabled
+        self.tty = sys.stderr.isatty()
+        self.ctx = None
+
+    def tmux(self) -> dict | None:
+        target = ["-t", os.environ["TMUX_PANE"]] if os.environ.get("TMUX_PANE") else []
+        try:
+            out = subprocess.run(["tmux", "display-message", "-p", *target, "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_id}"],
+                                 capture_output=True, text=True, timeout=3).stdout.rstrip("\n").split("\t")
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if len(out) < 4:
+            return None
+        return {"session": out[0], "windowIndex": int(out[1]) if out[1].isdigit() else None, "windowName": out[2], "paneId": out[3]}
+
+    def title(self, t: str) -> None:
+        if self.on and self.tty:
+            sys.stderr.write(f"\033]2;{t}\007")
+            sys.stderr.flush()
+
+    def post(self, path: str, body: dict, wait: bool = False) -> None:
+        def send():
+            try:
+                req = urllib.request.Request(self.url + path, json.dumps(body, ensure_ascii=False).encode(), {"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=5).close()
+            except Exception:
+                pass
+        th = threading.Thread(target=send, daemon=True)
+        th.start()
+        if wait:
+            th.join(6)
+
+    def start(self, sid: str, prompt: str) -> None:
+        if not self.on:
+            return
+        self.title(TITLE_WORKING)
+        self.ctx = self.tmux()
+        if self.ctx and self.ctx.get("paneId"):
+            self.post("/api/hooks/agent-event", {"event": "UserPromptSubmit", "claudeSessionId": sid, "cwd": os.getcwd(), "tmux": self.ctx})
+
+    def stop(self, sid: str, prompt: str, reply: str, wait: bool = False) -> None:
+        if not self.on:
+            return
+        self.title(TITLE_IDLE)
+        if self.ctx and self.ctx.get("session"):
+            self.post("/api/hooks/claude-stopped", {"agent": "housho", "claudeSessionId": sid, "cwd": os.getcwd(), "stopHookActive": False,
+                                                    "userPrompt": prompt, "lastAssistantMessage": reply or None, "tmux": self.ctx}, wait)
+
+
+def read_prompt(stream) -> str | None:
+    """One prompt from the terminal: a line, or everything between the bracketed-paste markers (a pasted text with newlines,
+    e.g. tmux paste-buffer -p from Terminal Hub, stays one prompt). None at end of input."""
+    line = stream.readline()
+    if not line:
+        return None
+    if PASTE_START in line:
+        while PASTE_END not in line:
+            more = stream.readline()
+            if not more:
+                break
+            line += more
+    return line.replace(PASTE_START, "").replace(PASTE_END, "")
+
+
+class TermInput:
+    """For an interactive session: bracketed paste on, and control characters echoed as they are (not as ^[[200~)."""
+
+    def __init__(self, on: bool):
+        self.on, self.saved = on and sys.stdin.isatty() and sys.stderr.isatty(), None
+
+    def __enter__(self):
+        if self.on:
+            try:
+                self.saved = termios.tcgetattr(sys.stdin.fileno())
+                new = termios.tcgetattr(sys.stdin.fileno())
+                new[3] &= ~termios.ECHOCTL
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, new)
+            except termios.error:
+                self.saved = None
+            sys.stderr.write("\033[?2004h")
+            sys.stderr.flush()
+        return self
+
+    def __exit__(self, *exc):
+        if self.on:
+            sys.stderr.write("\033[?2004l")
+            sys.stderr.flush()
+            if self.saved:
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self.saved)
+
+
 def server_up(url: str) -> bool:
     try:
         with urllib.request.urlopen(url + "/v1/live", timeout=2) as r:
@@ -1488,11 +1609,28 @@ def main(argv=None) -> int:
     warm = None
     if msgs and not first and interactive and not a.no_warm:         # resumed or taken over, and waiting for the first question
         warm = Warmup(a, sid, msgs, skills, ui).start()
+    hub = Hub(None if interactive else False)
+    hub.title(TITLE_IDLE)
+
+    def turn(text: str) -> str:
+        """One request of the user, reported to Terminal Hub. HTTPError: the server refused it (the caller says why)."""
+        msgs.append({"role": "user", "content": text})
+        hub.start(sid, text)
+        out = ""
+        try:
+            out = run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+        except urllib.error.HTTPError as e:
+            out = http_error_text(e)
+            raise
+        finally:
+            hub.stop(sid, text, out)
+        return out
+
+    term = TermInput(interactive).__enter__()                       # for the whole session: text pasted during a turn waits marked as one
     try:
         if first:
-            msgs.append({"role": "user", "content": first})
             try:
-                final = run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+                final = turn(first)
             except urllib.error.HTTPError as e:
                 print(http_error_text(e), file=sys.stderr)
                 if not interactive:
@@ -1506,7 +1644,7 @@ def main(argv=None) -> int:
             return 0
         while interactive:
             sys.stderr.write("\n\033[36m> \033[0m")
-            line = sys.stdin.readline()
+            line = read_prompt(sys.stdin)
             if not line or line.strip() in ("/exit", "/quit", "exit"):
                 break
             if line.strip() in ("/resume", "/r"):                  # take over another session now, from any directory or agent
@@ -1521,9 +1659,8 @@ def main(argv=None) -> int:
             if line.strip():
                 if warm:
                     warm.wait()                                    # the request would queue behind it on the server anyway
-                msgs.append({"role": "user", "content": line.strip()})
                 try:
-                    run_turn(a, sid, msgs, tools, perms, meta, ui, skills)
+                    turn(line.strip())
                 except urllib.error.HTTPError as e:               # the server is there but refused this request: say why and keep the session
                     print(http_error_text(e), file=sys.stderr)
     except KeyboardInterrupt:
@@ -1531,6 +1668,9 @@ def main(argv=None) -> int:
     except urllib.error.URLError as e:
         print(f"cannot reach housho at {a.url}: {e}", file=sys.stderr)
         return 3
+    finally:
+        term.__exit__()
+    hub.title("")
     if msgs:
         save(sid, meta, msgs)
         print(f"\nsession {sid[:8]}  (housho-code -r {sid[:8]})", file=sys.stderr)
@@ -1538,4 +1678,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    _rename_for_tmux()
     sys.exit(main())

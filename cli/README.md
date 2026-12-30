@@ -24,6 +24,12 @@ Web search: the `web_search` tool queries a local RustXNG metasearch server at `
 (`$HOUSHO_WEB_SEARCH_URL` to override). It is read-only, so it also runs in plan mode. Verify it without a model:
 `python3 skills/housho-web-search/scripts/check_web_search.py`.
 
+Terminal Hub: started by Terminal Hub (agent `housho`: Start Agent, Composer's Run housho, org workers), housho-code reports each
+turn to `$TERMINAL_HUB_URL` (`/api/hooks/agent-event` at the start, `/api/hooks/claude-stopped` with agent `housho` and the whole
+reply at the end), so its prompt queue, organisations, Swarm and notifications work. Active only in a tmux pane with
+`TERMINAL_HUB_URL` set. In tmux it also re-executes itself as `housho-code` (argv[0], so tmux shows that command; `HOUSHO_NO_RENAME=1`
+to skip), sets the title `housho: working` / `housho: idle`, and turns on bracketed paste, so a pasted multi-line text is one prompt.
+
 Images: `read` on a PNG, JPEG, GIF or WebP shows the picture to the model when the server can see (llama-server with `--mmproj`,
 as `scripts/serve_llamacpp_rtx4090.sh` starts it; detected from `/props`, or from housho-gate's `/v1/stats`). The tool result is
 a one-line note and the picture follows as the next user turn (an OpenAI `image_url` part). With Pillow installed, pictures over

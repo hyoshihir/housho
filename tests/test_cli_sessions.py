@@ -479,3 +479,39 @@ def test_skills():
     assert out.startswith("# Demo") and "notes.md" in out
     assert "demo-skill" in m.skills_index(sk)
     assert m.Permissions("plan", [], False).check("skill", {})[0]
+
+
+def test_read_prompt_keeps_a_paste_together():
+    import io
+    f = io.StringIO("hello\n\x1b[200~line one\nline two\n\x1b[201~\nlast")
+    assert H.read_prompt(f) == "hello\n"
+    assert H.read_prompt(f).strip() == "line one\nline two"
+    assert H.read_prompt(f) == "last" and H.read_prompt(f) is None
+
+
+def test_hub_reports_turns():
+    import http.server, threading
+    got = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+        def log_message(self, *a): pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        hub = H.Hub(True, f"http://127.0.0.1:{srv.server_port}")
+        hub.tmux = lambda: {"session": "th_x", "windowIndex": 3, "windowName": "housho", "paneId": "%7"}
+        hub.start("sid1", "直して")
+        hub.stop("sid1", "直して", "直しました", wait=True)
+        for _ in range(50):
+            if len(got) == 2: break
+            time.sleep(0.05)
+        paths = sorted(p for p, _ in got)
+        assert paths == ["/api/hooks/agent-event", "/api/hooks/claude-stopped"]
+        stop = dict(got)["/api/hooks/claude-stopped"]
+        assert stop["agent"] == "housho" and stop["lastAssistantMessage"] == "直しました" and stop["tmux"]["windowIndex"] == 3
+        assert dict(got)["/api/hooks/agent-event"]["event"] == "UserPromptSubmit"
+        off = H.Hub(False, "http://127.0.0.1:1"); off.start("s", "x"); off.stop("s", "x", "y")   # disabled: nothing, no error
+    finally:
+        srv.shutdown()

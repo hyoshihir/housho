@@ -21,8 +21,16 @@ While it waits for the lease and while llama-server loads, the model files named
 are read into the page cache with parallel reads (--prefetch threads): on WSL2 that is about 4x as fast as the page
 faults of llama.cpp's mmap. Chunks already in the page cache are skipped, so a warm start pays nothing.
 
+Two profiles of the same llama-server (--vision-ctx, when the command has --mmproj):
+  text    the command as given: full context, projector where the command puts it (CPU: ~60 s per picture)
+  vision  projector on the GPU (~0.6 s per picture), which only fits with the smaller context --vision-ctx
+A request with a picture switches to vision if its estimated context fits there; if not, it runs in text, on the
+CPU. The switch waits for the requests in flight, keeps the lease (no new turn in ComfyUI's queue), and takes one
+warm start. Vision then also serves text requests, until one does not fit; a start after a stop picks the profile
+of its first request. Both profiles load the same files, so they share the contexts in --cache-disk.
+
 Usage: gpu_lane.py --port 20563 --upstream-port 20564 [--comfy URL] [--idle 600] [--yield 3] [--log FILE] \
-         [--prefetch 4] \
+         [--prefetch 4] [--vision-ctx 49152] \
          -- llama-server ... --port 20564
 """
 import argparse, ctypes, json, os, select, signal, socket, socketserver, subprocess, sys, threading, time, urllib.request
@@ -41,6 +49,9 @@ ap.add_argument("--startup-timeout", type=float, default=300)
 ap.add_argument("--log", default="", help="llama-server output (appended)")
 ap.add_argument("--cache-file", default="", help="keep /props and /v1/models across restarts (answered while down)")
 ap.add_argument("--prefetch", type=int, default=4, help="threads reading the model files ahead of llama-server; 0: off")
+ap.add_argument("--vision-ctx", type=int, default=0, help="context of the vision profile; 0: one profile only")
+ap.add_argument("--vision-max-baseline", type=float, default=2300,
+                help="stay in the text profile when other programs hold more VRAM than this (MiB)")
 ap.add_argument("command", nargs=argparse.REMAINDER)
 args = ap.parse_args()
 CMD = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -154,6 +165,62 @@ class LaneError(Exception):
     pass
 
 
+def vision_command(cmd):
+    """The command with the projector on the GPU and the context cut to --vision-ctx."""
+    out = [a for a in cmd if a != "--no-mmproj-offload"]
+    out[out.index("-c") + 1] = str(args.vision_ctx)
+    return out
+
+
+CMDS = {"text": CMD}
+if args.vision_ctx and "--mmproj" in CMD and "--no-mmproj-offload" in CMD and "-c" in CMD:
+    CMDS["vision"] = vision_command(CMD)
+
+IMAGE_TOKENS = 1200       # one picture: at most 1024 tokens (llama-server's cap) plus its separators
+REPLY_TOKENS = 4096       # room for the reply when the request sets no max_tokens
+REPLY_TOKENS_MAX = 8192   # clients set huge max_tokens values that are never used
+
+
+class Need:
+    """What a request needs: has it a picture, and how many tokens of context (a cautious estimate)."""
+
+    def __init__(self, image=False, tokens=0, peek=False):
+        self.image, self.tokens, self.peek = image, tokens, peek
+        self.done = False           # already left the lane
+
+    @classmethod
+    def of(cls, body):
+        try:
+            o = json.loads(body)
+        except ValueError:
+            return cls(tokens=len(body) // 3)
+        need, chars = cls(), [0, 0]             # ASCII, other
+
+        def walk(x):
+            if isinstance(x, str):
+                n = len(x) if x.isascii() else sum(c < "\x80" for c in x)
+                chars[0] += n
+                chars[1] += len(x) - n
+            elif isinstance(x, dict):
+                if x.get("type") in ("image_url", "input_image", "image"):
+                    need.image = True
+                    need.tokens += IMAGE_TOKENS
+                    return
+                for k, v in x.items():
+                    walk(k)
+                    walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+            else:
+                need.tokens += 1                # a number, for example a token id
+        walk(o)
+        reply = next((o[k] for k in ("max_tokens", "max_completion_tokens", "n_predict")
+                      if isinstance(o, dict) and isinstance(o.get(k), int) and o[k] > 0), REPLY_TOKENS)
+        need.tokens += int(chars[0] / 3.5) + chars[1] + min(reply, REPLY_TOKENS_MAX)
+        return need
+
+
 class Lane:
     def __init__(self):
         self.cv = threading.Condition()
@@ -162,7 +229,12 @@ class Lane:
         self.proc = None
         self.lease = None
         self.prompt_id = None
-        self.in_flight = 0
+        self.in_flight = 0           # requests waiting or running
+        self.active = 0              # requests running on llama-server
+        self.active_tokens = 0       # their estimated context
+        self.profile = "text"        # of the running (or starting) llama-server
+        self.switch_for = None       # the request a profile switch is made for; no other request may enter before it
+        self.baseline = 0.0
         self.last_active = time.time()
         self.cached = {}             # GET path -> (status, content-type, body) from when llama-server was up
         try:
@@ -179,31 +251,58 @@ class Lane:
         threading.Thread(target=self.starter, daemon=True).start()
 
     # ---- request side ----
-    def enter(self):
-        """Count a request in and return once llama-server is up (raises LaneError if it cannot be)."""
+    def target(self, need):
+        """The profile a request must run in, or None if either will do."""
+        if "vision" not in CMDS or need.tokens > args.vision_ctx or self.baseline > args.vision_max_baseline:
+            return "text"
+        return "vision" if need.image else None
+
+    def enter(self, need):
+        """Count a request in and return once llama-server is up in a profile for it (LaneError if it cannot be)."""
         with self.cv:
             self.in_flight += 1
-            while self.state != "up":
-                if self.state == "down":
-                    self.state, self.error = "acquiring", None
+            while True:
+                want = self.target(need)
+                if self.state == "up":
+                    if need.peek:
+                        break
+                    mine = self.switch_for in (None, need)
+                    if mine and want in (None, self.profile):
+                        if self.profile == "text" or not self.active or self.active_tokens + need.tokens <= args.vision_ctx:
+                            if self.switch_for is need:
+                                self.switch_for = None
+                                self.cv.notify_all()
+                            break
+                    elif mine:
+                        self.switch_for = need
+                        if not self.active:
+                            self.state, self.profile = "switching", want
+                            self.wake.set()
+                elif self.state == "down":
+                    self.state, self.error, self.profile = "acquiring", None, want or "text"
                     self.wake.set()
                 self.cv.wait()
                 if self.state == "down" and self.error:
                     self.in_flight -= 1
                     self.last_active = time.time()
                     raise LaneError(self.error)
+            self.active += 1
+            self.active_tokens += need.tokens
 
-    def leave(self):
+    def leave(self, need):
         with self.cv:
             self.in_flight -= 1
+            self.active -= 1
+            self.active_tokens -= need.tokens
             self.last_active = time.time()
+            self.cv.notify_all()
 
     # ---- lifecycle ----
     def starter(self):
         while True:
             self.wake.wait()
             self.wake.clear()
-            self.start()
+            self.switch() if self.state == "switching" else self.start()
 
     def start(self):
         lease, pid = "housho-" + uuid.uuid4().hex[:12], None
@@ -234,25 +333,11 @@ class Lane:
                     comfy("POST", "/queue", {"delete": [pid]})
                     raise LaneError(f"no GPU from ComfyUI's queue within {args.acquire_timeout:.0f} s")
                 time.sleep(0.5)
-            log(f"granted after {time.time() - t0:.1f} s, baseline {r.get('baseline'):.0f} MiB; starting llama-server")
+            log(f"granted after {time.time() - t0:.1f} s, baseline {r.get('baseline'):.0f} MiB; starting llama-server ({self.profile})")
+            self.baseline = r.get("baseline") or 0.0
             self.prefetch.start()   # again: after a long wait in the queue some of it may have been evicted
-            out = open(args.log, "ab") if args.log else subprocess.DEVNULL
-            self.proc = subprocess.Popen(CMD, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                         preexec_fn=lambda: __import__("ctypes").CDLL("libc.so.6").prctl(1, signal.SIGKILL))
             t1 = time.time()
-            while True:
-                if self.proc.poll() is not None:
-                    raise LaneError(f"llama-server exited ({self.proc.returncode}) while loading; see {args.log}")
-                try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{args.upstream_port}/health", timeout=2) as h:
-                        if h.status == 200:
-                            break
-                except (OSError, ValueError):
-                    pass
-                if time.time() - t1 > args.startup_timeout:
-                    raise LaneError("llama-server did not become ready")
-                comfy("POST", f"/housho_lease/{lease}/beat")
-                time.sleep(0.5)
+            self.launch(lease)
             self.ups += 1
             log(f"llama-server ready in {time.time() - t1:.1f} s (total {time.time() - t0:.1f} s)")
             with self.cv:
@@ -265,7 +350,50 @@ class Lane:
             if pid:
                 self.release(lease)
             with self.cv:
-                self.state, self.error, self.lease = "down", str(e), None
+                self.state, self.error, self.lease, self.switch_for = "down", str(e), None, None
+                self.cv.notify_all()
+
+    def launch(self, lease):
+        """Start llama-server in self.profile and wait until it is ready."""
+        out = open(args.log, "ab") if args.log else subprocess.DEVNULL
+        self.proc = subprocess.Popen(CMDS[self.profile], stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                                     preexec_fn=lambda: __import__("ctypes").CDLL("libc.so.6").prctl(1, signal.SIGKILL))
+        t1 = time.time()
+        while True:
+            if self.proc.poll() is not None:
+                raise LaneError(f"llama-server exited ({self.proc.returncode}) while loading; see {args.log}")
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{args.upstream_port}/health", timeout=2) as h:
+                    if h.status == 200:
+                        break
+            except (OSError, ValueError):
+                pass
+            if time.time() - t1 > args.startup_timeout:
+                raise LaneError("llama-server did not become ready")
+            comfy("POST", f"/housho_lease/{lease}/beat")
+            time.sleep(0.5)
+
+    def switch(self):
+        """Replace llama-server by one in the other profile, under the same lease."""
+        lease, t0 = self.lease, time.time()
+        log(f"switching to {self.profile}")
+        try:
+            self.kill()
+            self.prefetch.start()
+            comfy("POST", f"/housho_lease/{lease}/beat")
+            self.launch(lease)
+            self.ups += 1
+            log(f"llama-server ready in {self.profile} after {time.time() - t0:.1f} s")
+            with self.cv:
+                self.state, self.last_active = "up", time.time()
+                self.cv.notify_all()
+        except Exception as e:  # noqa: BLE001 - as in start()
+            log("switch failed:", e)
+            self.prefetch.stop()
+            self.kill()
+            self.release(lease)
+            with self.cv:
+                self.state, self.error, self.lease, self.switch_for = "down", str(e), None, None
                 self.cv.notify_all()
 
     def kill(self):
@@ -293,7 +421,7 @@ class Lane:
         with self.cv:
             if self.state != "up":
                 return
-            self.state = "stopping"
+            self.state, self.switch_for = "stopping", None
             lease = self.lease
         log("stopping llama-server:", why)
         self.kill()
@@ -406,7 +534,8 @@ class Handler(socketserver.BaseRequestHandler):
         p = path.split("?", 1)[0]
         if p == "/lane":
             with LANE.cv:
-                return respond(c, 200, {"state": LANE.state, "in_flight": LANE.in_flight, "lease": LANE.lease,
+                return respond(c, 200, {"state": LANE.state, "profile": LANE.profile, "in_flight": LANE.in_flight,
+                                        "lease": LANE.lease,
                                         "idle_s": round(time.time() - LANE.last_active, 1), "starts": LANE.ups,
                                         "error": LANE.error})
         if method == "GET" and LANE.state != "up":
@@ -418,8 +547,23 @@ class Handler(socketserver.BaseRequestHandler):
             if p == "/v1/models":
                 return respond(c, 200, {"object": "list", "data": [{"id": MODEL_ID, "object": "model"}]})
             return respond(c, 503, {"error": {"message": "GPU lane is idle", "lane": LANE.state}})
+        # the vision profile's smaller context must not reach clients, which plan with the full one
+        if method == "GET" and p in LANE.cached and LANE.profile == "vision":
+            st, ct, b = LANE.cached[p]
+            return respond(c, st, b, ct)
+        need = Need(peek=True) if method == "GET" else Need.of(rest)
+        if need.image:
+            log(f"picture request, about {need.tokens} tokens: {LANE.target(need)}")
+        self.relay(c, method, path, hdrs, rest, need)
+
+    def relay(self, c, method, path, hdrs, rest, need, leaving=None):
+        """Run one request on llama-server. leaving: the first try, which still counts as running."""
+        if leaving:
+            LANE.leave(leaving)
+            leaving.done = True
+        p = path.split("?", 1)[0]
         try:
-            LANE.enter()
+            LANE.enter(need)
         except LaneError as e:
             return respond(c, 503, {"error": {"message": f"GPU lane: {e}", "type": "server_error"}})
         try:
@@ -436,7 +580,7 @@ class Handler(socketserver.BaseRequestHandler):
                 if b" 200 " in h.split(b"\r\n", 1)[0]:
                     ct = next((x.split(b":", 1)[1].strip().decode() for x in h.split(b"\r\n")
                                if x.lower().startswith(b"content-type:")), "application/json")
-                    if b"transfer-encoding: chunked" not in h.lower():
+                    if b"transfer-encoding: chunked" not in h.lower() and LANE.profile == "text":
                         LANE.cached[p] = (200, ct, body)
                         if args.cache_file:
                             try:
@@ -446,6 +590,19 @@ class Handler(socketserver.BaseRequestHandler):
                             except (OSError, UnicodeDecodeError):
                                 pass
             else:
+                first = b""
+                # wait on both ends: a client that closes while the prompt is processed is handled by splice
+                if LANE.profile == "vision" and c not in select.select([c, u], [], [])[0]:
+                    first = u.recv(65536)
+                    if first.startswith(b"HTTP/1.1 400"):
+                        while d := u.recv(65536):
+                            first += d
+                        if b"exceed_context_size" in first:   # the estimate was too low: again, with the full context
+                            u.close()
+                            retry = Need(need.image, args.vision_ctx + 1)
+                            log(f"estimated {need.tokens} tokens, but over the vision context: again in text")
+                            return self.relay(c, method, path, hdrs, rest, retry, need)
+                    c.sendall(first)
                 splice(c, u)
             u.close()
         except OSError as e:
@@ -454,7 +611,8 @@ class Handler(socketserver.BaseRequestHandler):
             except OSError:
                 pass
         finally:
-            LANE.leave()
+            if not need.done:
+                LANE.leave(need)
 
 
 class Server(socketserver.ThreadingTCPServer):
@@ -466,7 +624,7 @@ def main():
     srv = Server((args.host, args.port), Handler)
 
     def bye(*_):
-        if LANE.state == "acquiring" and LANE.prompt_id:   # don't leave a lease for a lane that is gone
+        if LANE.state in ("acquiring", "switching") and LANE.prompt_id:   # don't leave a lease for a lane that is gone
             try:
                 comfy("POST", "/queue", {"delete": [LANE.prompt_id]}, timeout=3)
                 comfy("POST", f"/housho_lease/{LANE.lease}/release", timeout=3)

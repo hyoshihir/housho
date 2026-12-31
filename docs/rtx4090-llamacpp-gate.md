@@ -49,6 +49,31 @@ Seconds from the grant to `/health` (each run listed; CPU under 30 % busy before
 `benchmarks/rtx4090/cold_start_bench.py`, 2026-12-31, stopped after 11 of 18 runs (one of them is marked invalid in the
 raw data). With the CPU saturated by a video render, one prefetch start took 49 s.
 
+### Pictures: the vision profile
+
+The projector (1.9B parameters) takes about a minute per picture on the CPU and 0.6 s on the GPU, but beside the
+64k context it does not fit in 24 GB. So the lane runs llama-server in one of two profiles (`LANE_VISION_CTX`,
+default 49152; 0: always on the CPU):
+
+- **text**: 64k context, projector on the CPU.
+- **vision**: 48k context, projector on the GPU. A request with a picture switches to it if its context fits (an
+  estimate, with room for the reply). If it does not fit, it runs in text, on the CPU. If the estimate was too low
+  and llama-server refuses the prompt, the lane runs it again in text.
+
+A switch waits for the requests in flight, keeps the ComfyUI lease, and takes about 5 s. Vision also serves text
+requests until one does not fit. Both profiles load the same files, so cached contexts carry over through the disk tier
+(12,362 of 13,415 tokens reused in the test). Vision is not used when other programs hold over 2300 MiB of VRAM.
+
+One picture, 1185 prompt tokens, time to the first token (2026-12-31, three pictures per row):
+
+| Projector | Context | Time | Text generation | VRAM peak |
+|---|---|---|---|---|
+| CPU, 4 threads (text profile) | 64k | 62-63 s | 131 tok/s | 22.5 GB |
+| CPU, 8 threads | 64k | 40-41 s | 128 | 22.5 GB |
+| CPU, 4 threads, `--image-max-tokens 512` | 64k | 26 s | 132 | 22.5 GB |
+| GPU | 64k | 9.5-10.1 s | 115 (VRAM full) | 24.0 GB |
+| **GPU (vision profile)** | **48k** | **0.6-0.7 s** | 133 | 23.2 GB |
+
 ## What makes it fast
 
 | Setting | Why |

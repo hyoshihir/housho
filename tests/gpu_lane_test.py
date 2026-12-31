@@ -92,6 +92,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
         o = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "OVERFLOW" in json.dumps(o) and "--no-mmproj-offload" not in sys.argv:
+            b = b'{"error":{"code":400,"type":"exceed_context_size_error"}}'
+            self.send_response(400); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         for i in range(o.get("n", 3)):
             try:
@@ -101,6 +104,7 @@ class H(BaseHTTPRequestHandler):
             time.sleep(o.get("dt", 0.05))
         self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
         self.close_connection = True
+print("START", "gpu" if "--no-mmproj-offload" not in sys.argv else "cpu", sys.argv[sys.argv.index("-c") + 1], flush=True)
 time.sleep(1.0)  # "loading"
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 '''
@@ -124,8 +128,8 @@ drop_model()
 lanelog = ROOT / "serve-data" / "gpu_lane_test_lane.log"
 lane = subprocess.Popen([sys.executable, "-I", str(ROOT / "scripts/gpu_lane.py"), "--port", str(LANE),
                          "--upstream-port", str(UP), "--comfy", f"http://127.0.0.1:{COMFY}", "--idle", "4",
-                         "--yield", "1", "--log", str(logf), "--", sys.executable, "-I", str(fake), str(UP),
-                         "-m", str(model), "-md", "/nonexistent/draft.gguf"], stderr=open(lanelog, "w"))
+                         "--yield", "1", "--vision-ctx", "49152", "--log", str(logf), "--", sys.executable, "-I", str(fake), str(UP),
+                         "-c", "65536", "--mmproj", str(model), "--no-mmproj-offload", "-m", str(model), "-md", "/nonexistent/draft.gguf"], stderr=open(lanelog, "w"))
 fails = []
 
 
@@ -151,6 +155,24 @@ def chat(n=3, dt=0.05):
     b = r.read().decode()
     c.close()
     return r.status, b
+
+
+def post(content, n=3, dt=0.05):
+    c = http.client.HTTPConnection("127.0.0.1", LANE, timeout=60)
+    c.request("POST", "/v1/chat/completions", json.dumps({"n": n, "dt": dt, "max_tokens": 100,
+              "messages": [{"role": "user", "content": content}]}), {"Content-Type": "application/json"})
+    r = c.getresponse()
+    b = r.read().decode()
+    c.close()
+    return r.status == 200 and "[DONE]" in b
+
+
+def picture(text="what is this?"):
+    return [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 400000}}, {"type": "text", "text": text}]
+
+
+def starts():
+    return [x for x in logf.read_text().splitlines() if x.startswith("START")]
 
 
 def lane_state():
@@ -226,6 +248,30 @@ try:
     check("long request finished", rs[-1][0] == 200 and "[DONE]" in rs[-1][1])
     check("then yields", wait_for(lambda: lane_state()["state"] == "down", 6))
     PENDING.clear()
+
+    # 7b. profiles: pictures on the GPU when the context fits, on the CPU when it does not
+    big = "word " * 40000                                    # about 66k tokens by the estimate
+    queued = lambda: sum(e[0] == "queued" for e in EV)
+    q0, n0 = queued(), len(starts())
+    check("long context with a picture stays in text (CPU)", post(picture(big)) and lane_state()["profile"] == "text")
+    check("picture switches to vision under the same lease", post(picture()) and lane_state()["profile"] == "vision"
+          and queued() == q0 + 1)
+    check("vision: projector on the GPU, smaller context", starts()[n0:] == ["START cpu 65536", "START gpu 49152"], str(starts()[n0:]))
+    check("short text stays in vision", post("hello") and len(starts()) == n0 + 2)
+    th = threading.Thread(target=lambda: rs.append(post("slow", n=20, dt=0.1)))
+    th.start()
+    time.sleep(0.3)
+    t0 = time.time()
+    check("text that does not fit switches back after the running request", post(big) and not th.is_alive()
+          and rs[-1] is True and time.time() - t0 > 1.5 and lane_state()["profile"] == "text", f"{time.time()-t0:.1f}s")
+    check("a context underestimated for vision is run again in text", post(picture("OVERFLOW"))
+          and lane_state()["profile"] == "text" and lane_state()["in_flight"] == 0)
+    out = []
+    ts = [threading.Thread(target=lambda c=c: out.append(post(c))) for c in (picture(), big, picture(), big, "hi")]
+    [t.start() for t in ts]
+    [t.join(60) for t in ts]
+    check("mixed concurrent requests all finish", out == [True] * 5 and queued() == q0 + 1, str(starts()[n0 + 3:]))
+    check("idle after profiles", wait_for(lambda: lane_state()["state"] == "down", 10))
 
     # 8. revoked lease stops llama-server even mid-request
     th = threading.Thread(target=lambda: rs.append(chat(n=100, dt=0.1)))

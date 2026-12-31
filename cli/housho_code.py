@@ -1424,9 +1424,10 @@ class Hub:
                                                     "userPrompt": prompt, "lastAssistantMessage": reply or None, "tmux": self.ctx}, wait)
 
 
-def read_prompt(stream) -> str | None:
+def read_prompt(stream, out=None) -> str | None:
     """One prompt from the terminal: a line, or everything between the bracketed-paste markers (a pasted text with newlines,
-    e.g. tmux paste-buffer -p from Terminal Hub, stays one prompt). None at end of input."""
+    e.g. tmux paste-buffer -p from Terminal Hub, stays one prompt). None at end of input.
+    Ctrl+L (\\x0c) clears the screen: the line discipline just buffers it, so do the clear here and keep reading."""
     line = stream.readline()
     if not line:
         return None
@@ -1436,7 +1437,15 @@ def read_prompt(stream) -> str | None:
             if not more:
                 break
             line += more
-    return line.replace(PASTE_START, "").replace(PASTE_END, "")
+    line = line.replace(PASTE_START, "").replace(PASTE_END, "")
+    if "\x0c" in line:                                     # Ctrl+L: clear screen + scrollback, drop the key itself
+        if out is not None:
+            out.write("\033[2J\033[H\033[3J")
+            out.flush()
+        line = line.replace("\x0c", "")
+        if not line.strip():
+            return read_prompt(stream, out)                # a bare Ctrl+L is not a prompt
+    return line
 
 
 class TermInput:
@@ -1675,7 +1684,7 @@ def main(argv=None) -> int:
             return 0
         while interactive:
             sys.stderr.write("\n\033[36m> \033[0m")
-            line = read_prompt(sys.stdin)
+            line = read_prompt(sys.stdin, sys.stderr)
             if not line or line.strip() in ("/exit", "/quit", "exit"):
                 break
             if line.strip() in ("/resume", "/r"):                  # take over another session now, from any directory or agent

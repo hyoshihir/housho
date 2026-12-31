@@ -16,7 +16,8 @@ When ComfyUI has a pending prompt, llama-server stops after a gap of --yield sec
 --yield-active seconds in a continuing conversation (its last request came within that time of the one before, even
 if the lane yielded in between, or while another ran): a restart costs more than such a gap. Once ComfyUI has waited --hold-max seconds the
 lane drains: running requests finish, new ones wait, llama-server stops, and the waiting ones take the next lease.
-GETs (monitors polling /slots) never count as activity. A waiting request whose client has gone is dropped.
+GETs (monitors polling /slots) never count as activity. A waiting request whose client has gone is dropped, and a
+running one whose client reads so little that nothing can be sent for --send-timeout seconds is cancelled.
 
 A lease prompt that start() gave up on (POST /prompt timed out, no GPU within --acquire-timeout, ...) may still be in
 ComfyUI's queue, or get there later: a background thread finds it by its lease_id, and deletes or releases it. The
@@ -37,7 +38,8 @@ Two profiles of the same llama-server (--vision-ctx, when the command has --mmpr
 A request with a picture switches to vision if its estimated context fits there; if not, it runs in text, on the
 CPU. The switch waits for the requests in flight, keeps the lease (no new turn in ComfyUI's queue), and takes one
 warm start. Vision then also serves text requests, until one does not fit; a start after a stop picks the profile
-of its first request. Both profiles load the same files, so they share the contexts in --cache-disk.
+of its first request, by the VRAM other programs hold once the lease is granted. Both profiles load the same files,
+so they share the contexts in --cache-disk.
 
 Usage: gpu_lane.py --port 20563 --upstream-port 20564 [--comfy URL] [--idle 600] [--yield 3] [--yield-active 25] \
          [--hold-max 120] [--log FILE] [--prefetch 4] [--vision-ctx 49152] \
@@ -63,6 +65,8 @@ ap.add_argument("--comfy-timeout", type=float, default=10, help="for one HTTP re
 ap.add_argument("--comfy-gone", type=float, default=30, help="ComfyUI is gone after this many seconds without an answer")
 ap.add_argument("--orphan-grace", type=float, default=60,
                 help="how long a lease prompt whose POST got no answer is looked for in ComfyUI's queue")
+ap.add_argument("--send-timeout", type=float, default=60,
+                help="cancel a request when nothing can be sent to its client for this many seconds; 0: never")
 ap.add_argument("--log", default="", help="llama-server output (appended)")
 ap.add_argument("--cache-file", default="", help="keep /props and /v1/models across restarts (answered while down)")
 ap.add_argument("--prefetch", type=int, default=4, help="threads reading the model files ahead of llama-server; 0: off")
@@ -299,6 +303,7 @@ class Lane:
         self.lease = None
         self.orphans = set()         # leases we are done with that may still be in ComfyUI's queue
         self.unanswered = set()      # leases whose POST /prompt has no answer: they may still reach the queue
+        self.waiting = []            # the Needs in enter(), oldest first
         self.in_flight = 0           # requests waiting or running, without GETs
         self.turns = 0               # those that are turns of a conversation (not HELPERS)
         self.peeks = 0               # GETs running
@@ -356,6 +361,7 @@ class Lane:
                     self.turns += 1
                 self.in_flight += 1
             error = None
+            self.waiting.append(need)
             while True:
                 if self.exiting:
                     error = "exiting"
@@ -384,6 +390,7 @@ class Lane:
                 self.cv.wait(2)             # now and then: gone()
                 if self.state == "down":
                     error = self.error
+            self.waiting.remove(need)
             self.served = True
             self.active += 1
             self.active_tokens += need.tokens
@@ -392,6 +399,8 @@ class Lane:
         """Count a request out. Call with self.cv held."""
         self.in_flight -= 1
         self.turns -= need.turn
+        if need in self.waiting:
+            self.waiting.remove(need)
         if self.switch_for is need:
             self.switch_for = None
         self.cv.notify_all()
@@ -466,8 +475,10 @@ class Lane:
                 if time.time() - t0 > args.acquire_timeout:
                     raise LaneError(f"no GPU from ComfyUI's queue within {args.acquire_timeout:.0f} s")
                 time.sleep(0.5)
-            log(f"granted after {time.time() - t0:.1f} s, baseline {r.get('baseline'):.0f} MiB; starting llama-server ({self.profile})")
-            self.baseline = r.get("baseline") or 0.0
+            with self.cv:           # choose again: other programs may hold more or less VRAM than in the last lease
+                self.baseline = r.get("baseline") or 0.0
+                self.profile = self.waiting and self.target(self.waiting[0]) or "text"
+            log(f"granted after {time.time() - t0:.1f} s, baseline {self.baseline:.0f} MiB; starting llama-server ({self.profile})")
             self.prefetch.start()   # again: after a long wait in the queue some of it may have been evicted
             t1 = time.time()
             self.launch(lease)
@@ -761,8 +772,26 @@ def respond(sock, status, body, ctype="application/json"):
                  f"Connection: close\r\n\r\n".encode() + body)
 
 
-def splice(a, b):
-    socks = [a, b]
+def give(s, d, who="a client has stopped reading its reply"):
+    """Send d to s; False if s has gone, or takes nothing for --send-timeout seconds (from its last progress)."""
+    d = memoryview(d)
+    try:
+        while d:
+            if not select.select([], [s], [], args.send_timeout or None)[1]:
+                log(f"{who}: nothing sent for {args.send_timeout:.0f} s, cancelled")
+                return False
+            try:
+                d = d[s.send(d, socket.MSG_DONTWAIT):]
+            except BlockingIOError:
+                pass
+        return True
+    except OSError:
+        return False
+
+
+def splice(c, u):
+    """Relay between client and llama-server until either closes or stops reading."""
+    socks = [c, u]
     while True:
         r, _, x = select.select(socks, [], socks)   # no timeout: a long prefill sends nothing for minutes
         if x:
@@ -774,7 +803,8 @@ def splice(a, b):
                 return
             if not d:
                 return
-            (b if s is a else a).sendall(d)
+            if not (give(c, d) if s is u else give(u, d, "llama-server does not read what a client sends")):
+                return
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -841,7 +871,7 @@ class Handler(socketserver.BaseRequestHandler):
                 b = b""
                 while d := u.recv(65536):
                     b += d
-                c.sendall(b)
+                give(c, b)
                 h, _, body = b.partition(b"\r\n\r\n")
                 if b" 200 " in h.split(b"\r\n", 1)[0]:
                     ct = next((x.split(b":", 1)[1].strip().decode() for x in h.split(b"\r\n")
@@ -869,8 +899,8 @@ class Handler(socketserver.BaseRequestHandler):
                             retry.turn = need.turn
                             log(f"estimated {need.tokens} tokens, but over the vision context: again in text")
                             return self.relay(c, method, path, hdrs, rest, retry, need)
-                    c.sendall(first)
-                splice(c, u)
+                if give(c, first):
+                    splice(c, u)
             u.close()
         except OSError as e:
             try:

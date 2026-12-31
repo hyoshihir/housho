@@ -30,6 +30,7 @@ class Fake:
         self.pending, self.running = [], []     # [number, prompt_id, prompt, extra, outputs]
         self.jobs = []           # finished jobs that are not leases
         self.grant_delay = 0.5
+        self.baseline = 1000.0   # MiB of VRAM other programs hold, told with a grant
         self.node_delay = 0.0    # a running lease prompt is unknown to /housho_lease for this long
         self.post = None         # POST /prompt: "slow" (queued, answer late), "late" (queued late), "refuse"
         self.post_delay = 2.5
@@ -151,7 +152,7 @@ class Fake:
             lid = path.split("/")[2]
             if lid not in self.leases:
                 return 404, {"state": "unknown"}
-            return 200, {"state": self.leases[lid], "baseline": 1000.0}
+            return 200, {"state": self.leases[lid], "baseline": self.baseline}
         return (200, {}) if path.startswith("/history/") else (404, {})
 
     def do(self, path, body):
@@ -207,7 +208,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         for i in range(o.get("n", 3)):
             try:
-                self.wfile.write(f"data: {json.dumps({'i': i})}\n\n".encode()); self.wfile.flush()
+                self.wfile.write(f"data: {json.dumps({'i': i, 'pad': 'x' * o.get('pad', 0)})}\n\n".encode()); self.wfile.flush()
             except OSError:
                 print("CANCELLED", flush=True); return
             time.sleep(o.get("dt", 0.05))
@@ -294,10 +295,10 @@ class LaneProc:
         st, b = self.send({"n": n, "dt": dt, "max_tokens": 100, "messages": [{"role": "user", "content": content}]})
         return st == 200 and "[DONE]" in b
 
-    def open(self, content="hi"):
+    def open(self, content="hi", **o):
         """Send a request and return its socket, to be closed."""
         s = socket.create_connection(("127.0.0.1", self.port))
-        b = json.dumps({"messages": [{"role": "user", "content": content}]}).encode()
+        b = json.dumps({"messages": [{"role": "user", "content": content}], **o}).encode()
         s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(b) + b)
         return s
 
@@ -785,6 +786,100 @@ try:
     check("a running GET does not delay the stop, and ends with it", down and 2.5 < dt < 6 and bg.r not in (None, 200, "TimeoutError")
           and wait_for(lambda: not g.comfy.queued_leases(), 3), f"{dt:.1f}s, {bg.r}")
     check("it is no longer counted, and the next chat works", g.state()["in_flight"] == 0 and g.ok() and g.state()["in_flight"] == 0)
+
+    # ---- housho-j1d: the profile of a start is chosen with the VRAM baseline of its own lease ----
+    h = LaneProc("--idle", "60", "--yield", "1", "--yield-active", "0")
+    comfy = h.comfy
+
+    def next_start(baseline, f):
+        """The STARTs of llama-server while f runs in a new lease with this baseline, and f's result."""
+        comfy.job("next")
+        h.is_state("down")
+        comfy.baseline = baseline
+        n = len(h.starts())
+        r = f()
+        return r, [x.split()[1] for x in h.starts()[n:]]
+    pic = lambda: h.post(picture())
+    check("picture, VRAM free: starts in vision", next_start(1000.0, pic) == (True, ["gpu"]))
+    r = next_start(5000.0, pic)
+    check("other programs took the VRAM since the last lease: starts in text, once", r == (True, ["cpu"])
+          and h.state()["profile"] == "text", str(r))
+    r = next_start(1000.0, pic)
+    check("they gave it back: starts in vision, once", r == (True, ["gpu"]) and h.state()["profile"] == "vision", str(r))
+
+    def left_first():
+        comfy.job("hold-7")
+        s = h.open(picture())
+        wait_for(lambda: comfy.queued_leases())
+        bg = Bg(h.ok)
+        wait_for(lambda: h.state()["in_flight"] == 2)
+        s.close()
+        gone = wait_for(lambda: h.state()["in_flight"] == 1, 4)
+        comfy.running = []
+        return gone and bg.result()
+    r = next_start(1000.0, left_first)
+    check("a picture request that left does not choose the profile", r == (True, ["cpu"]), str(r))
+
+    # ---- housho-jgb: a client that stops reading does not hold the GPU forever ----
+    k = LaneProc("--idle", "60", "--yield", "1", "--yield-active", "0", "--hold-max", "2", "--send-timeout", "3")
+    comfy = k.comfy
+
+    def rest_of(s, pause=0.0):
+        """Everything still to be read, with a pause after each 4 MB."""
+        b, last = bytearray(), 0
+        s.settimeout(30)
+        while d := s.recv(1 << 20):
+            b += d
+            if len(b) - last >= 4 << 20:
+                last = len(b)
+                time.sleep(pause)
+        return bytes(b)
+    big_reply = {"n": 60, "dt": 0, "pad": 1 << 20}      # far more than the socket buffers hold
+    s = k.open(**big_reply)
+    b = rest_of(s, 0.5)
+    s.close()
+    check("a slow client gets its whole reply", b.count(b"data:") == 61 and b.endswith(b"[DONE]\n\n")
+          and "stopped reading" not in k.log(), f"{len(b) >> 20} MB")
+    for what in ("hi", picture()):                      # the vision profile relays the first bytes itself
+        name = "vision: " if what != "hi" else "text: "
+        k.ok() if what == "hi" else k.post(what)
+        c0, n0, j0 = k.logf.read_text().count("CANCELLED"), k.log().count("stopped reading"), len(comfy.jobs)
+        s = k.open(what, **big_reply)
+        wait_for(lambda: k.state()["in_flight"] == 1)
+        comfy.job("behind")
+        t0 = time.time()
+        check(name + "a client that stops reading is cut, and ComfyUI gets its turn", wait_for(lambda: len(comfy.jobs) > j0, 12),
+              f"{time.time()-t0:.1f}s")
+        check(name + "cut after --send-timeout, not later", 2.5 < time.time() - t0 < 9.5)      # and a stop, and the job
+        check(name + "logged once, cancelled in llama-server, counted out", k.log().count("stopped reading") == n0 + 1
+              and k.logf.read_text().count("CANCELLED") == c0 + 1 and k.state()["in_flight"] == 0)
+        b = rest_of(s)
+        s.close()
+        check(name + "its reply ends short, without a 503 in the middle", b.startswith(b"HTTP/1.1 200") and b"[DONE]" not in b
+              and b" 503 " not in b, f"{len(b) >> 20} MB")
+        check(name + "the next request works", k.ok())
+    k.ok()
+    s, j0 = k.open(n=300, dt=0.1), len(comfy.jobs)
+    wait_for(lambda: k.state()["in_flight"] == 1)
+
+    def flood():
+        try:
+            s.sendall(b"x" * (40 << 20))
+        except OSError:
+            pass
+        return True
+    bg = Bg(flood)
+    comfy.job("behind")
+    t0 = time.time()
+    check("nor does one that sends without end", wait_for(lambda: len(comfy.jobs) > j0, 12)
+          and "does not read what a client sends" in k.log() and k.state()["in_flight"] == 0, f"{time.time()-t0:.1f}s")
+    s.close()
+    bg.result()
+    s = k.open(n=50, dt=0.1)                            # unread, but it fits the buffers
+    wait_for(lambda: k.state()["in_flight"] == 1)
+    check("a short reply is completed for a client that reads late", wait_for(lambda: k.state()["in_flight"] == 0, 10)
+          and b"[DONE]" in rest_of(s))
+    s.close()
 
     # 27. SIGTERM: llama-server first, then the lease, in every state
     def term(name, cond=True):

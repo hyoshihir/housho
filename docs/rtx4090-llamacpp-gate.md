@@ -40,6 +40,7 @@ With a pending prompt in ComfyUI's queue, the lane stops llama-server at the fir
 | A single request, or the first one after a long pause | 3 s without a request | `LANE_YIELD_S` |
 | A continuing conversation (its last request came within 25 s after the one before it, also across a stop, or overlapped it) | 25 s without a request | `LANE_YIELD_ACTIVE_S` |
 | Any use of llama-server | 120 s after the lane saw the pending prompt: running requests finish, new ones wait for the next lease | `LANE_HOLD_MAX_S` |
+| A client that stops reading its reply | cancelled after 60 s in which nothing could be sent to it; socket buffers take a few MB first, so ordinary replies finish anyway | `--send-timeout` (no variable) |
 
 So the longest wait for ComfyUI is about 120 s plus the requests that are running at that moment (a running request is
 never cut, however long it is; noticing the prompt and a profile switch can add a few seconds). Before, requests that
@@ -113,7 +114,8 @@ default 49152; 0: always on the CPU):
 
 A switch waits for the requests in flight, keeps the ComfyUI lease, and takes about 5 s. Vision also serves text
 requests until one does not fit. Both profiles load the same files, so cached contexts carry over through the disk tier
-(12,362 of 13,415 tokens reused in the test). Vision is not used when other programs hold over 2300 MiB of VRAM.
+(12,362 of 13,415 tokens reused in the test). Vision is not used when other programs hold over 2300 MiB of VRAM,
+measured by the node when it grants the lease; the profile of a start is chosen then (housho-j1d).
 
 One picture, 1185 prompt tokens, time to the first token (2026-12-31, three pictures per row):
 

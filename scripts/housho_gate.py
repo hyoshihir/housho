@@ -20,6 +20,10 @@ DELETE /v1/chat/sessions/<id> and /v1/sessions/<id>, GET /v1/chat/sessions, GET 
 and housho-serve's agent sessions: POST /v1/sessions, GET /v1/sessions/<id>[/next], POST /v1/sessions/<id>/result,
 POST /v1/sessions/<id>/stop (scripts/housho_gate_agent.py).
 
+The /chat and /ui pages are read from disk on every request: editing them needs no restart. Do not kill only the gate of
+a running service: serve_llamacpp_rtx4090.sh then stops the GPU lane too, and a gate started by hand answers 502.
+To load changed Python code, stop and start the whole service (scripts/serve_llamacpp_rtx4090.sh).
+
 Usage: housho_gate.py [--port 20561] [--upstream http://127.0.0.1:20563] [--state serve-data/gate_sessions.json]
 """
 import argparse, http.client, json, os, re, sys, threading, time, urllib.parse
@@ -158,7 +162,7 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, s.next_event(wait))
             return self.reply(200, s.info())
         if u.path in ("/", "/chat", "/ui"):
-            b = (UI_PAGE if u.path == "/ui" else CHAT_PAGE).encode()
+            b = (ui_page() if u.path == "/ui" else chat_page()).encode()   # read per request: page edits need no restart
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -448,7 +452,6 @@ class H(BaseHTTPRequestHandler):
         return kind
 
 
-UI_PAGE, CHAT_PAGE = ui_page(), chat_page()
 load_state()
 srv = ThreadingHTTPServer((args.host, args.port), H)
 srv.daemon_threads = True

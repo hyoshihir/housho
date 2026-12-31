@@ -139,5 +139,5 @@ llama.cpp は `~/workspace/llama.cpp` にあります（`a730967`、ビルド済
 ## 8. 残っている作業
 
 - `bd list --status=open` と `bd list --status=in_progress` で確認してください。
-- `housho-87w`（housho3090 で公式の Q4_K ファイルを読み込む件）は、パッチ `patches/housho3090-c035add-q4k-embedding.patch` として完成しています。`~/workspace/housho3090` 本体にはまだ適用していません。適用するかどうかはユーザーが決めます。手順は `docs/rtx4090.md` にあります。
+- `housho-87w`（housho3090 で公式の Q4_K ファイルを読み込む件）は完了です。`~/workspace/housho3090`（ブランチ `rtx4090-tune`、`e592a75`）に適用してビルド済みです。このブランチのコミットはローカルにしかありません。`~/workspace/housho3090` を消すときは、先に退避してください。
 - 着手するのは、ユーザーから依頼があったときだけにしてください。

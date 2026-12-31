@@ -1,0 +1,42 @@
+From 0854b8f0fbac1df98f5ffe29ab698a7eabbce6e8 Mon Sep 17 00:00:00 2001
+From: housho <noreply@localhost>
+Date: Thu, 31 Dec 2026 15:59:57 +0900
+Subject: [PATCH] server: do not share a prompt whose SWA window the donor slot
+ no longer has
+
+---
+ tools/server/server-context.cpp | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 0be126f..a2b3380 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2068,7 +2068,7 @@ private:
+             const bool is_pending = same_task &&
+                 (donor.state == SLOT_STATE_WAIT_OTHER || donor.state == SLOT_STATE_STARTED || donor.state == SLOT_STATE_PROCESSING_PROMPT);
+ 
+-            const int32_t n_donor = same_task && are_lora_equal(donor.lora, slot.lora)
++            int32_t n_donor = same_task && are_lora_equal(donor.lora, slot.lora)
+                 ? donor.prompt.get_shareable_prefix(slot.task->tokens, share_prompt_exact) : 0;
+ 
+             const bool past_split = donor.state == SLOT_STATE_PROCESSING_PROMPT && donor.prompt.n_tokens() > slot.n_tokens_donor;
+@@ -2082,6 +2082,18 @@ private:
+ 
+             const int32_t n_have = slot.prompt.get_shareable_prefix(slot.task->tokens, share_prompt_exact);
+ 
++            // --swa-full only sizes the SWA cache: a restored state holds just the last window, and cells that fell out
++            // of the window are reused. Copy only if the donor still has the whole window before the end of the prefix.
++            if (n_donor > n_have && !share_prompt_exact && llama_model_n_swa(model_tgt) > 0) {
++                const llama_pos pos_min = llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), donor.id);
++                const llama_pos pos_end = donor.prompt.tokens.pos_next(n_donor);
++
++                if (pos_min < 0 || pos_min > std::max<llama_pos>(0, pos_end - llama_model_n_swa(model_tgt) + 1)) {
++                    SLT_WRN(slot, "slot %d no longer has the SWA window of the first %d tokens (pos_min = %d)\n", donor.id, n_donor, pos_min);
++                    n_donor = 0;
++                }
++            }
++
+             if (n_donor > n_have) {
+                 SLT_INF(slot, "copying the first %d tokens of the prompt from slot %d (n_have = %d, n_wait = %d)\n", n_donor, donor.id, n_have, slot.n_tokens_donor);
+                 SLT_DBG(slot, "%s", "__TEST_TAG_SHARE_PROMPT__\n");

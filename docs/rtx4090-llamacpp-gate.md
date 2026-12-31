@@ -74,6 +74,24 @@ One picture, 1185 prompt tokens, time to the first token (2026-12-31, three pict
 | GPU | 64k | 9.5-10.1 s | 115 (VRAM full) | 24.0 GB |
 | **GPU (vision profile)** | **48k** | **0.6-0.7 s** | 133 | 23.2 GB |
 
+### Patched llama.cpp (housho-xek)
+
+Stock `a730967` aborts (`pos_min == -1, but n_past > 0`) and fails every request in flight when a new request copies
+its prompt start from a slot that no longer has those cells in the sliding-window cache. `--swa-full` only sizes that
+cache: a context restored from disk has just its last ~2048 positions, and older cells are reused. The patch
+(`patches/llama.cpp-a730967-share-prompt-swa.patch`) copies only when the donor still has the whole window; if not, the
+new request evaluates the shared part itself (3.5k tokens: about 1.3 s). The service runs the patched build:
+
+```
+git -C ~/workspace/llama.cpp worktree add -b housho-xek ~/workspace/llama.cpp-xek a730967
+cd ~/workspace/llama.cpp-xek && git apply ~/workspace/housho/patches/llama.cpp-a730967-share-prompt-swa.patch
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DLLAMA_CURL=OFF \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.9/bin/nvcc && cmake --build build -j 7 --target llama-server
+```
+
+`benchmarks/rtx4090/kv_restore_crash.py` reproduces it (2026-12-31): stock crashed in 2/2 `idle:late`, 1/1
+`vision:late`, 1/1 `vision:short`, and 1/1 `none:full`; patched, 0 crashes in 6 trials of the same kinds.
+
 ## What makes it fast
 
 | Setting | Why |

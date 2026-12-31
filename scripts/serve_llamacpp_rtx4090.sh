@@ -9,7 +9,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT=${1:-20561}; UPSTREAM_PORT=${UPSTREAM_PORT:-20563}
-LLAMA_BIN=${LLAMA_BIN:-$HOME/workspace/llama.cpp/build/bin}
+# llama.cpp a730967 + patches/llama.cpp-a730967-share-prompt-swa.patch; the unpatched build aborts when a new chat
+# shares the start of a restored one (housho-xek).
+LLAMA_BIN=${LLAMA_BIN:-$HOME/workspace/llama.cpp-xek/build/bin}
 G=$HOME/models/muse/gguf
 # Uncensored edit of the Unsloth UD-IQ4_XS (Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF, V3 weights,
 # same layout and byte count; only 36/731 tensors changed, so the drafter and projector still match).

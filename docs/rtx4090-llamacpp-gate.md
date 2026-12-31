@@ -5,7 +5,7 @@ decoding adds about 2x more for a single stream. This page keeps HOUSHO's chat A
 fork, places for idle sessions) and runs the model in llama-server:
 
 ```
-scripts/serve_llamacpp_rtx4090.sh 20561      # llama-server on 20563 + housho-gate on 20561, ~25 s to ready, ~23 GB VRAM
+scripts/serve_llamacpp_rtx4090.sh 20561      # GPU lane on 20563 (llama-server on 20564 on demand) + housho-gate on 20561, ~23 GB VRAM while up
 python3 tests/housho_gate_test.py            # gateway rules on a scripted upstream (CPU)
 ```
 
@@ -18,6 +18,18 @@ The live view (`GET /ui`, `GET /v1/live`) and `"warm": true` work as on housho-s
 
 All numbers: one run each, 2026-12-28, llama.cpp `a730967`, UD-IQ4_XS + `dflash-Muse-Glimmer-1.5-30B-Q4_K_M`,
 4 slots, 64k context, greedy, reasoning `low`. Raw data in [benchmarks/rtx4090/gate/](../benchmarks/rtx4090/gate/).
+
+## Sharing the GPU with ComfyUI (`scripts/gpu_lane.py`)
+
+By default (`LANE=1`) llama-server does not own the GPU. `scripts/gpu_lane.py` listens on 20563 and starts
+llama-server on 20564 only while a `HoushoGpuLease` job (`comfy/housho_gpu_lease/`, a ComfyUI custom node) is
+running in ComfyUI's queue. That job unloads ComfyUI's models first, and after housho releases it, it holds the
+queue until VRAM is back at its baseline. The lane stops llama-server after `LANE_IDLE_S` (600) idle seconds, or
+as soon as ComfyUI has a pending prompt and no request has been in flight for `LANE_YIELD_S` (3) seconds.
+Requests are relayed byte for byte, so streaming and cancel-by-close are unchanged. While the lane is down,
+`/health`, `/props`, and `/v1/models` answer without waking it.
+A first request after a stop waits for the queue plus the restart: about 25 s warm and 85 s cold. Contexts come
+back from `--cache-disk`. Tests: `python3 tests/gpu_lane_test.py` (fake ComfyUI + fake llama-server, CPU).
 
 ## What makes it fast
 

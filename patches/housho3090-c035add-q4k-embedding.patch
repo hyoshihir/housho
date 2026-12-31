@@ -1,0 +1,360 @@
+From 8547af1fc0af98ba5ca6efce8e1e691e135adcdb Mon Sep 17 00:00:00 2001
+From: hyoshihir <156149563+hyoshihir@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 18:06:16 +0900
+Subject: [PATCH] muse: accept a Q4_K token embedding (official INT4 Q4_K file)
+
+The engine decoded only IQ4_XS embedding rows, so the official
+Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf did not load. Add a Q4_K row kernel; the
+IQ4_XS kernel is unchanged. native_q4k_value_test (CPU) and
+native_muse_embed_check (GPU) compare the rows with the CPU decoder bit for bit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt                    |  6 +++
+ docs/RTX4090.md                   |  4 +-
+ include/housho/native/cuda/muse.h |  7 ++-
+ include/housho/native/q4k_value.h | 29 ++++++++++++
+ src/native/cuda/muse.cu           | 48 +++++++++++++++++++-
+ tests/native_muse_bench.cpp       |  2 +-
+ tests/native_muse_embed_check.cpp | 46 +++++++++++++++++++
+ tests/native_q4k_value_test.cpp   | 75 +++++++++++++++++++++++++++++++
+ 8 files changed, 210 insertions(+), 7 deletions(-)
+ create mode 100644 include/housho/native/q4k_value.h
+ create mode 100644 tests/native_muse_embed_check.cpp
+ create mode 100644 tests/native_q4k_value_test.cpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 73de4c8..47a744c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -26,6 +26,9 @@ add_executable(native_tokenize tests/native_tokenize.cpp)
+ target_link_libraries(native_tokenize housho_native)
+ add_executable(native_chat_template_test tests/native_chat_template_test.cpp)
+ target_link_libraries(native_chat_template_test housho_native)
++add_executable(native_q4k_value_test tests/native_q4k_value_test.cpp)
++target_compile_options(native_q4k_value_test PRIVATE -Wall -Wextra)
++target_link_libraries(native_q4k_value_test housho_native)
+ 
+ # no model and no GPU needed
+ add_executable(test_experience tests/test_experience.cpp src/memory/experience.cpp)
+@@ -45,6 +48,9 @@ if(CMAKE_CUDA_COMPILER)
+   target_link_libraries(native_vision_check housho_muse_cuda)
+   add_executable(native_muse_check tests/native_muse_check.cpp)
+   target_link_libraries(native_muse_check housho_muse_cuda)
++  add_executable(native_muse_embed_check tests/native_muse_embed_check.cpp)
++  target_compile_options(native_muse_embed_check PRIVATE -Wall -Wextra)
++  target_link_libraries(native_muse_embed_check housho_muse_cuda)
+   add_executable(native_muse_bench tests/native_muse_bench.cpp)
+   target_link_libraries(native_muse_bench housho_muse_cuda)
+   add_executable(native_muse_profile tests/native_muse_profile.cpp)
+diff --git a/docs/RTX4090.md b/docs/RTX4090.md
+index 25d7f9b..e1a010f 100644
+--- a/docs/RTX4090.md
++++ b/docs/RTX4090.md
+@@ -105,7 +105,7 @@ Through `housho-serve` (`--seqs 5 --snapshots 1`, 600 tokens per request): 4 con
+ 1 and 2 requests unchanged (44–45 and 82–85 tok/s).
+ 
+ Reproduce: `scripts/rtx4090_ab.sh <UD-IQ4_XS.gguf> <tokens file of >= 3200 ids> <out dir>`. The model is
+-`unsloth/Muse-Glimmer-1.5-30B-GGUF`, file `Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf`. The official INT4 Q4_K file of
+-`meta-models` does not load: its token embedding is Q4_K and `muse.cu` expects IQ4_XS.
++`unsloth/Muse-Glimmer-1.5-30B-GGUF`, file `Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf`. `muse.cu` accepts
++IQ4_XS and Q4_K token embeddings; the official INT4 Q4_K file of `meta-models` has a Q4_K one.
+ 
+ WSL2: pass `-DNVML_LIB=/usr/lib/wsl/lib/libnvidia-ml.so.1` to CMake.
+diff --git a/include/housho/native/cuda/muse.h b/include/housho/native/cuda/muse.h
+index 7185be5..87ccdd7 100644
+--- a/include/housho/native/cuda/muse.h
++++ b/include/housho/native/cuda/muse.h
+@@ -3,8 +3,8 @@
+ // without position encoding on the 4th, post-norms, SwiGLU, tanh-capped logits.
+ //
+ // Weights stay in the quantized form of the file (Q4_K, Q5_K, IQ3_S, IQ4_XS) on the GPU and are decoded inside the
+-// matrix kernels; activations are float32. Positional rows (K and V of every layer, float16) live in the paged
+-// pool of KvManager, which gives sequences cheap forks.
++// matrix kernels; the token embedding (IQ4_XS or Q4_K) is decoded row by row. Activations are float32. Positional rows
++// (K and V of every layer, float16) live in the paged pool of KvManager, which gives sequences cheap forks.
+ #pragma once
+ 
+ #include "housho/native/cuda/kv.h"
+@@ -106,4 +106,7 @@ class MuseGpu {
+     bool cand_ready_ = false;
+ };
+ 
++// For tests: rows `ids` of a token embedding (IQ4_XS or Q4_K), decoded by the kernel of decode() from the whole table. out: [ids][row length].
++void muse_embed_rows(const GTensor & t, const std::vector<int32_t> & ids, std::vector<float> & out);
++
+ } // namespace housho::native::cuda
+diff --git a/include/housho/native/q4k_value.h b/include/housho/native/q4k_value.h
+new file mode 100644
+index 0000000..5713aa0
+--- /dev/null
++++ b/include/housho/native/q4k_value.h
+@@ -0,0 +1,29 @@
++// One weight of a Q4_K super-block, for the host and the GPU.
++#pragma once
++
++#include <cstdint>
++
++#ifdef __CUDACC__
++#define HOUSHO_HOST_DEVICE __host__ __device__ __forceinline__
++#else
++#define HOUSHO_HOST_DEVICE inline
++#endif
++
++namespace housho::native {
++
++// Weight v (0..255) of the 144-byte block blk; d and dmin are its first two float16 values (scale, min scale).
++// Both products are exact in float32 (11 + 6 + 4 and 11 + 6 significant bits), so contraction into an FMA cannot change the bits.
++HOUSHO_HOST_DEVICE float q4k_value(float d, float dmin, const uint8_t * blk, int v) {
++    const uint8_t * sc = blk + 4;
++    const int sb = v >> 5, l = v & 31;
++    int s, m;
++    if (sb < 4) s = sc[sb] & 63, m = sc[sb + 4] & 63;
++    else s = (sc[sb + 4] & 0xf) | ((sc[sb - 4] >> 6) << 4), m = (sc[sb + 4] >> 4) | ((sc[sb] >> 6) << 4);
++    const uint8_t q = blk[16 + 32 * (sb >> 1) + l];
++    const int code = (sb & 1) ? (q >> 4) : (q & 0xf);
++    return d * (float) s * (float) code - dmin * (float) m;
++}
++
++} // namespace housho::native
++
++#undef HOUSHO_HOST_DEVICE
+diff --git a/src/native/cuda/muse.cu b/src/native/cuda/muse.cu
+index 3fca480..5981779 100644
+--- a/src/native/cuda/muse.cu
++++ b/src/native/cuda/muse.cu
+@@ -1,4 +1,5 @@
+ #include "housho/native/cuda/muse.h"
++#include "housho/native/q4k_value.h"
+ 
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
+@@ -682,6 +683,16 @@ __global__ void k_embed(const uint8_t * __restrict__ W, size_t row_bytes, const
+     }
+ }
+ 
++// the same for a Q4_K embedding
++__global__ void k_embed_q4k(const uint8_t * __restrict__ W, size_t row_bytes, const int * __restrict__ tok, int D, float * out) {
++    const int t = blockIdx.x;
++    const uint8_t * rp = W + (size_t) tok[t] * row_bytes;
++    for (int e = threadIdx.x; e < D; e += blockDim.x) {
++        const uint8_t * blk = rp + (size_t) (e >> 8) * 144;
++        out[(size_t) t * D + e] = q4k_value(h2f(*(const uint16_t *) blk), h2f(*(const uint16_t *) (blk + 2)), blk, e & 255);
++    }
++}
++
+ // x[row][0..dim) * rsqrt(mean(x^2) + eps) * w[0..dim) (w may be null); in place allowed
+ __global__ void k_rmsnorm(const float * x, const float * w, int dim, float eps, float * out) {
+     const size_t base = (size_t) blockIdx.x * dim;
+@@ -1064,6 +1075,15 @@ void qmm(const void * W, GType type, int rows, int cols, const float * x, QAct x
+     }
+ }
+ 
++// out[t][0..D) = row tok[t] of the token embedding W, for T tokens
++void launch_embed(GType type, const void * W, const int * tok, int T, int D, float * out) {
++    switch (type) {
++    case GType::IQ4_XS: k_embed<<<T, 256>>>((const uint8_t *) W, (size_t) (D / 256) * 136, tok, D, out); break;
++    case GType::Q4_K: k_embed_q4k<<<T, 256>>>((const uint8_t *) W, (size_t) (D / 256) * 144, tok, D, out); break;
++    default: throw std::runtime_error(std::string("muse: no embedding kernel for ") + gtype_name(type));
++    }
++}
++
+ double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+ 
+ } // namespace
+@@ -1139,7 +1159,7 @@ MuseGpu::MuseGpu(const Gguf & g, const MuseOptions & o) : c_(muse_config(g)), o_
+     }
+     const int D = c_.n_embd;
+     embd_ = upload_q(g, "token_embd.weight");
+-    if (embd_.type != GType::IQ4_XS) throw std::runtime_error("muse: the token embedding is expected as IQ4_XS");
++    if (embd_.type != GType::IQ4_XS && embd_.type != GType::Q4_K) throw std::runtime_error(std::string("muse: the token embedding is expected as IQ4_XS or Q4_K, not ") + gtype_name(embd_.type));
+     out_ = upload_q(g, "output.weight");
+     out_norm_ = upload_f32(g, "output_norm.weight", D);
+     layers_.resize(c_.n_layer);
+@@ -1257,7 +1277,7 @@ void MuseGpu::decode(const std::vector<int32_t> & tokens, const std::vector<int>
+     };
+     const int max_pos = *std::max_element(pos.begin(), pos.end());
+     const int qw = c_.q_width(), kvw = c_.kv_width();
+-    k_embed<<<T, 256>>>((const uint8_t *) embd_.d, (size_t) (D / 256) * 136, d_tokens_, D, d_res_);
++    launch_embed(embd_.type, embd_.d, d_tokens_, T, D, d_res_);
+     if (!ext_rows_.empty()) {
+         if ((int) ext_rows_.size() != T) throw std::runtime_error("decode: external rows do not match the tokens");
+         ck(cudaMemcpyAsync(d_ext_, ext_rows_.data(), (size_t) T * sizeof(void *), cudaMemcpyHostToDevice, 0), "upload ext");
+@@ -1392,4 +1412,28 @@ const int32_t * MuseGpu::candidates(int row, int k) {
+     return cand_host_.data();
+ }
+ 
++void muse_embed_rows(const GTensor & t, const std::vector<int32_t> & ids, std::vector<float> & out) {
++    if (t.type != GType::IQ4_XS && t.type != GType::Q4_K) throw std::runtime_error(std::string("muse_embed_rows: ") + t.name + " is " + gtype_name(t.type) + ", not IQ4_XS or Q4_K");
++    const uint64_t D = t.dim(0), rows = t.dim(1);
++    const size_t row_bytes = (size_t) (D / 256) * (t.type == GType::Q4_K ? 144 : 136);
++    if (D == 0 || D % 256 || D > (uint64_t) INT32_MAX || t.nbytes != rows * row_bytes) throw std::runtime_error("muse_embed_rows: " + t.name + " has an unexpected shape");
++    for (int32_t id : ids)
++        if (id < 0 || (uint64_t) id >= rows) throw std::runtime_error("muse_embed_rows: row " + std::to_string(id) + " is out of range");
++    const size_t n = ids.size();
++    out.resize(n * D);
++    if (n == 0) return;
++    struct Dev {
++        void * p = nullptr;
++        explicit Dev(size_t bytes) { ck(cudaMalloc(&p, bytes), "embed rows"); }
++        ~Dev() { cudaFree(p); }
++    };
++    ck(cudaMemcpyToSymbol(c_iq4nl, kIq4nlValues, 16), "tables");
++    Dev d_w(t.nbytes), d_tok(n * 4), d_out(n * D * 4);
++    ck(cudaMemcpy(d_w.p, t.data, t.nbytes, cudaMemcpyHostToDevice), "upload");
++    ck(cudaMemcpy(d_tok.p, ids.data(), n * 4, cudaMemcpyHostToDevice), "upload");
++    launch_embed(t.type, d_w.p, (const int *) d_tok.p, (int) n, (int) D, (float *) d_out.p);
++    ck(cudaGetLastError(), "embed rows");
++    ck(cudaMemcpy(out.data(), d_out.p, n * D * 4, cudaMemcpyDeviceToHost), "read back");
++}
++
+ } // namespace housho::native::cuda
+diff --git a/tests/native_muse_bench.cpp b/tests/native_muse_bench.cpp
+index e837be7..ab98fad 100644
+--- a/tests/native_muse_bench.cpp
++++ b/tests/native_muse_bench.cpp
+@@ -43,7 +43,7 @@ int main(int argc, char ** argv) {
+     MuseGpu m(g, o);
+     size_t fr, tot;
+     cudaMemGetInfo(&fr, &tot);
+-    printf("# Muse Glimmer 1.5 (IQ4_XS), %s\n# weights %.2f GiB, kv pool %d pages (%d positions), GPU free after load %.2f GiB\n", argv[1], m.weight_bytes() / 1073741824.0, m.kv().pages_total(),
++    printf("# Muse Glimmer 1.5 (%s embedding), %s\n# weights %.2f GiB, kv pool %d pages (%d positions), GPU free after load %.2f GiB\n", gtype_name(g.get("token_embd.weight").type), argv[1], m.weight_bytes() / 1073741824.0, m.kv().pages_total(),
+            m.kv().pages_total() * 64, fr / 1073741824.0);
+     printf("\nprompt evaluation (one sequence, chunks of 512, output of the last token only)\n");
+     printf("%8s %10s %10s\n", "tokens", "seconds", "tok/s");
+diff --git a/tests/native_muse_embed_check.cpp b/tests/native_muse_embed_check.cpp
+new file mode 100644
+index 0000000..8bc739a
+--- /dev/null
++++ b/tests/native_muse_embed_check.cpp
+@@ -0,0 +1,46 @@
++// Token embedding rows decoded on the GPU against the CPU decoder, bit for bit.
++//   native_muse_embed_check model.gguf
++// Checks the first and the last 64 rows and 4096 rows spread over the vocabulary. Exit code 1 on any mismatch.
++#include "housho/native/cuda/muse.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <stdexcept>
++#include <vector>
++
++using namespace housho::native;
++
++int main(int argc, char ** argv) try {
++    if (argc != 2) {
++        fprintf(stderr, "usage: %s model.gguf\n", argv[0]);
++        return 2;
++    }
++    Gguf g(argv[1]);
++    const GTensor & t = g.get("token_embd.weight");
++    const uint64_t D = t.dim(0), rows = t.dim(1);
++    if (D == 0 || rows == 0) throw std::runtime_error("token_embd.weight is empty");
++    std::vector<int32_t> ids;
++    for (uint64_t i = 0; i < std::min<uint64_t>(64, rows); ++i) ids.push_back((int32_t) i), ids.push_back((int32_t) (rows - 1 - i));
++    for (uint64_t i = 0; i < 4096; ++i) ids.push_back((int32_t) (i * (rows - 1) / 4095));
++
++    size_t bad_rows = 0, bad_values = 0;
++    std::vector<float> gpu, cpu(D);
++    cuda::muse_embed_rows(t, ids, gpu);
++    if (gpu.size() != ids.size() * D) throw std::runtime_error("muse_embed_rows: wrong output size");
++    for (size_t i = 0; i < ids.size(); ++i) {
++        const float * a = &gpu[i * D];
++        dequantize(t, (uint64_t) ids[i] * D, D, cpu.data());
++        if (!memcmp(a, cpu.data(), D * 4)) continue;
++        uint64_t n = 0, at = 0;
++        for (uint64_t e = 0; e < D; ++e)
++            if (memcmp(&a[e], &cpu[e], 4) && n++ == 0) at = e;
++        if (bad_rows++ < 5) printf("row %d: %llu values differ, first at %llu: gpu %.9g, cpu %.9g\n", ids[i], (unsigned long long) n, (unsigned long long) at, a[at], cpu[at]);
++        bad_values += n;
++    }
++    printf("%s, %llu x %llu: %zu rows checked, %zu rows with mismatches (%zu values)\n", gtype_name(t.type), (unsigned long long) rows, (unsigned long long) D, ids.size(), bad_rows, bad_values);
++    return bad_rows ? 1 : 0;
++} catch (const std::exception & e) {
++    fprintf(stderr, "%s\n", e.what());
++    return 2;
++}
+diff --git a/tests/native_q4k_value_test.cpp b/tests/native_q4k_value_test.cpp
+new file mode 100644
+index 0000000..d2ef895
+--- /dev/null
++++ b/tests/native_q4k_value_test.cpp
+@@ -0,0 +1,75 @@
++// q4k_value() against the CPU decoder of gguf.cpp, bit for bit, on every row of a Q4_K token embedding. No GPU needed.
++//   native_q4k_value_test model.gguf [--dump out.f32 row...]
++// --dump: writes the given rows as decoded by q4k_value (float32, one after the other) for comparison with other decoders.
++#include "housho/native/gguf.h"
++#include "housho/native/q4k_value.h"
++
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++using namespace housho::native;
++
++static float half(const uint8_t * p) {
++    uint16_t h;
++    memcpy(&h, p, 2);
++    const int e = (h >> 10) & 31, f = h & 1023;
++    const float a = e == 31 ? (f ? NAN : INFINITY) : e ? std::ldexp((float) (1024 + f), e - 25) : std::ldexp((float) f, -24);
++    return h & 0x8000 ? -a : a;
++}
++
++static void decode_row(const GTensor & t, uint64_t row, float * out) {
++    const uint64_t D = t.dim(0);
++    const uint8_t * blk = t.data + row * (D / 256) * 144;
++    for (uint64_t b = 0; b < D / 256; ++b, blk += 144, out += 256) {
++        const float d = half(blk), dmin = half(blk + 2);
++        for (int v = 0; v < 256; ++v) out[v] = q4k_value(d, dmin, blk, v);
++    }
++}
++
++int main(int argc, char ** argv) try {
++    if (argc != 2 && (argc < 5 || std::string(argv[2]) != "--dump")) {
++        fprintf(stderr, "usage: %s model.gguf [--dump out.f32 row...]\n", argv[0]);
++        return 2;
++    }
++    Gguf g(argv[1]);
++    const GTensor & t = g.get("token_embd.weight");
++    const uint64_t D = t.dim(0), rows = t.dim(1);
++    if (t.type != GType::Q4_K) throw std::runtime_error(std::string("token_embd.weight is ") + gtype_name(t.type) + ", not Q4_K");
++    if (D == 0 || D % 256 || t.nbytes != rows * (D / 256) * 144) throw std::runtime_error("token_embd.weight has an unexpected shape");
++
++    if (argc > 2) {
++        std::vector<float> v(D * (size_t) (argc - 4));
++        for (int a = 4; a < argc; ++a) {
++            const uint64_t row = std::stoull(argv[a]);
++            if (row >= rows) throw std::runtime_error(std::string("no row ") + argv[a]);
++            decode_row(t, row, &v[(size_t) (a - 4) * D]);
++        }
++        FILE * f = fopen(argv[3], "wb");
++        if (!f) throw std::runtime_error(std::string("cannot write ") + argv[3]);
++        const bool ok = fwrite(v.data(), 4, v.size(), f) == v.size();
++        if (fclose(f) || !ok) throw std::runtime_error(std::string("cannot write ") + argv[3]);
++    }
++
++    long long bad_rows = 0, bad_values = 0;
++#pragma omp parallel reduction(+ : bad_rows, bad_values)
++    {
++        std::vector<float> a(D), b(D);
++#pragma omp for schedule(static)
++        for (long long r = 0; r < (long long) rows; ++r) {
++            decode_row(t, (uint64_t) r, a.data());
++            dequantize(t, (uint64_t) r * D, D, b.data());
++            if (!memcmp(a.data(), b.data(), D * 4)) continue;
++            ++bad_rows;
++            for (uint64_t e = 0; e < D; ++e) bad_values += memcmp(&a[e], &b[e], 4) != 0;
++        }
++    }
++    printf("Q4_K, %llu x %llu: %llu rows checked, %lld rows with mismatches (%lld values)\n", (unsigned long long) rows, (unsigned long long) D, (unsigned long long) rows, bad_rows, bad_values);
++    return bad_rows ? 1 : 0;
++} catch (const std::exception & e) {
++    fprintf(stderr, "%s\n", e.what());
++    return 2;
++}
+-- 
+2.43.0
+

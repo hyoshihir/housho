@@ -1,0 +1,48 @@
+From c035add695c80fab6ae9efa69c4c285596638b8f Mon Sep 17 00:00:00 2001
+From: hyoshihir <156149563+hyoshihir@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 20:02:02 +0900
+Subject: [PATCH 2/3] docs: RTX 4090 Q4_K 3-4 token routing results
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ docs/RTX4090.md | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/docs/RTX4090.md b/docs/RTX4090.md
+index ee95c2e..25d7f9b 100644
+--- a/docs/RTX4090.md
++++ b/docs/RTX4090.md
+@@ -82,3 +82,30 @@ software-pipelined weight loader (cp.async) rather than a register cap. About 16
+ `tests/data/japanese.tokens` holds ids above this model's vocabulary (202048) and crashes `native_muse_check` with the old and the new
+ kernels alike. A prompt of 5307 tokens does too (the check allocates for the prompt it is given; the README verifies up to 2939).
+ `housho-serve` answered a chat request correctly after the change.
++
++## Second change: Q4_K / Q5_K at 3–4 tokens (2026-12-27, WSL2, CUDA 12.9, driver 610.88)
++
++The table above shows 4 sequences costing 28 ms per step against 21 ms for one. For 3..8 tokens the large Q4_K / Q5_K
++matrices went to the Tensor Core kernel `k_mmq<FMT,1>`, which the Nsight notes above already call latency-bound. The
++warp-per-row dp4a kernel `k_qmvw` (already used for 1–2 tokens, and for IQ3_S / Q6_K up to 16) is faster there.
++
++`HOUSHO_Q4_MV_MAX` (default **4**; `2` restores the previous routing): up to this many tokens, Q4_K / Q5_K matrices of at
++least 4096 rows use `k_qmvw`. `native_muse_profile`, context 512, 32 steps ([results-rtx4090/ab.txt](../results-rtx4090/ab.txt)):
++
++| tokens | `k_mmq` (before) | `k_qmvw` | token hash |
++|---|---|---|---|
++| 3 | 27.1 ms | **23.2 ms** | identical |
++| 4 | 28.4 ms | **23.4 ms** | identical |
++| 4, context 3000 | 29.7 ms | **25.0 ms** | identical |
++| 5 | 30.0 ms | 33.0 ms (kept `k_mmq`) | identical |
++| 8 | 30.6 ms | 35.8 ms (kept `k_mmq`) | identical |
++| 16 | 29.6 ms | 63.5 ms (kept `k_mmq`) | identical |
++
++Through `housho-serve` (`--seqs 5 --snapshots 1`, 600 tokens per request): 4 concurrent requests 133.6 -> **163.6 tok/s**;
++1 and 2 requests unchanged (44–45 and 82–85 tok/s).
++
++Reproduce: `scripts/rtx4090_ab.sh <UD-IQ4_XS.gguf> <tokens file of >= 3200 ids> <out dir>`. The model is
++`unsloth/Muse-Glimmer-1.5-30B-GGUF`, file `Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf`. The official INT4 Q4_K file of
++`meta-models` does not load: its token embedding is Q4_K and `muse.cu` expects IQ4_XS.
++
++WSL2: pass `-DNVML_LIB=/usr/lib/wsl/lib/libnvidia-ml.so.1` to CMake.
+-- 
+2.43.0
+

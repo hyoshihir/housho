@@ -1,0 +1,596 @@
+From 554acf797fbe0bf0d4a3eca73f37943ba66264d6 Mon Sep 17 00:00:00 2001
+From: hyoshihir <156149563+hyoshihir@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 17:53:45 +0900
+Subject: [PATCH 1/3] Q4_K/Q5_K: warp-per-row dp4a for 3-4 tokens on RTX 4090
+ (+17-22% decode)
+
+HOUSHO_Q4_MV_MAX (default 4, 2 = before). Token hashes unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ results-rtx4090/ab.txt                  |  22 ++
+ results-rtx4090/bench_default.txt       |  22 ++
+ results-rtx4090/serve.log               |   2 +
+ results-rtx4090/serve_bench.txt         |   6 +
+ results-rtx4090/serve_bench_mv2.txt     |   4 +
+ results-rtx4090/serve_mv2.log           |   2 +
+ results-rtx4090/usecase_team_h3090.json |  33 +++
+ results-rtx4090/usecase_team_h3090.md   | 367 ++++++++++++++++++++++++
+ scripts/rtx4090_ab.sh                   |  29 ++
+ src/native/cuda/muse.cu                 |   9 +
+ 10 files changed, 496 insertions(+)
+ create mode 100644 results-rtx4090/ab.txt
+ create mode 100644 results-rtx4090/bench_default.txt
+ create mode 100644 results-rtx4090/serve.log
+ create mode 100644 results-rtx4090/serve_bench.txt
+ create mode 100644 results-rtx4090/serve_bench_mv2.txt
+ create mode 100644 results-rtx4090/serve_mv2.log
+ create mode 100644 results-rtx4090/usecase_team_h3090.json
+ create mode 100644 results-rtx4090/usecase_team_h3090.md
+ create mode 100755 scripts/rtx4090_ab.sh
+
+diff --git a/results-rtx4090/ab.txt b/results-rtx4090/ab.txt
+new file mode 100644
+index 0000000..e81e04d
+--- /dev/null
++++ b/results-rtx4090/ab.txt
+@@ -0,0 +1,22 @@
++mv_max=2 RESULT batch 3 context 512: 27.132 ms/step, 110.6 tok/s total, token hash c7f050a2138fc893
++mv_max=16 RESULT batch 3 context 512: 23.225 ms/step, 129.2 tok/s total, token hash c7f050a2138fc893
++mv_max=2 RESULT batch 4 context 512: 28.385 ms/step, 140.9 tok/s total, token hash 7e23be7525a05a73
++mv_max=16 RESULT batch 4 context 512: 23.419 ms/step, 170.8 tok/s total, token hash 7e23be7525a05a73
++mv_max=2 RESULT batch 6 context 512: 29.994 ms/step, 200.0 tok/s total, token hash 532e3a300b7f2bfb
++mv_max=16 RESULT batch 6 context 512: 33.760 ms/step, 177.7 tok/s total, token hash 532e3a300b7f2bfb
++mv_max=2 RESULT batch 8 context 512: 30.573 ms/step, 261.7 tok/s total, token hash 432a4446d75924e3
++mv_max=16 RESULT batch 8 context 512: 35.810 ms/step, 223.4 tok/s total, token hash 432a4446d75924e3
++mv_max=2 RESULT batch 12 context 512: 28.590 ms/step, 419.7 tok/s total, token hash 4ce2823d31cd7f13
++mv_max=16 RESULT batch 12 context 512: 60.104 ms/step, 199.7 tok/s total, token hash 4ce2823d31cd7f13
++mv_max=2 RESULT batch 16 context 512: 29.649 ms/step, 539.7 tok/s total, token hash 2f9b311da3d1b643
++mv_max=16 RESULT batch 16 context 512: 63.497 ms/step, 252.0 tok/s total, token hash 2f9b311da3d1b643
++mv_max=2 RESULT batch 4 context 3000: 29.707 ms/step, 134.6 tok/s total, token hash 039180a10e9f7893
++mv_max=16 RESULT batch 4 context 3000: 24.996 ms/step, 160.0 tok/s total, token hash 039180a10e9f7893
++mv_max=2 RESULT batch 8 context 3000: 33.016 ms/step, 242.3 tok/s total, token hash 0e7b92a0e82e0643
++mv_max=16 RESULT batch 8 context 3000: 38.571 ms/step, 207.4 tok/s total, token hash 0e7b92a0e82e0643
++mv_max=2 RESULT batch 16 context 3000: 32.287 ms/step, 495.5 tok/s total, token hash 71e579a1cddfe103
++mv_max=16 RESULT batch 16 context 3000: 66.866 ms/step, 239.3 tok/s total, token hash 71e579a1cddfe103
++mv_max=2 RESULT batch 5 context 512: 30.044 ms/step, 166.4 tok/s total, token hash c8c5d7ca4c6ef483
++mv_max=5 RESULT batch 5 context 512: 33.018 ms/step, 151.4 tok/s total, token hash c8c5d7ca4c6ef483
++mv_max=4 RESULT batch 1 context 512: 22.452 ms/step, 44.5 tok/s total, token hash 5ca77bbdaf817973
++mv_max=4 RESULT batch 2 context 512: 23.580 ms/step, 84.8 tok/s total, token hash 431f5db6ba56e7eb
+diff --git a/results-rtx4090/bench_default.txt b/results-rtx4090/bench_default.txt
+new file mode 100644
+index 0000000..b0616e5
+--- /dev/null
++++ b/results-rtx4090/bench_default.txt
+@@ -0,0 +1,22 @@
++# Muse Glimmer 1.5 (IQ4_XS), /home/hayas/models/muse/gguf/Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf
++# weights 14.59 GiB, kv pool 901 pages (57664 positions), GPU free after load 3.74 GiB
++
++prompt evaluation (one sequence, chunks of 512, output of the last token only)
++  tokens    seconds      tok/s
++     128      0.102     1252.3
++     512      0.269     1904.3
++    2048      1.196     1712.9
++    3000      1.852     1619.6
++
++decoding (greedy, one token per sequence per step; sequences forked from one prompt)
++sequences  context    ms/step  tok/s total tok/s each
++        1      512      21.81         45.8       45.8
++        2      512      23.41         85.4       42.7
++        4      512      28.29        141.4       35.4
++        8      512      30.36        263.5       32.9
++       16      512      29.60        540.6       33.8
++        1     3000      22.05         45.4       45.4
++        2     3000      23.69         84.4       42.2
++        4     3000      29.67        134.8       33.7
++        8     3000      33.16        241.2       30.2
++       16     3000      32.46        493.0       30.8
+diff --git a/results-rtx4090/serve.log b/results-rtx4090/serve.log
+new file mode 100644
+index 0000000..5114f3a
+--- /dev/null
++++ b/results-rtx4090/serve.log
+@@ -0,0 +1,2 @@
++housho-serve: 5 sequences x 16384 tokens, 4 places for sessions, listening on 127.0.0.1:20561
++housho-serve: signal 15, ledger written for 0 session(s)
+diff --git a/results-rtx4090/serve_bench.txt b/results-rtx4090/serve_bench.txt
+new file mode 100644
+index 0000000..7429038
+--- /dev/null
++++ b/results-rtx4090/serve_bench.txt
+@@ -0,0 +1,6 @@
++1 concurrent: 600 tokens in 13.3s -> 45.0 tok/s total, 45.0 tok/s per stream
++2 concurrent: 1200 tokens in 14.6s -> 82.0 tok/s total, 41.0 tok/s per stream
++4 concurrent: 2400 tokens in 14.7s -> 163.6 tok/s total, 40.9 tok/s per stream
++prefill 1845 tok: 1.13s -> 1634 tok/s
++prefill 6945 tok: 5.41s -> 1284 tok/s
++prefill 13745 tok: 10.93s -> 1258 tok/s
+diff --git a/results-rtx4090/serve_bench_mv2.txt b/results-rtx4090/serve_bench_mv2.txt
+new file mode 100644
+index 0000000..402bb8f
+--- /dev/null
++++ b/results-rtx4090/serve_bench_mv2.txt
+@@ -0,0 +1,4 @@
++--- HOUSHO_Q4_MV_MAX=2 (before)
++1 concurrent: 600 tokens in 13.6s -> 44.1 tok/s total, 44.1 tok/s per stream
++2 concurrent: 1200 tokens in 14.2s -> 84.7 tok/s total, 42.3 tok/s per stream
++4 concurrent: 2400 tokens in 18.0s -> 133.6 tok/s total, 33.4 tok/s per stream
+diff --git a/results-rtx4090/serve_mv2.log b/results-rtx4090/serve_mv2.log
+new file mode 100644
+index 0000000..5114f3a
+--- /dev/null
++++ b/results-rtx4090/serve_mv2.log
+@@ -0,0 +1,2 @@
++housho-serve: 5 sequences x 16384 tokens, 4 places for sessions, listening on 127.0.0.1:20561
++housho-serve: signal 15, ledger written for 0 session(s)
+diff --git a/results-rtx4090/usecase_team_h3090.json b/results-rtx4090/usecase_team_h3090.json
+new file mode 100644
+index 0000000..82d33e0
+--- /dev/null
++++ b/results-rtx4090/usecase_team_h3090.json
+@@ -0,0 +1,33 @@
++{
++ "scaling": {
++  "1": 45.089668346740076,
++  "2": 81.9301946018511,
++  "3": 125.69971842486753,
++  "4": 158.0813044292614
++ },
++ "alone": {
++  "A 議事録→アクション": {
++   "wall": 14.96899676322937,
++   "prompt": 568,
++   "gen": 663
++  },
++  "B コード生成": {
++   "wall": 22.75903630256653,
++   "prompt": 215,
++   "gen": 1014
++  },
++  "C コードレビュー": {
++   "wall": 24.417136192321777,
++   "prompt": 290,
++   "gen": 1084
++  },
++  "D 英文メール": {
++   "wall": 4.513051748275757,
++   "prompt": 222,
++   "gen": 200
++  }
++ },
++ "w3": 32.76551008224487,
++ "w4": 28.60214591026306,
++ "seq_sum": 66.65822100639343
++}
+\ No newline at end of file
+diff --git a/results-rtx4090/usecase_team_h3090.md b/results-rtx4090/usecase_team_h3090.md
+new file mode 100644
+index 0000000..b104426
+--- /dev/null
++++ b/results-rtx4090/usecase_team_h3090.md
+@@ -0,0 +1,367 @@
++# HOUSHO on RTX 4090 — 開発チーム 4 人の同時利用
++
++Muse Glimmer 1.5 30B (Q4_K), `scripts/serve_rtx4090.sh` (`--seqs 5 --snapshots 1`, `HOUSHO_MUSE_TC_BIG=0`), reasoning_effort=low, 公式サンプリング既定値。各 1 回の計測。
++
++## 1. 生成スループット（固定 600 トークン, temperature 0）
++
++| 並列数 | 合計 tok/s | 1 本あたり tok/s | 全体時間 |
++|---|---|---|---|
++| 1 | 45.1 | 45.1 | 13.3 s |
++| 2 | 81.9 | 41.0 | 14.6 s |
++| 3 | 125.7 | 41.9 | 14.3 s |
++| 4 | 158.1 | 39.5 | 15.2 s |
++
++## 2. ユースケース: 4 人が同時に依頼
++
++| 依頼 | 依頼者 | プロンプト tok | 生成 tok (うち思考) | 単独 | 4 並列時 |
++|---|---|---|---|---|---|
++| A 議事録→アクション | PM の佐藤さん | 568 | 636 (0) | 15.0 s | 15.7 s |
++| B コード生成 | バックエンドの鈴木さん | 215 | 1010 (0) | 22.8 s | 25.0 s |
++| C コードレビュー | レビュー担当の田中さん | 290 | 1172 (0) | 24.4 s | 28.6 s |
++| D 英文メール | 営業連絡の山本さん | 222 | 197 (0) | 4.5 s | 5.4 s |
++
++- 1 件ずつ順番に処理した場合の合計: **66.7 s**
++- 3 件同時 (A,B,C): **32.8 s**（合計 3080 tok, 94.0 tok/s）
++- 4 件同時: **28.6 s**（合計 3015 tok, 105.4 tok/s）。全員の回答が揃うまで順番待ちの 43% の時間
++
++## 3. 回答（4 並列時の出力そのまま）
++
++### A 議事録→アクション（PM の佐藤さん）
++
++<details><summary>依頼文</summary>
++
++次の議事録から、担当者・期限・内容を表形式のアクションアイテムに整理し、最後に未決事項を箇条書きにしてください。
++
++# 週次定例 2026-12-21（参加: 佐藤, 鈴木, 田中, 山本）
++佐藤: 決済APIのタイムアウトが先週3回発生。原因はリトライ時に接続プールが枯渇していたこと。暫定でプールを20→50に増やした。恒久対応はリトライのバックオフ導入で、来週水曜までに鈴木さんが対応予定。
++鈴木: 了解。バックオフは指数バックオフ＋ジッターで実装する。あわせてタイムアウト時のアラートをSlackに飛ばしたい。
++田中: 新しい管理画面のデザインレビューが終わった。指摘は12件で、うち3件はリリースブロッカー（権限のない人にも削除ボタンが見える、日付が UTC 表示、CSV 出力が文字化け）。年内リリースは厳しいので 1/9 にずらしたい。
++山本: 1/9 で問題ない。ただし営業に共有が必要なので、田中さんから今週中に連絡してほしい。それと CSV の文字化けは BOM 付き UTF-8 にすれば直るはず。
++佐藤: インフラ費用が前月比 18% 増。主因はログ保存量の増加。ログの保存期間を 90 日→30 日にする案を来週の定例で決めたい。山本さん、影響範囲を調べてもらえますか。
++山本: 調べます。監査ログだけは 1 年保存が必要なので別バケットに分ける方向で。
++田中: 年末年始の当番表がまだ埋まっていない。12/30 と 1/2 が空き。
++鈴木: 12/30 は自分が入る。1/2 は未定。
++
++
++</details>
++
++## アクションアイテム
++
++| 担当者 | 期限 | 内容 |
++| :--- | :--- | :--- |
++| 鈴木 | 来週水曜まで | 決済APIのリトライに指数バックオフ＋ジッターを導入する（恒久対応） |
++| 鈴木 | 未定 | 決済APIのタイムアウト発生時にSlackへアラートを飛ばす仕組みを実装する |
++| 田中 | 今週中 | 管理画面のリリースを1/9に延期することについて営業へ共有・連絡する |
++| 山本 | 来週の定例まで | ログ保存期間を90日→30日に変更した場合の影響範囲を調査する（監査ログは1年保存が必要なため別バケットに分ける方向で検討） |
++| 鈴木 | 12/30 | 年末年始当番（12/30）を担当する |
++
++## 未決事項
++
++* 管理画面のリリース延期（1/9への延期）の正式決定と、リリースブロッカー3件（権限のない人にも削除ボタンが見える、日付がUTC表示、CSV出力の文字化け）の対応・担当者
++* CSV出力の文字化け修正方法（BOM付きUTF-8への変更）の実施可否と担当者
++* ログの保存期間を90日→30日に変更するかどうかの決定（来週の定例で決める予定）
++* 1/2の年末年始当番の担当者
++
++---
++
++### B コード生成（バックエンドの鈴木さん）
++
++<details><summary>依頼文</summary>
++
++Python で、指数バックオフ＋フルジッターのリトライデコレータ `retry(max_attempts=5, base=0.5, cap=10.0, exceptions=(Exception,))` を実装してください。型ヒント付き、同期関数のみ対応。pytest のテストも 3 つ書いてください（time.sleep は monkeypatch）。
++
++</details>
++
++```python
++# retry.py
++import functools
++import random
++import time
++from typing import Callable, ParamSpec, TypeVar, Tuple, Type
++
++P = ParamSpec("P")
++R = TypeVar("R")
++
++
++def retry(
++    max_attempts: int = 5,
++    base: float = 0.5,
++    cap: float = 10.0,
++    exceptions: Tuple[Type[BaseException], ...] = (Exception,),
++) -> Callable[[Callable[P, R]], Callable[P, R]]:
++    """指数バックオフ + フルジッターのリトライデコレータ（同期関数のみ）。
++
++    Args:
++        max_attempts: 最大試行回数（1以上）
++        base: 初回バックオフの基準秒数
++        cap: バックオフ上限秒数
++        exceptions: リトライ対象の例外クラス
++
++    Raises:
++        ValueError: 引数が不正な場合
++    """
++    if max_attempts < 1:
++        raise ValueError("max_attempts must be >= 1")
++    if base < 0:
++        raise ValueError("base must be >= 0")
++    if cap < 0:
++        raise ValueError("cap must be >= 0")
++
++    def decorator(func: Callable[P, R]) -> Callable[P, R]:
++        @functools.wraps(func)
++        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
++            for attempt in range(1, max_attempts + 1):
++                try:
++                    return func(*args, **kwargs)
++                except exceptions:
++                    if attempt == max_attempts:
++                        raise
++                    # 指数バックオフ: base * 2 ** (attempt - 1)
++                    # フルジッター: [0, min(cap, exp)] の一様乱数
++                    upper = min(cap, base * (2 ** (attempt - 1)))
++                    time.sleep(random.uniform(0, upper))
++            # 到達しないが型チェッカー用
++            raise RuntimeError("unreachable")
++
++        return wrapper
++
++    return decorator
++```
++
++```python
++# test_retry.py
++import pytest
++import time
++import random
++
++from retry import retry
++
++
++@pytest.fixture
++def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
++    """time.sleep を記録するだけのスタブに差し替える。"""
++    recorded: list[float] = []
++    monkeypatch.setattr(time, "sleep", recorded.append)
++    return recorded
++
++
++def test_success_on_first_attempt(sleeps: list[float]) -> None:
++    calls = 0
++
++    @retry(max_attempts=3, base=0.5, cap=10.0)
++    def ok() -> str:
++        nonlocal calls
++        calls += 1
++        return "ok"
++
++    assert ok() == "ok"
++    assert calls == 1
++    assert sleeps == []
++
++
++def test_retry_until_success(sleeps: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
++    # ジッターを決定的にする: uniform は上限を返す
++    monkeypatch.setattr(random, "uniform", lambda lo, hi: hi)
++
++    calls = 0
++
++    @retry(max_attempts=5, base=0.5, cap=10.0, exceptions=(ValueError,))
++    def flaky() -> int:
++        nonlocal calls
++        calls += 1
++        if calls < 3:
++            raise ValueError("boom")
++        return 42
++
++    assert flaky() == 42
++    assert calls == 3
++    # attempt 1: min(10, 0.5 * 2**0) = 0.5, attempt 2: min(10, 0.5 * 2**1) = 1.0
++    assert sleeps == [0.5, 1.0]
++
++
++def test_exhausts_attempts_and_reraises(sleeps: list[float]) -> None:
++    calls = 0
++
++    @retry(max_attempts=3, base=0.5, cap=10.0, exceptions=(ValueError,))
++    def always_fail() -> None:
++        nonlocal calls
++        calls += 1
++        raise ValueError("always")
++
++    with pytest.raises(ValueError, match="always"):
++        always_fail()
++
++    assert calls == 3
++    assert len(sleeps) == 2  # 最終試行の失敗後は sleep しない
++    assert all(0.0 <= s <= 10.0 for s in sleeps)
++```
++
++実行:
++
++```bash
++pytest -q test_retry.py
++```
++
++---
++
++### C コードレビュー（レビュー担当の田中さん）
++
++<details><summary>依頼文</summary>
++
++次の Python コードのバグと問題点を、重要度順に指摘し、それぞれ修正版のコードを示してください。
++
++```python
++def merge_intervals(intervals):
++    intervals.sort()
++    merged = []
++    for start, end in intervals:
++        if merged and start < merged[-1][1]:
++            merged[-1][1] = end
++        else:
++            merged.append([start, end])
++    return merged
++
++def average(xs):
++    return sum(xs) / len(xs)
++
++cache = {}
++def fetch_user(uid, db=[]):
++    if uid in cache:
++        return cache[uid]
++    user = db.query(uid)
++    cache[uid] = user
++    db.append(uid)
++    return user
++```
++
++</details>
++
++重要度順に、バグ・問題点と修正版を示します。
++
++### 1. 【最重要】可変デフォルト引数 `db=[]` による状態共有バグ
++
++`fetch_user` の `db=[]` は関数定義時に1回だけ作られ、すべての呼び出しで同じリストが共有されます。意図しない副作用・データ汚染の原因になります。
++
++```python
++# 修正版
++def fetch_user(uid, db=None):
++    if db is None:
++        db = []  # 呼び出しごとに新しいリストを作成
++    # ... 以下略
++```
++
++さらに `db.query(uid)` の直後に `db.append(uid)` している点も不自然です。`db` がデータベース接続オブジェクトなら `append` は通常存在せず、リストなら `query` は存在しません。責務が混在しています。
++
++```python
++# 修正版：dbを必須引数にし、副作用を分離
++def fetch_user(uid, db):
++    if uid in cache:
++        return cache[uid]
++    user = db.query(uid)
++    cache[uid] = user
++    return user
++```
++
++### 2. 【高】`merge_intervals` で区間が縮小してしまう
++
++`start < merged[-1][1]` のとき無条件に `merged[-1][1] = end` としていますが、内包区間（例：`[1, 10]` の後に `[2, 3]`）では `end` が小さいため、結果が `[1, 3]` と誤って縮小します。
++
++```python
++# 修正版
++def merge_intervals(intervals):
++    merged = []
++    for start, end in sorted(intervals):
++        if merged and start <= merged[-1][1]:
++            merged[-1][1] = max(merged[-1][1], end)  # maxで保護
++        else:
++            merged.append([start, end])
++    return merged
++```
++
++### 3. 【高】`average` のゼロ除算
++
++空リストを渡すと `ZeroDivisionError` になります。仕様として例外を出すのか、`None` を返すのかを明示すべきです。
++
++```python
++# 修正版：空の場合は ValueError を明示的に送出
++def average(xs):
++    if not xs:
++        raise ValueError("average() requires a non-empty sequence")
++    return sum(xs) / len(xs)
++```
++
++### 4. 【中】`merge_intervals` が入力を破壊する
++
++`intervals.sort()` はインプレースで呼び出し側のリストを変更します。副作用を避けるため `sorted()` を使うべきです（上記の修正版で対応済み）。
++
++また、条件が `start < merged[-1][1]` だと `[1, 2]` と `[2, 3]` のような「端点で接する区間」がマージされません。接する区間も1つにしたい場合は `<=` が必要です（上記の修正版で対応済み）。
++
++### 5. 【中】グローバル `cache` の無制限増加・スレッド安全性
++
++`cache` はグローバルで上限がなく、メモリリークの原因になります。また、複数スレッドから使うと競合状態（同じ `uid` を二重取得、キャッシュ不整合）が発生します。キャッシュの有効期限・上限・排他制御が必要です。
++
++```python
++# 修正版：functools.lru_cache を使う例
++from functools import lru_cache
++
++@lru_cache(maxsize=128)
++def fetch_user(uid, db):
++    return db.query(uid)
++```
++
++`lru_cache` を使う場合は `db` がハッシュ可能である必要があります。ハッシュ不可なオブジェクトの場合は、クラス内に `dict` + `threading.Lock` を持たせた設計に切り替えるのが安全です。
++
++---
++
++### 統合した最終版
++
++```python
++from functools import lru_cache
++
++
++def merge_intervals(intervals):
++    merged = []
++    for start, end in sorted(intervals):
++        if merged and start <= merged[-1][1]:
++            merged[-1][1] = max(merged[-1][1], end)
++        else:
++            merged.append([start, end])
++    return merged
++
++
++def average(xs):
++    if not xs:
++        raise ValueError("average() requires a non-empty sequence")
++    return sum(xs) / len(xs)
++
++
++@lru_cache(maxsize=128)
++def fetch_user(uid, db):
++    return db.query(uid)
++```
++
++---
++
++### D 英文メール（営業連絡の山本さん）
++
++<details><summary>依頼文</summary>
++
++海外の取引先（Acme Corp の Ms. Johnson）宛てに、管理画面の新バージョンのリリースを 12 月末から 1 月 9 日に延期するお詫びと理由（品質上の重大な指摘 3 件の修正のため）を伝える、丁寧で簡潔な英文ビジネスメールを書いてください。件名も付けてください。
++
++</details>
++
++**Subject:** Delay of New Admin Dashboard Release to January 9
++
++Dear Ms. Johnson,
++
++I hope you are well.
++
++I am writing to inform you that the release of the new version of the admin dashboard, originally scheduled for the end of December, will be postponed to **January 9**.
++
++During our final quality checks, we identified three critical issues that require correction to ensure the system meets our high standards. We sincerely apologize for this delay and for any inconvenience it may cause.
++
++We appreciate your understanding and patience. Please do not hesitate to contact me if you have any questions.
++
++Best regards,
++
++---
+diff --git a/scripts/rtx4090_ab.sh b/scripts/rtx4090_ab.sh
+new file mode 100755
+index 0000000..e881986
+--- /dev/null
++++ b/scripts/rtx4090_ab.sh
+@@ -0,0 +1,29 @@
++#!/usr/bin/env bash
++# One GPU session on the RTX 4090: bench as cloned, A/B of HOUSHO_Q4_MV_MAX on decode steps, then housho-serve
++# under the same chat load as housho's benchmarks/rtx4090 scripts.
++# Usage: scripts/rtx4090_ab.sh <model.gguf> <tokens.txt> <out dir> [port]
++set -uo pipefail
++cd "$(dirname "$0")/.."
++M=$1; TOK=$2; OUT=$3; PORT=${4:-20561}
++mkdir -p "$OUT"
++B=build-native
++nvsmi() { /usr/lib/wsl/lib/nvidia-smi --query-gpu=temperature.gpu,clocks.sm,power.draw,memory.used --format=csv,noheader; }
++
++echo "== native_muse_bench (default)  $(nvsmi)"
++$B/native_muse_bench "$M" "$TOK" 2>&1 | tee "$OUT/bench_default.txt"
++
++echo "== decode A/B: HOUSHO_Q4_MV_MAX  $(nvsmi)"
++for b in 3 4 6 8 12 16; do
++  for mv in 2 16; do
++    [ "$mv" = 16 ] && [ "$b" -le 2 ] && continue
++    r=$(HOUSHO_Q4_MV_MAX=$mv $B/native_muse_profile "$M" "$TOK" --batch $b --context 512 --steps 32 --warmup 4 2>&1 | grep RESULT)
++    echo "mv_max=$mv $r" | tee -a "$OUT/ab.txt"
++  done
++done
++for b in 4 8 16; do
++  for mv in 2 16; do
++    r=$(HOUSHO_Q4_MV_MAX=$mv $B/native_muse_profile "$M" "$TOK" --batch $b --context 3000 --steps 32 --warmup 4 2>&1 | grep RESULT)
++    echo "mv_max=$mv $r" | tee -a "$OUT/ab.txt"
++  done
++done
++echo "done A/B  $(nvsmi)"
+diff --git a/src/native/cuda/muse.cu b/src/native/cuda/muse.cu
+index be3a939..3fca480 100644
+--- a/src/native/cuda/muse.cu
++++ b/src/native/cuda/muse.cu
+@@ -625,6 +625,15 @@ template <int FMT, int BN> void launch_gm(const uint8_t * W, size_t rb, const fl
+ template <int FMT> void launch_qm(const uint8_t * W, size_t rb, const float * x, QAct xa, int T, int cols, int rows, float * y) {
+     if constexpr (FMT == F_Q4K || FMT == F_Q5K) {
+         if (T > 16 && rows % 16 == 0) { k_mmqp<FMT><<<dim3((T + MMQP_NT * 8 - 1) / (MMQP_NT * 8), (rows + 127) / 128), 256>>>(W, rb, xa, T, cols, rows, y); return; }
++        // HOUSHO_Q4_MV_MAX (default 4; 2 = before): up to this many tokens the large Q4_K / Q5_K matrices use the warp-per-row dp4a kernel
++        // instead of the Tensor Core kernel k_mmq, which is latency-bound at few tokens (see docs/RTX4090.md).
++        static const int mv_max = [] { const char * e = getenv("HOUSHO_Q4_MV_MAX"); return e && *e ? atoi(e) : 4; }();
++        if (T >= 3 && T <= mv_max && rows >= 4096) {
++            if (T <= 4) launch_mvw<FMT, 4, 1>(W, rb, xa, T, cols, rows, y);
++            else if (T <= 8) launch_mvw<FMT, 8, 1>(W, rb, xa, T, cols, rows, y);
++            else launch_mvw<FMT, 16, 1>(W, rb, xa, T, cols, rows, y);
++            return;
++        }
+         if (T >= 3 && T <= 8 && rows % 16 == 0 && rows >= 1024) { k_mmq<FMT, 1><<<rows / 16, 256>>>(W, rb, xa, T, cols, rows, y); return; }
+         if (T > 8 && T <= 16 && rows % 16 == 0 && rows >= 1024) { k_mmq<FMT, 2><<<rows / 16, 256>>>(W, rb, xa, T, cols, rows, y); return; }
+     }
+-- 
+2.43.0
+

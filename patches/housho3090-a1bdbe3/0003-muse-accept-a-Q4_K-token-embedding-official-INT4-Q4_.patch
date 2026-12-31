@@ -1,7 +1,8 @@
-From 8547af1fc0af98ba5ca6efce8e1e691e135adcdb Mon Sep 17 00:00:00 2001
+From e592a75151c32415daf1c7b867949ee2405bbd14 Mon Sep 17 00:00:00 2001
 From: hyoshihir <156149563+hyoshihir@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 18:06:16 +0900
-Subject: [PATCH] muse: accept a Q4_K token embedding (official INT4 Q4_K file)
+Subject: [PATCH 3/3] muse: accept a Q4_K token embedding (official INT4 Q4_K
+ file)
 
 The engine decoded only IQ4_XS embedding rows, so the official
 Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf did not load. Add a Q4_K row kernel; the

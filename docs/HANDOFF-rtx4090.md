@@ -32,7 +32,7 @@ WEB_PORT=20560 setsid nohup bash scripts/serve_llamacpp_rtx4090.sh 20561 \
   `HoushoGpuLease` ジョブを投入し、そのジョブが実行中（ComfyUI のモデルを解放済み）になってから llama-server を起動します。
   - 600 秒（`LANE_IDLE_S`）リクエストがないと llama-server を止めてリースを返します。
   - ComfyUI に待ちジョブがあるときは、リクエストが 3 秒（`LANE_YIELD_S`）空いたら、止めて順番を譲ります。続いている会話（前のリクエストから 25 秒以内に次が来た）なら 25 秒（`LANE_YIELD_ACTIVE_S`）空くまで待ちます。
-    待ちジョブに気づいてから 120 秒（`LANE_HOLD_MAX_S`）たつと、処理中の分だけ終わらせて譲ります。根拠は `docs/rtx4090-llamacpp-gate.md` にあります。
+    待ちジョブに気づいてから 120 秒（`LANE_HOLD_MAX_S`）たつと、処理中の分だけ終わらせて譲ります。応答を受け取らなくなったクライアントは 60 秒で切ります（`--send-timeout`）。根拠は `docs/rtx4090-llamacpp-gate.md` にあります。
   - 再起動はウォームで約 5 秒、コールドで約 11 秒です（CPU が空いているとき）。レーンがモデルファイルを先読みします（`LANE_PREFETCH`、0 で無効）。`--cache-disk` があるので、コンテキストは再起動後もディスクから戻ります。
   - 画像つきのリクエストは、文脈が 48k に収まる見込みなら vision モード（projector を GPU、48k）に約 5 秒で切り替えて処理します。超えそうなら切り替えず、text モード（projector を CPU、64k）のまま処理します（1 枚約 60 秒）。`LANE_VISION_CTX=0` で切り替えを無効にできます。
   - 状態は `curl localhost:20563/lane`、ログは `serve-data/gpu_lane.log` で確認できます。

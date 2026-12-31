@@ -28,10 +28,11 @@ if [[ -n $model ]]; then
   if [[ $has_url -eq 1 ]]; then echo "housho: --model switches the local service; it cannot be combined with --url" >&2; exit 2; fi
   HOUSHO_PORT=$PORT "$ROOT/scripts/housho_model.sh" use "$model" $force_model
 fi
+# Options go first: after a "--" in the arguments everything is the prompt.
+if [[ $no_start -eq 0 ]]; then
+  extra=(--start-server "${extra[@]}")
+fi
 if [[ $has_url -eq 0 ]]; then
   extra=(--url "http://127.0.0.1:$PORT" "${extra[@]}")
-fi
-if [[ $no_start -eq 0 ]]; then
-  extra+=(--start-server)
 fi
 exec python3 "$ROOT/cli/housho_code.py" "${extra[@]}"

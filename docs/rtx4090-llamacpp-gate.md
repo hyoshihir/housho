@@ -25,11 +25,62 @@ By default (`LANE=1`) llama-server does not own the GPU. `scripts/gpu_lane.py` l
 llama-server on 20564 only while a `HoushoGpuLease` job (`comfy/housho_gpu_lease/`, a ComfyUI custom node) is
 running in ComfyUI's queue. That job unloads ComfyUI's models first, and after housho releases it, it holds the
 queue until VRAM is back at its baseline. The lane stops llama-server after `LANE_IDLE_S` (600) idle seconds, or
-as soon as ComfyUI has a pending prompt and no request has been in flight for `LANE_YIELD_S` (3) seconds.
+earlier when ComfyUI has a pending prompt (next section).
 Requests are relayed byte for byte, so streaming and cancel-by-close are unchanged. While the lane is down,
 `/health`, `/props`, and `/v1/models` answer without waking it.
 A first request after a stop waits for the queue plus the restart: about 5 s warm and 11 s cold on a quiet machine (table below; 5-18 s seen in service). Contexts come
 back from `--cache-disk`. Tests: `python3 tests/gpu_lane_test.py` (fake ComfyUI + fake llama-server, CPU).
+
+### When the lane yields to ComfyUI
+
+With a pending prompt in ComfyUI's queue, the lane stops llama-server at the first of these:
+
+| Case | Yields after | Setting |
+|---|---|---|
+| A single request, or the first one after a long pause | 3 s without a request | `LANE_YIELD_S` |
+| A continuing conversation (its last request came within 25 s after the one before it, also across a stop, or overlapped it) | 25 s without a request | `LANE_YIELD_ACTIVE_S` |
+| Any use of llama-server | 120 s after the lane saw the pending prompt: running requests finish, new ones wait for the next lease | `LANE_HOLD_MAX_S` |
+
+So the longest wait for ComfyUI is about 120 s plus the requests that are running at that moment (a running request is
+never cut, however long it is; noticing the prompt and a profile switch can add a few seconds). Before, requests that
+overlapped could hold the GPU without a limit. The lane cannot tell a finished conversation from a pause, so after a
+conversation of two or more requests ComfyUI waits up to 22 s longer than before. `LANE_YIELD_ACTIVE_S=3` gives the old
+gap back. GET requests (`/slots`, `/metrics` from the monitor page) do not count as use, neither here
+nor for `LANE_IDLE_S`; one that is running when llama-server stops is cut. `/apply-template` and `/tokenize` calls are not
+counted as turns of a conversation.
+
+Where the defaults come from (`benchmarks/rtx4090/lane_yield_replay.py` on the service's logs of 2026-12-31, 29 yields
+followed by another request, 10 of them between 03:20 and 03:35). Each yield is judged on its own:
+
+| Gap for a continuing conversation | Yields avoided, 03:20-03:35 | Yields avoided, all | Held in vain, all |
+|---|---|---|---|
+| 10 s | 2 of 10 | 2 of 29 | 19 |
+| 15 s | 4 | 6 | 16 |
+| 20 s | 4 | 7 | 15 |
+| **25 s** | **8** | **12** | **12** |
+| 30 s, 45 s | 8 | 12 | 12 |
+| 60 s | 9 | 15 | 10 |
+
+After these yields the next request came 9-23 s after the last one, or 50 s and more, never in between, so 25 s is the
+shortest gap that catches the first group. It does not catch every pause: of the 41 pauses of 3 s or more while
+llama-server stayed up, 37 % ended within 25 s and 51 % within 60 s. The limit of 120 s is a judgement: between 03:20 and 03:35 llama-server was up
+for a median of 17 s per start, and each start cost a median of 24 s (queue and load). With jobs always
+waiting, one cycle is then about 120 + 24 s: at most 6-7 starts in those 15 minutes instead of 11. With 60 s it would
+be 11 again (estimates, not measured). Other
+ComfyUI jobs that day took a median of 4 s, 14 s at the 75th percentile, and 347 s at most.
+
+### A lease prompt that lost its lane
+
+When `POST /prompt` times out, or a start fails later, the lane looks for its lease id in `GET /queue` and deletes the
+prompt, or releases the lease if it is already running. It keeps looking for 60 s, because the prompt can enter the
+queue after the timeout. If all of that fails, the node gives the GPU back after 60 s without a heartbeat.
+On SIGTERM the lane stops llama-server first and then removes its leases (about 10 s at most for the leases). If ComfyUI
+restarts or its queue is cleared while a request waits, the request gets a 503.
+
+Checked on the real ComfyUI and GPU (2026-12-31, two runs, `LANE_HOLD_MAX_S=45`): a one-off yielded after 4 s, chats
+12 s apart were not cut with a job pending, and a steady conversation yielded after 45 s; its next chat took 7-8 s
+(new lease and load). With `POST /prompt` delayed by a proxy, both a late answer and a late prompt were released within 2 s of
+being found.
 
 ### Start-up time: page cache prefetch
 

@@ -164,6 +164,11 @@ try:
     with urllib.request.urlopen(req, timeout=10) as r:
         page = r.read().decode()
     check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "fetch('v1/live'" in page and "llama.cpp" in page)
+    srv.shutdown(); srv.server_close()     # the lane is gone, the gate is still up
+    s, b = call({"messages": [{"role": "user", "content": "x"}]})
+    check("upstream down: 502 names the restart command", s == 502 and "housho_model.sh restart" in json.loads(b)["error"]) or print(s, b)
+    s, b = call(None, "/v1/models", "GET")
+    check("upstream down: GET answers 502 too", s == 502 and "restart" in json.loads(b)["error"]) or print(s, b)
 finally:
     gw.terminate(); srv.shutdown()
 print("ALL PASSED" if not fails else f"{fails} FAILED")

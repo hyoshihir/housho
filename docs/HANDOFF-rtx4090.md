@@ -44,6 +44,7 @@ WEB_PORT=20560 setsid nohup bash scripts/serve_llamacpp_rtx4090.sh 20561 \
 - 止めたあとは、ポート 20560 / 20561 / 20563 / 20564 が空くまで待ってから再起動します。
 - モデルの切り替えは `scripts/housho_model.sh` で行います（モデル名は `scripts/housho_models.conf`、先頭が既定）。
   - `scripts/housho_model.sh list` で一覧を見られます（`*` が起動中）。`use <名前|パス>` で、違うモデルが動いていれば止めて起動し直し、止まっていれば起動します。
+  - `restart` は、同じモデルのままゲートとレーンをまとめて再起動します。Python コードを変えたときと、ゲートが 502（`upstream failed`）を返すときに使います。ゲートだけを kill するとレーンも止まるので、手で起動し直さないでください。画面の HTML の変更に再起動は要りません。
   - 処理中のリクエストがあると切り替えを拒否します（`--force` で強制）。止めるのはポート 20561 のインスタンスだけで、テスト用ポートのものには触りません。
   - `housho --model <名前>` は、切り替えてから housho-code を起動します。`housho --list-models` は一覧を表示します。
   - KV のディスクキャッシュは `serve-data/kvcache/<モデル名>/`、レーンのキャッシュは `serve-data/lane_cache-<モデル名>.json` で、モデルごとに分かれています。

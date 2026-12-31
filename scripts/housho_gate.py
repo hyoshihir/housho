@@ -22,7 +22,7 @@ POST /v1/sessions/<id>/stop (scripts/housho_gate_agent.py).
 
 The /chat and /ui pages are read from disk on every request: editing them needs no restart. Do not kill only the gate of
 a running service: serve_llamacpp_rtx4090.sh then stops the GPU lane too, and a gate started by hand answers 502.
-To load changed Python code, stop and start the whole service (scripts/serve_llamacpp_rtx4090.sh).
+To load changed Python code, restart the whole service: scripts/housho_model.sh restart
 
 Usage: housho_gate.py [--port 20561] [--upstream http://127.0.0.1:20563] [--state serve-data/gate_sessions.json]
 """
@@ -97,6 +97,16 @@ def upstream(method, path, body=None, timeout=1800):
     return c, c.getresponse()
 
 
+def upstream_error(e=None):
+    """Why llama-server did not answer; when nothing listens there, how to bring the service back."""
+    if isinstance(e, ConnectionRefusedError):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "housho_model.sh")
+        env = f"HOUSHO_PORT={args.port} UPSTREAM_PORT={UP.port} " if (args.port, UP.port) != (20561, 20563) else ""
+        return (f"upstream failed: nothing listens on {args.upstream} (the GPU lane / llama-server is down). "
+                f"Restart the whole service, not only the gate: {env}{script} restart")
+    return "upstream failed" + (f": {type(e).__name__}: {e}" if e else "")
+
+
 def info_block(t, sess, kind, t0, t_first):
     n_eval, n_cache = t.get("prompt_n", 0), t.get("cache_n", 0)
     return {"backend": "llama.cpp", "context": kind, "evaluated_prompt_tokens": n_eval, "reused_context_tokens": n_cache,
@@ -141,8 +151,11 @@ class H(BaseHTTPRequestHandler):
             return None
 
     def passthrough(self, path):
-        c, r = upstream("GET", path, timeout=30)
-        b = r.read()
+        try:
+            c, r = upstream("GET", path, timeout=30)
+            b = r.read()
+        except (OSError, http.client.HTTPException) as e:
+            return self.reply(502, {"error": upstream_error(e)})
         self.send_response(r.status)
         self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
         self.send_header("Content-Length", str(len(b)))
@@ -310,10 +323,10 @@ class H(BaseHTTPRequestHandler):
         try:
             c.request("POST", "/v1/chat/completions", body=json.dumps(o).encode(), headers={"Content-Type": "application/json"})
             r = c.getresponse()
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException) as e:
             c.close()
             STATS["cancelled" if cancelled.is_set() else "errors"] += 1
-            return self.reply(499 if cancelled.is_set() else 502, {"error": "cancelled" if cancelled.is_set() else "upstream failed"})
+            return self.reply(499 if cancelled.is_set() else 502, {"error": "cancelled" if cancelled.is_set() else upstream_error(e)})
         if r.status != 200 and not stream:
             b = r.read()
             STATS["errors"] += 1
@@ -392,6 +405,8 @@ class H(BaseHTTPRequestHandler):
                                         timeout=60)[1].read())["prompt"] for x in ("A", "B"))
         except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
             STATS["errors"] += 1
+            if isinstance(e, ConnectionRefusedError):
+                return self.reply(502, {"error": upstream_error(e)})
             return self.reply(400, {"error": f"the chat template rejects these messages: {e}"})
         n = 0
         while n < min(len(a), len(b)) and a[n] == b[n]:

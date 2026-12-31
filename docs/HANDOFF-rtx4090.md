@@ -18,28 +18,44 @@
 | 何 | ポート | 公開 URL（Tailscale、nginx 経由） |
 |---|---|---|
 | チャット画面（`/`、`/chat`）、モニター（`/ui`）、API | 20560（web）と 20561（api） | https://yoshihiros-pc.tail2f7d14.ts.net/preview/housho-x5KG/ （`-api/` の URL でも同じ） |
-| llama-server（内部用） | 20563 | なし |
+| GPU レーン（`scripts/gpu_lane.py`、内部用） | 20563 | なし |
+| llama-server（内部用、レーンが必要なときだけ起動） | 20564 | なし |
 
-起動したときのコマンド:
+起動したときのコマンド（2026-12-31 から。`gpu_session.sh` は通しません）:
 
 ```
-WEB_PORT=20560 setsid nohup bash benchmarks/rtx4090/gpu_session.sh scripts/serve_llamacpp_rtx4090.sh 20561 \
-  > serve-data/gate-service.log 2>&1 < /dev/null &
+WEB_PORT=20560 setsid nohup bash scripts/serve_llamacpp_rtx4090.sh 20561 \
+  > serve-data/serve-lane.log 2>&1 < /dev/null &
 ```
 
+- GPU は ComfyUI のキューを通して借ります（housho-1xk）。リクエストが来ると `gpu_lane.py` が ComfyUI に
+  `HoushoGpuLease` ジョブを投入し、そのジョブが実行中（ComfyUI のモデルを解放済み）になってから llama-server を起動します。
+  - 600 秒（`LANE_IDLE_S`）リクエストがないと llama-server を止めてリースを返します。
+  - ComfyUI に待ちジョブがあり、処理中のリクエストがなく 3 秒（`LANE_YIELD_S`）空いたら、止めて順番を譲ります。
+  - 再起動はウォームで約 25 秒、コールドで約 85 秒です。`--cache-disk` があるので、コンテキストは再起動後もディスクから戻ります。
+  - 状態は `curl localhost:20563/lane`、ログは `serve-data/gpu_lane.log` で確認できます。
+  - ノード本体は `comfy/housho_gpu_lease/` にあり、`C:/ComfyUI/custom_nodes/housho_gpu_lease/` にコピーして使います。
+    更新したら `~/workspace/comfyui/scripts/restart-comfyui.sh --require-node HoushoGpuLease` で ComfyUI を再起動します（キューが空のときだけ再起動します）。
+  - リースノードは、housho からの release、heartbeat の途絶（60 秒）、または ComfyUI の Interrupt で終了します。
+    その後 VRAM が基準値に戻るまで、時間制限なしで待ちます。
 - 止めるときは **プロセスグループ** に TERM を送ります: `kill -TERM -- -<PGID>`
-  - PGID は `ps -eo pid,pgid,cmd | grep "gpu_session.sh scripts"` で確認します。2026-12-29 12:54 時点の値は 2576051 です。
-  - `pgrep` が返す PID は PGID と一致しないことがあるので、必ず `ps` で確かめてください。
-- 止めたあとは、ポート 20560 / 20561 / 20563 が空くまで待ってから再起動します。
-  - `--cache-disk` を有効にしていると、llama-server は停止時に RAM キャッシュをディスクへ書き出すため、少し時間がかかります。
-- 2 重起動は厳禁です。2 つ目の `gpu_session.sh` が終了すると、そのときに cron を元に戻してしまいます。
+  - PGID は `ps -eo pid,pgid,cmd | grep "serve_llamacpp_rtx4090.sh"` で確認します。
+  - レーンは TERM を受けると、llama-server を止めてからリースを返します。
+- 止めたあとは、ポート 20560 / 20561 / 20563 / 20564 が空くまで待ってから再起動します。
+- モデルの切り替えは `scripts/housho_model.sh` で行います（モデル名は `scripts/housho_models.conf`、先頭が既定）。
+  - `scripts/housho_model.sh list` で一覧を見られます（`*` が起動中）。`use <名前|パス>` で、違うモデルが動いていれば止めて起動し直し、止まっていれば起動します。
+  - 処理中のリクエストがあると切り替えを拒否します（`--force` で強制）。止めるのはポート 20561 のインスタンスだけで、テスト用ポートのものには触りません。
+  - `housho --model <名前>` は、切り替えてから housho-code を起動します。`housho --list-models` は一覧を表示します。
+  - KV のディスクキャッシュは `serve-data/kvcache/<モデル名>/`、レーンのキャッシュは `serve-data/lane_cache-<モデル名>.json` で、モデルごとに分かれています。
+- `LANE=0` を付けると従来どおり llama-server が GPU を占有します（計測用）。その場合は `gpu_session.sh` を通して起動してください。
 
 ## 3. 必ず守ること（このマシンの事情）
 
 - **GPU は共有資源です。** Windows 側では ComfyUI（`172.29.176.1:8188`）が動いています。また、`/home/hayas/workspace/movie-directer01/crontab` の cron も GPU を使います。
-  - GPU を使う作業は、必ず `benchmarks/rtx4090/gpu_session.sh <コマンド>` を通して実行します。
-  - このスクリプトは、ComfyUI のキューが空でなければ起動を拒否します。起動すると cron を `crontab.paused-housho` に退避し、ComfyUI のモデルを解放します。終了時には trap で cron を元に戻します。
-  - サーバーが常駐している間は VRAM を約 23GB 使います。そのため、ほかの GPU 作業はできません。
+  - 常駐サーバーは上記の GPU レーンで ComfyUI のキューと直列化されています。そのため cron を止める必要はありません。
+  - それ以外の GPU 作業（ベンチマーク、`LANE=0` での起動など）は、必ず `benchmarks/rtx4090/gpu_session.sh <コマンド>` を通して実行します。
+    このスクリプトは、ComfyUI のキューが空でなければ起動を拒否します。起動すると cron を `crontab.paused-housho` に退避し、ComfyUI のモデルを解放します。終了時には trap で cron を元に戻します。
+    レーンの llama-server が動いている間は VRAM を約 23GB 使うため、`curl localhost:20563/lane` が `down` になってから実行します。
 - ローカル LLM を「使う」だけなら、`http://127.0.0.1:20391/v1`（ComfyUI LLM Wrapper）を使います。そのために Ollama や llama.cpp を直接起動してはいけません。
   - housho 自体の計測や運用は、ユーザーの依頼で行っている作業なので例外です。
 - ポートの予約範囲は 20560–20569 です。テストでは 20565–20569 を使います。
@@ -74,7 +90,8 @@ python3 tests/test_cli_sessions.py         # housho-code のセッション処�
 
 モデルファイルは `~/models/muse/gguf/` にあります。
 
-- `Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf`: llama-server 用
+- `Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-UD-IQ4_XS.gguf`: llama-server 用（アンセンサー版、既定。Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF、sha256 `52466524…`）
+- `Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf`: llama-server 用の元の版（`MODEL=` で戻せる）
 - `dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf`: ドラフター
 - `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf`: housho-serve 用
 

@@ -19,7 +19,9 @@ Server: `--url` or `$HOUSHO_URL` (default `http://127.0.0.1:8400`). Our own sess
 `scripts/serve_llamacpp_rtx4090.sh` (`LANE=1`, GPU only through a HoushoGpuLease in ComfyUI's queue) if nothing
 answers at the port (`HOUSHO_PORT`, default 20561), waits for `/v1/live`, then runs `housho-code` — full access by
 default. Without a llama.cpp build it falls back to `housho-serve` via `scripts/serve_rtx4090.sh`. Use
-`--no-start-server` to skip the auto-start, or `--url ...` to point elsewhere. Bare `housho-code` does not auto-start
+`--no-start-server` to skip the auto-start, or `--url ...` to point elsewhere. `./housho --model NAME` (names in `scripts/housho_models.conf`, or a
+GGUF path) first restarts that service with the model if it runs another one (`scripts/housho_model.sh use`; refused
+while a request is in flight unless `--force-model`); `./housho --list-models` lists them. Bare `housho-code` does not auto-start
 unless `--start-server` is given (same behaviour, on the `--url` port).
 
 Web search: the `web_search` tool queries a local RustXNG metasearch server at `http://127.0.0.1:29483`

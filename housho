@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # housho: start housho-serve if needed, then run housho-code (full access by default).
 # Usage: housho "fix the failing test" | housho -p "..." | housho -c | housho --help
+# Model: housho --model NAME|PATH ... restarts the llama.cpp service with that model first if it runs another one
+#   (names in scripts/housho_models.conf; --force-model also cuts off requests in flight); housho --list-models lists them.
 # Server port: HOUSHO_PORT (default 20561, the port scripts/serve_llamacpp_rtx4090.sh uses). Pass --url ... to override; --no-start-server to skip auto-start.
 set -e
 ROOT="$(dirname "$(readlink -f "$0")")"
@@ -8,14 +10,24 @@ PORT="${HOUSHO_PORT:-20561}"
 extra=()
 has_url=0
 no_start=0
+model=
+force_model=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --url) has_url=1; extra+=("$1" "$2"); shift 2;;
     --url=*) has_url=1; extra+=("$1"); shift;;
     --no-start-server) no_start=1; shift;;
+    --model) model="${2:?--model needs a name}"; shift 2;;
+    --model=*) model="${1#--model=}"; shift;;
+    --force-model) force_model=--force; shift;;
+    --list-models) exec "$ROOT/scripts/housho_model.sh" list;;
     *) extra+=("$1"); shift;;
   esac
 done
+if [[ -n $model ]]; then
+  if [[ $has_url -eq 1 ]]; then echo "housho: --model switches the local service; it cannot be combined with --url" >&2; exit 2; fi
+  HOUSHO_PORT=$PORT "$ROOT/scripts/housho_model.sh" use "$model" $force_model
+fi
 if [[ $has_url -eq 0 ]]; then
   extra=(--url "http://127.0.0.1:$PORT" "${extra[@]}")
 fi

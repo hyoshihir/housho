@@ -28,8 +28,26 @@ queue until VRAM is back at its baseline. The lane stops llama-server after `LAN
 as soon as ComfyUI has a pending prompt and no request has been in flight for `LANE_YIELD_S` (3) seconds.
 Requests are relayed byte for byte, so streaming and cancel-by-close are unchanged. While the lane is down,
 `/health`, `/props`, and `/v1/models` answer without waking it.
-A first request after a stop waits for the queue plus the restart: about 25 s warm and 85 s cold. Contexts come
+A first request after a stop waits for the queue plus the restart: about 5 s warm and 11 s cold on a quiet machine (table below; 5-18 s seen in service). Contexts come
 back from `--cache-disk`. Tests: `python3 tests/gpu_lane_test.py` (fake ComfyUI + fake llama-server, CPU).
+
+### Start-up time: page cache prefetch
+
+llama.cpp's mmap load reads a cold model through page faults, at ~0.5 GB/s on WSL2; parallel reads reach ~2 GB/s.
+So the lane reads the model, drafter, and projector (19.2 GB) into the page cache with 4 threads (`LANE_PREFETCH`,
+0: off) from the moment it asks for the lease, and checks again when the lease is granted, because part of it can be
+evicted during a long wait. Chunks already cached are skipped (`mincore`).
+
+Seconds from the grant to `/health` (each run listed; CPU under 30 % busy before the run):
+
+| | cold | warm |
+|---|---|---|
+| mmap, no prefetch (before) | 60.7, 105.1 | 4.9 |
+| **mmap + prefetch (default)** | **11.0, 10.5** | **5.0** |
+| `--load-mode dio` | 11.0, 12.0 | 10.1, 11.5 |
+
+`benchmarks/rtx4090/cold_start_bench.py`, 2026-12-31, stopped after 11 of 18 runs (one of them is marked invalid in the
+raw data). With the CPU saturated by a video render, one prefetch start took 49 s.
 
 ## What makes it fast
 

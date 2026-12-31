@@ -32,7 +32,7 @@ WEB_PORT=20560 setsid nohup bash scripts/serve_llamacpp_rtx4090.sh 20561 \
   `HoushoGpuLease` ジョブを投入し、そのジョブが実行中（ComfyUI のモデルを解放済み）になってから llama-server を起動します。
   - 600 秒（`LANE_IDLE_S`）リクエストがないと llama-server を止めてリースを返します。
   - ComfyUI に待ちジョブがあり、処理中のリクエストがなく 3 秒（`LANE_YIELD_S`）空いたら、止めて順番を譲ります。
-  - 再起動はウォームで約 25 秒、コールドで約 85 秒です。`--cache-disk` があるので、コンテキストは再起動後もディスクから戻ります。
+  - 再起動はウォームで約 5 秒、コールドで約 11 秒です（CPU が空いているとき）。レーンがモデルファイルを先読みします（`LANE_PREFETCH`、0 で無効）。`--cache-disk` があるので、コンテキストは再起動後もディスクから戻ります。
   - 状態は `curl localhost:20563/lane`、ログは `serve-data/gpu_lane.log` で確認できます。
   - ノード本体は `comfy/housho_gpu_lease/` にあり、`C:/ComfyUI/custom_nodes/housho_gpu_lease/` にコピーして使います。
     更新したら `~/workspace/comfyui/scripts/restart-comfyui.sh --require-node HoushoGpuLease` で ComfyUI を再起動します（キューが空のときだけ再起動します）。

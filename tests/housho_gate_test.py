@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """housho-gate on a scripted upstream (CPU only): sessions, fork rules, streaming relay, cancel, close, stats, warm,
-the live view (/ui, /v1/live).
+the live view (/ui, /v1/live), clients that stop reading.
 Usage: python3 tests/housho_gate_test.py"""
-import json, subprocess, sys, threading, time, urllib.request, urllib.error
+import json, socket, subprocess, sys, threading, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -10,6 +10,9 @@ UP, GW = 20568, 20569
 SEEN = []
 SLOW = threading.Event()
 COMPLETIONS = []
+SEND_TIMEOUT = 2
+BIG = 24 << 20              # more than the socket buffers take
+FLOOD_CUT = threading.Event()
 
 
 class Up(BaseHTTPRequestHandler):
@@ -45,8 +48,21 @@ class Up(BaseHTTPRequestHandler):
         t = {"prompt_n": 5, "cache_n": max(0, n - 5), "predicted_n": 3, "prompt_ms": 10, "draft_n": 4, "draft_n_accepted": 2}
         if "slow" in o["messages"][-1]["content"]:
             SLOW.set(); time.sleep(3); SLOW.clear()
+        last = o["messages"][-1]["content"]
+        if last == "big":
+            b = json.dumps({"choices": [{"message": {"role": "assistant", "content": "x" * BIG}}], "timings": t}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
         if o.get("stream"):
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            if last == "flood":
+                line = b'data: {"choices":[{"delta":{"content":"%s"}}]}\n\n' % (b"x" * 65000)
+                try:
+                    for _ in range(BIG // len(line)):
+                        self.wfile.write(line)
+                except OSError:
+                    FLOOD_CUT.set(); self.close_connection = True
+                    return
             if o.get("return_progress"):
                 self.wfile.write(b'data: {"choices":[{"delta":{"role":"assistant"}}],"prompt_progress":{"total":9,"cache":0,"processed":9}}\n\n')
             for piece in ("a", "b"):
@@ -61,7 +77,7 @@ class Up(BaseHTTPRequestHandler):
 srv = ThreadingHTTPServer(("127.0.0.1", UP), Up)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 gw = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "scripts/housho_gate.py"),
-                       "--port", str(GW), "--upstream", f"http://127.0.0.1:{UP}"])
+                       "--port", str(GW), "--upstream", f"http://127.0.0.1:{UP}", "--send-timeout", str(SEND_TIMEOUT)])
 fails = 0
 
 
@@ -81,6 +97,15 @@ def call(body, path="/v1/chat/completions", method="POST"):
             return r.status, raw
     except urllib.error.HTTPError as e:
         return e.code, e.read()
+
+
+def stalled(body):
+    """A client that reads the start of the reply and then nothing more, with the connection open."""
+    k = socket.create_connection(("127.0.0.1", GW), timeout=10)
+    b = json.dumps(body).encode()
+    k.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(b), b))
+    k.recv(1000)
+    return k
 
 
 try:
@@ -164,6 +189,32 @@ try:
     with urllib.request.urlopen(req, timeout=10) as r:
         page = r.read().decode()
     check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "fetch('v1/live'" in page and "llama.cpp" in page)
+    # clients that stop reading: the session is free again after --send-timeout
+    say = lambda x: [{"role": "user", "content": x}]
+    for name, body in (("stream", {"messages": say("flood"), "stream": True}), ("plain reply", {"messages": say("big")})):
+        k = stalled(dict(body, session_id="st"))
+        t0, res = time.time(), {}
+        ths = [threading.Thread(target=lambda n=n, b=b: res.update({n: call(b)[0]}), daemon=True) for n, b in (
+            ("next", {"messages": say("x"), "session_id": "st"}),
+            ("fork", {"messages": say("x"), "session_id": "fork of " + name, "fork_from": "st"}))]
+        for th in ths: th.start()
+        for th in ths: th.join(SEND_TIMEOUT * 4)
+        dt = time.time() - t0
+        check(f"stalled client, {name}: its session takes the next request and a fork", res == {"next": 200, "fork": 200}
+              and SEND_TIMEOUT * 0.8 < dt < SEND_TIMEOUT * 2) or print(res, dt)
+        if name == "stream":
+            check("stalled client: llama-server's connection is closed", FLOOD_CUT.wait(2))
+        k.close()
+    s, b = call(None, "/v1/live", "GET")
+    check("stalled clients leave no job in the live view", not any(c["job"] for c in json.loads(b)["contexts"]))
+    k = stalled({"messages": say("flood"), "stream": True, "session_id": "sl"})     # slow, but it reads
+    t0, got, end = time.time(), b"", False
+    while not end and (d := k.recv(1 << 20)):
+        got = (got + d)[-100:]; end = got.endswith(b"0\r\n\r\n"); time.sleep(0.15)
+    check("a slow reader gets the whole stream", end and b"[DONE]" in got and time.time() - t0 > SEND_TIMEOUT * 1.5) or print(got, time.time() - t0)
+    k.close()
+    s, b = call({"messages": say("slow"), "stream": True, "session_id": "sl"})       # nothing to send for 3 s
+    check("a silent llama-server is not a stalled client", s == 200 and b"[DONE]" in b)
     srv.shutdown(); srv.server_close()     # the lane is gone, the gate is still up
     s, b = call({"messages": [{"role": "user", "content": "x"}]})
     check("upstream down: 502 names the restart command", s == 502 and "housho_model.sh restart" in json.loads(b)["error"]) or print(s, b)

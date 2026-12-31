@@ -14,6 +14,8 @@ does with its context memory when started as scripts/serve_llamacpp_rtx4090.sh:
 
 The gateway keeps the session bookkeeping of housho-serve (one request at a time per session, 409 on a fork whose
 session exists, cancel, close), and adds the "housho" block to every reply, from llama-server's timings.
+A client that keeps its connection open but reads so little that nothing can be sent for --send-timeout seconds is
+disconnected, so that its session is free for the next request.
 
 Endpoints: POST /v1/chat/completions (+ session_id, fork_from), POST /v1/chat/cancel {"session_id"},
 DELETE /v1/chat/sessions/<id> and /v1/sessions/<id>, GET /v1/chat/sessions, GET /v1/stats, GET /v1/models, GET /health,
@@ -26,7 +28,7 @@ To load changed Python code, restart the whole service: scripts/housho_model.sh 
 
 Usage: housho_gate.py [--port 20561] [--upstream http://127.0.0.1:20563] [--state serve-data/gate_sessions.json]
 """
-import argparse, http.client, json, os, re, sys, threading, time, urllib.parse
+import argparse, http.client, io, json, os, re, select, socket, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python -I leaves the script's directory out
@@ -41,6 +43,8 @@ ap.add_argument("--extra-port", type=int, action="append", default=[],
 ap.add_argument("--upstream", default="http://127.0.0.1:20563")
 ap.add_argument("--state", default="", help="file the session table is kept in across restarts (with --cache-disk, "
                                              "llama-server keeps the contexts too)")
+ap.add_argument("--send-timeout", type=float, default=60,
+                help="disconnect a client when nothing can be sent to it for this many seconds; 0: never")
 args = ap.parse_args()
 UP = urllib.parse.urlsplit(args.upstream)
 LIVE = Live(UP)
@@ -129,8 +133,42 @@ def account(t, sess, kind):
             sess.prompt_tokens = t.get("prompt_n", 0) + t.get("cache_n", 0)
 
 
+class ClientWriter(io.BufferedIOBase):
+    """Unbuffered writes to a client (as socketserver's own wfile) that give up after --send-timeout seconds without
+    progress. The connection is then shut down, so that later writes fail at once instead of waiting again."""
+
+    def __init__(self, sock):
+        self.sock, self.poll = sock, select.poll()
+        self.poll.register(sock, select.POLLOUT)
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        with memoryview(b) as m:
+            n = 0
+            while n < m.nbytes:
+                if not self.poll.poll(args.send_timeout * 1000 if args.send_timeout > 0 else None):
+                    print(f"housho-gate: a client has stopped reading its reply: nothing sent for {args.send_timeout:g} s, "
+                          "disconnected", file=sys.stderr, flush=True)
+                    try:
+                        self.sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    raise TimeoutError("the client has stopped reading")
+                try:
+                    n += self.sock.send(m[n:], socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    pass
+            return n
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        self.wfile = ClientWriter(self.connection)
 
     def log_message(self, *a):
         pass

@@ -40,7 +40,7 @@ With a pending prompt in ComfyUI's queue, the lane stops llama-server at the fir
 | A single request, or the first one after a long pause | 3 s without a request | `LANE_YIELD_S` |
 | A continuing conversation (its last request came within 25 s after the one before it, also across a stop, or overlapped it) | 25 s without a request | `LANE_YIELD_ACTIVE_S` |
 | Any use of llama-server | 120 s after the lane saw the pending prompt: running requests finish, new ones wait for the next lease | `LANE_HOLD_MAX_S` |
-| A client that stops reading its reply | cancelled after 60 s in which nothing could be sent to it; socket buffers take a few MB first, so ordinary replies finish anyway | `--send-timeout` (no variable) |
+| A client that stops reading its reply | cancelled after 60 s in which nothing could be sent to it; socket buffers take a few MB first, so ordinary replies finish anyway. housho-gate has the same limit for its own clients, which also frees the session (housho-7og) | `--send-timeout` of `gpu_lane.py` and `housho_gate.py` (no variable) |
 
 So the longest wait for ComfyUI is about 120 s plus the requests that are running at that moment (a running request is
 never cut, however long it is; noticing the prompt and a profile switch can add a few seconds). Before, requests that

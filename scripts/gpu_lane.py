@@ -9,8 +9,18 @@ Sits where llama-server used to listen (housho_gate's --upstream) and starts the
   no request in flight and     -> stop llama-server, tell the node to release; the node waits for VRAM to return
     idle for --idle seconds,      to its baseline before the queue moves on
     or ComfyUI has a pending
-    prompt after a --yield gap
+    prompt (see below)
   lease revoked / ComfyUI gone -> stop llama-server at once (requests in flight fail)
+
+When ComfyUI has a pending prompt, llama-server stops after a gap of --yield seconds without a request, or of
+--yield-active seconds in a continuing conversation (its last request came within that time of the one before, even
+if the lane yielded in between, or while another ran): a restart costs more than such a gap. Once ComfyUI has waited --hold-max seconds the
+lane drains: running requests finish, new ones wait, llama-server stops, and the waiting ones take the next lease.
+GETs (monitors polling /slots) never count as activity. A waiting request whose client has gone is dropped.
+
+A lease prompt that start() gave up on (POST /prompt timed out, no GPU within --acquire-timeout, ...) may still be in
+ComfyUI's queue, or get there later: a background thread finds it by its lease_id, and deletes or releases it. The
+same goes for a lease whose release got no answer. On SIGTERM llama-server is stopped first, then every lease.
 
 Requests are relayed byte for byte (one request per connection, "Connection: close"), so streaming, and cancelling
 by closing the connection, behave as with llama-server itself. While the lane is down, GET /health answers ok and
@@ -29,11 +39,11 @@ CPU. The switch waits for the requests in flight, keeps the lease (no new turn i
 warm start. Vision then also serves text requests, until one does not fit; a start after a stop picks the profile
 of its first request. Both profiles load the same files, so they share the contexts in --cache-disk.
 
-Usage: gpu_lane.py --port 20563 --upstream-port 20564 [--comfy URL] [--idle 600] [--yield 3] [--log FILE] \
-         [--prefetch 4] [--vision-ctx 49152] \
+Usage: gpu_lane.py --port 20563 --upstream-port 20564 [--comfy URL] [--idle 600] [--yield 3] [--yield-active 25] \
+         [--hold-max 120] [--log FILE] [--prefetch 4] [--vision-ctx 49152] \
          -- llama-server ... --port 20564
 """
-import argparse, ctypes, json, os, select, signal, socket, socketserver, subprocess, sys, threading, time, urllib.request
+import argparse, ctypes, http.client, json, os, select, signal, socket, socketserver, subprocess, sys, threading, time, urllib.request
 import uuid
 
 ap = argparse.ArgumentParser()
@@ -44,8 +54,15 @@ ap.add_argument("--comfy", default=os.getenv("HOUSHO_COMFY", "http://172.29.176.
 ap.add_argument("--idle", type=float, default=600, help="stop llama-server after this many idle seconds")
 ap.add_argument("--yield", dest="yield_s", type=float, default=3,
                 help="when ComfyUI has a pending prompt, stop llama-server after this many idle seconds")
+ap.add_argument("--yield-active", type=float, default=25, help="the same, in a continuing conversation")
+ap.add_argument("--hold-max", type=float, default=120,
+                help="let no new request in once a ComfyUI prompt has been pending for this many seconds")
 ap.add_argument("--acquire-timeout", type=float, default=1800)
 ap.add_argument("--startup-timeout", type=float, default=300)
+ap.add_argument("--comfy-timeout", type=float, default=10, help="for one HTTP request to ComfyUI")
+ap.add_argument("--comfy-gone", type=float, default=30, help="ComfyUI is gone after this many seconds without an answer")
+ap.add_argument("--orphan-grace", type=float, default=60,
+                help="how long a lease prompt whose POST got no answer is looked for in ComfyUI's queue")
 ap.add_argument("--log", default="", help="llama-server output (appended)")
 ap.add_argument("--cache-file", default="", help="keep /props and /v1/models across restarts (answered while down)")
 ap.add_argument("--prefetch", type=int, default=4, help="threads reading the model files ahead of llama-server; 0: off")
@@ -65,7 +82,8 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), "gpu_lane:", *a, file=sys.stderr, flush=True)
 
 
-def comfy(method, path, body=None, timeout=10):
+def comfy(method, path, body=None, timeout=args.comfy_timeout):
+    """One request to ComfyUI: (status, JSON). OSError if there is no usable answer."""
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
     req = urllib.request.Request(COMFY + path, data=data, method=method, headers={"Content-Type": "application/json"})
     try:
@@ -76,6 +94,44 @@ def comfy(method, path, body=None, timeout=10):
             return e.code, json.loads(e.read() or b"null")
         except ValueError:
             return e.code, None
+        except http.client.HTTPException as e2:     # the except below does not cover this handler
+            raise OSError(f"bad answer from ComfyUI: {e2!r}") from e2
+    except (http.client.HTTPException, ValueError) as e:
+        raise OSError(f"bad answer from ComfyUI: {e!r}") from e
+
+
+def refused(e):
+    """Is nothing listening there? Then nothing of ours is in its queue either."""
+    return isinstance(getattr(e, "reason", e), ConnectionRefusedError)
+
+
+def comfy_queue(timeout=5):
+    """ComfyUI's (running, pending) items, each [number, prompt_id, prompt, ...]."""
+    st, q = comfy("GET", "/queue", timeout=timeout)
+    if st != 200 or not isinstance(q, dict):
+        raise OSError(f"GET /queue: {st}")
+    return q.get("queue_running") or [], q.get("queue_pending") or []
+
+
+def lease_of(item):
+    """The lease_id of a queue item, None if it is not a housho lease."""
+    try:
+        return next((str(n["inputs"]["lease_id"]) for n in item[2].values() if n.get("class_type") == "HoushoGpuLease"), None)
+    except (IndexError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def clear_lease(lease, timeout=5):
+    """One try at getting a lease prompt out of ComfyUI's queue. Returns what happened, None if it is not there.
+    Never /interrupt: it would hit whatever runs by the time it arrives."""
+    running, pending = comfy_queue(timeout)
+    if ids := [i[1] for i in pending if lease_of(i) == lease]:
+        comfy("POST", "/queue", {"delete": ids}, timeout)
+        return "deleted"            # unless it started running in between: look again
+    if any(lease_of(i) == lease for i in running):
+        # 404 until the node itself starts
+        return "released" if comfy("POST", f"/housho_lease/{lease}/release", timeout=timeout)[0] == 200 else "running"
+    return None
 
 
 class Prefetch:
@@ -177,6 +233,7 @@ if args.vision_ctx and "--mmproj" in CMD and "--no-mmproj-offload" in CMD and "-
     CMDS["vision"] = vision_command(CMD)
 
 IMAGE_TOKENS = 1200       # one picture: at most 1024 tokens (llama-server's cap) plus its separators
+HELPERS = ("/apply-template", "/tokenize", "/detokenize")     # POSTs that are not a turn of a conversation
 REPLY_TOKENS = 4096       # room for the reply when the request sets no max_tokens
 REPLY_TOKENS_MAX = 8192   # clients set huge max_tokens values that are never used
 
@@ -186,6 +243,7 @@ class Need:
 
     def __init__(self, image=False, tokens=0, peek=False):
         self.image, self.tokens, self.peek = image, tokens, peek
+        self.turn = True            # not one of HELPERS
         self.done = False           # already left the lane
 
     @classmethod
@@ -221,21 +279,41 @@ class Need:
         return need
 
 
+def gone(sock):
+    """Has the client closed its connection? (Also if only its sending half, as in splice.)"""
+    try:
+        return not sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+
+
 class Lane:
     def __init__(self):
         self.cv = threading.Condition()
-        self.state = "down"          # down | acquiring | up | stopping
+        self.state = "down"          # down | acquiring | up | switching | stopping
+        self.exiting = False         # SIGTERM: no request may enter, nothing may be started
         self.error = None
         self.proc = None
         self.lease = None
-        self.prompt_id = None
-        self.in_flight = 0           # requests waiting or running
+        self.orphans = set()         # leases we are done with that may still be in ComfyUI's queue
+        self.unanswered = set()      # leases whose POST /prompt has no answer: they may still reach the queue
+        self.in_flight = 0           # requests waiting or running, without GETs
+        self.turns = 0               # those that are turns of a conversation (not HELPERS)
+        self.peeks = 0               # GETs running
         self.active = 0              # requests running on llama-server
         self.active_tokens = 0       # their estimated context
         self.profile = "text"        # of the running (or starting) llama-server
         self.switch_for = None       # the request a profile switch is made for; no other request may enter before it
         self.baseline = 0.0
         self.last_active = time.time()
+        self.last_end = None         # when the last turn finished; survives a stop, as does continuing
+        self.continuing = False      # the last turn to arrive came during, or soon after, another one
+        self.pending_since = None    # when a pending ComfyUI prompt was first seen in this lease
+        self.holding = False         # logged that a conversation is held
+        self.draining = False        # ComfyUI waited too long: no request may enter
+        self.served = False          # a request has entered in this lease
         self.cached = {}             # GET path -> (status, content-type, body) from when llama-server was up
         try:
             with open(args.cache_file) as f:
@@ -257,15 +335,37 @@ class Lane:
             return "text"
         return "vision" if need.image else None
 
-    def enter(self, need):
-        """Count a request in and return once llama-server is up in a profile for it (LaneError if it cannot be)."""
+    def enter(self, need, sock, leaving=None):
+        """Count a request in and return once llama-server is up in a profile for it (LaneError if it cannot be, or if
+        the client at sock has gone). leaving: its first try, which is counted out of llama-server but stays in flight."""
         with self.cv:
-            self.in_flight += 1
+            if need.peek:
+                if self.state != "up":
+                    raise LaneError("idle")
+                self.peeks += 1
+                return
+            if leaving:
+                leaving.done = True
+                self.active -= 1
+                self.active_tokens -= leaving.tokens
+                self.cv.notify_all()
+            else:
+                if need.turn:
+                    self.continuing = self.turns > 0 or (self.last_end is not None
+                                                         and time.time() - self.last_end <= args.yield_active)
+                    self.turns += 1
+                self.in_flight += 1
+            error = None
             while True:
+                if self.exiting:
+                    error = "exiting"
+                elif gone(sock):
+                    error = "the client has gone"
+                if error:
+                    self.out(need)
+                    raise LaneError(error)
                 want = self.target(need)
-                if self.state == "up":
-                    if need.peek:
-                        break
+                if self.state == "up" and not self.overdue():
                     mine = self.switch_for in (None, need)
                     if mine and want in (None, self.profile):
                         if self.profile == "text" or not self.active or self.active_tokens + need.tokens <= args.vision_ctx:
@@ -281,21 +381,32 @@ class Lane:
                 elif self.state == "down":
                     self.state, self.error, self.profile = "acquiring", None, want or "text"
                     self.wake.set()
-                self.cv.wait()
-                if self.state == "down" and self.error:
-                    self.in_flight -= 1
-                    self.last_active = time.time()
-                    raise LaneError(self.error)
+                self.cv.wait(2)             # now and then: gone()
+                if self.state == "down":
+                    error = self.error
+            self.served = True
             self.active += 1
             self.active_tokens += need.tokens
 
+    def out(self, need):
+        """Count a request out. Call with self.cv held."""
+        self.in_flight -= 1
+        self.turns -= need.turn
+        if self.switch_for is need:
+            self.switch_for = None
+        self.cv.notify_all()
+
     def leave(self, need):
         with self.cv:
-            self.in_flight -= 1
+            if need.peek:
+                self.peeks -= 1
+                return
             self.active -= 1
             self.active_tokens -= need.tokens
             self.last_active = time.time()
-            self.cv.notify_all()
+            if need.turn:
+                self.last_end = self.last_active
+            self.out(need)
 
     # ---- lifecycle ----
     def starter(self):
@@ -305,32 +416,54 @@ class Lane:
             self.switch() if self.state == "switching" else self.start()
 
     def start(self):
-        lease, pid = "housho-" + uuid.uuid4().hex[:12], None
+        lease, pid = "housho-" + uuid.uuid4().hex[:12], str(uuid.uuid4())
+        sent = answered = False      # the prompt may be in ComfyUI's queue; it certainly got there
+        with self.cv:
+            if self.exiting:
+                return
+            self.lease = lease       # before the POST, for bye()
+            self.unanswered.add(lease)
         try:
             t0 = time.time()
             self.prefetch.start()
-            st, r = comfy("POST", "/prompt", {"prompt": {"1": {"class_type": "HoushoGpuLease",
-                                                               "inputs": {"lease_id": lease}}},
-                                               "client_id": "housho-gpu-lane"})
+            sent = True
+            try:
+                st, r = comfy("POST", "/prompt", {"prompt": {"1": {"class_type": "HoushoGpuLease",
+                                                                   "inputs": {"lease_id": lease}}},
+                                                  "prompt_id": pid, "client_id": "housho-gpu-lane"})
+            except OSError as e:
+                sent = not refused(e)
+                if not sent:
+                    self.unanswered.discard(lease)
+                raise
+            self.unanswered.discard(lease)
             if st != 200 or not r or "prompt_id" not in r:
+                sent = st == 200
                 raise LaneError(f"ComfyUI refused the lease prompt ({st}): {json.dumps(r)[:300]}")
-            pid = r["prompt_id"]
-            with self.cv:
-                self.lease, self.prompt_id = lease, pid
+            pid, answered = r["prompt_id"], True    # an older ComfyUI ignores our id
             log("lease", lease, "queued as", pid)
+            heard, missing = time.time(), 0
             while True:
-                st, r = comfy("GET", f"/housho_lease/{lease}")
+                try:
+                    st, r = comfy("GET", f"/housho_lease/{lease}")
+                    h = comfy("GET", f"/history/{pid}")[1] or {} if st == 404 else {}
+                    if st == 404 and not h:     # not started: still in the queue? (it may start between the two calls)
+                        missing = 0 if any(lease_of(i) == lease for q in comfy_queue() for i in q) else missing + 1
+                    heard = time.time()
+                except OSError:             # keep the place in the queue
+                    if time.time() - heard > args.comfy_gone:
+                        raise
+                    st, r, h = 0, None, {}
                 if st == 200 and r["state"] == "granted":
                     break
                 if st == 200 and r["state"] in ("failed", "releasing", "done"):
                     raise LaneError(f"lease {r['state']}: {r.get('reason')}")
-                if st == 404:
-                    h = comfy("GET", f"/history/{pid}")[1] or {}
-                    s = (h.get(pid) or {}).get("status") or {}
-                    if s.get("status_str") == "error":
-                        raise LaneError(f"lease prompt failed: {json.dumps(s.get('messages'))[:300]}")
+                s = (h.get(pid) or {}).get("status") or {}
+                if s.get("status_str") == "error":
+                    raise LaneError(f"lease prompt failed: {json.dumps(s.get('messages'))[:300]}")
+                if st == 404 and missing >= 2:
+                    raise LaneError("the lease prompt is gone from ComfyUI's queue (ComfyUI restarted, or the queue was cleared)")
                 if time.time() - t0 > args.acquire_timeout:
-                    comfy("POST", "/queue", {"delete": [pid]})
                     raise LaneError(f"no GPU from ComfyUI's queue within {args.acquire_timeout:.0f} s")
                 time.sleep(0.5)
             log(f"granted after {time.time() - t0:.1f} s, baseline {r.get('baseline'):.0f} MiB; starting llama-server ({self.profile})")
@@ -347,21 +480,62 @@ class Lane:
             log("start failed:", e)
             self.prefetch.stop()
             self.kill()
-            if pid:
-                self.release(lease)
-            with self.cv:
-                self.state, self.error, self.lease, self.switch_for = "down", str(e), None, None
-                self.cv.notify_all()
+            if sent:
+                self.orphan(lease, answered)
+            self.down(str(e))
+
+    def down(self, error=None):
+        with self.cv:
+            self.state, self.error, self.lease, self.switch_for = "down", error, None, None
+            self.pending_since, self.holding, self.draining, self.served = None, False, False, False
+            self.cv.notify_all()
+
+    def orphan(self, lease, answered):
+        with self.cv:
+            self.orphans.add(lease)
+        threading.Thread(target=self.reap, args=(lease, answered), daemon=True).start()
+
+    def reap(self, lease, answered):
+        """Get a lease prompt we are done with out of ComfyUI's queue. Without an answer to its POST it may turn
+        up late. No heartbeats: if all this fails, the node gives up by itself."""
+        t0, first, did, end = time.time(), None, None, "gave up after 1 h"
+        log("orphan", lease, "may be in ComfyUI's queue")
+        while time.time() - t0 < 3600:
+            try:
+                now = clear_lease(lease)
+                first = first or time.time()
+                if now and now != did:
+                    log("orphan", lease, {"deleted": "found pending, deleted", "released": "found running, released",
+                                          "running": "found running, not ready for a release yet"}[now])
+                did = now or did
+                if not now and (did or answered):
+                    end = "is gone from the queue"
+                    break
+                if not now and time.time() - first >= args.orphan_grace:
+                    end = f"gave up: not in the queue for {args.orphan_grace:.0f} s"
+                    break
+            except OSError:
+                pass
+            except Exception as e:  # noqa: BLE001 - this thread must go on
+                log("orphan", lease, "check failed:", repr(e))
+            time.sleep(1)
+        log("orphan", lease, end)
+        with self.cv:
+            self.orphans.discard(lease)
+            self.unanswered.discard(lease)
 
     def launch(self, lease):
         """Start llama-server in self.profile and wait until it is ready."""
         out = open(args.log, "ab") if args.log else subprocess.DEVNULL
-        self.proc = subprocess.Popen(CMDS[self.profile], stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                     preexec_fn=lambda: __import__("ctypes").CDLL("libc.so.6").prctl(1, signal.SIGKILL))
+        with self.cv:           # so that bye() either prevents this process or knows it
+            if self.exiting:
+                raise LaneError("exiting")
+            p = self.proc = subprocess.Popen(CMDS[self.profile], stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                                             preexec_fn=lambda: __import__("ctypes").CDLL("libc.so.6").prctl(1, signal.SIGKILL))
         t1 = time.time()
         while True:
-            if self.proc.poll() is not None:
-                raise LaneError(f"llama-server exited ({self.proc.returncode}) while loading; see {args.log}")
+            if p.poll() is not None:
+                raise LaneError(f"llama-server exited ({p.returncode}) while loading; see {args.log}")
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{args.upstream_port}/health", timeout=2) as h:
                     if h.status == 200:
@@ -370,8 +544,14 @@ class Lane:
                 pass
             if time.time() - t1 > args.startup_timeout:
                 raise LaneError("llama-server did not become ready")
-            comfy("POST", f"/housho_lease/{lease}/beat")
+            self.beat(lease)
             time.sleep(0.5)
+
+    def beat(self, lease):
+        try:
+            comfy("POST", f"/housho_lease/{lease}/beat", timeout=5)
+        except OSError:
+            pass            # not worth a failed load; watch() sees whether the lease is lost
 
     def switch(self):
         """Replace llama-server by one in the other profile, under the same lease."""
@@ -380,7 +560,7 @@ class Lane:
         try:
             self.kill()
             self.prefetch.start()
-            comfy("POST", f"/housho_lease/{lease}/beat")
+            self.beat(lease)
             self.launch(lease)
             self.ups += 1
             log(f"llama-server ready in {self.profile} after {time.time() - t0:.1f} s")
@@ -392,22 +572,26 @@ class Lane:
             self.prefetch.stop()
             self.kill()
             self.release(lease)
-            with self.cv:
-                self.state, self.error, self.lease, self.switch_for = "down", str(e), None, None
-                self.cv.notify_all()
+            self.down(str(e))
 
     def kill(self):
-        p, self.proc = self.proc, None
+        """Returns once llama-server is dead. Two threads may do this at once (bye)."""
+        p = self.proc
         if not p:
             return
         try:
-            os.killpg(p.pid, signal.SIGTERM)
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGTERM)
             p.wait(30)
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             p.wait()
         except ProcessLookupError:
             p.wait()
+        self.proc = None
 
     def release(self, lease):
         if lease:
@@ -415,62 +599,142 @@ class Lane:
                 st, r = comfy("POST", f"/housho_lease/{lease}/release")
                 log("lease", lease, "released:", st, r and r.get("state"))
             except OSError as e:
-                log("release failed (the node falls back to its heartbeat timeout):", e)
+                log("release failed, trying again in the background:", e)
+                self.orphan(lease, True)
 
-    def stop(self, why):
+    def overdue(self):
+        """Is the lane draining, or must it start to? Call with self.cv held. Asked at every entry too: requests that
+        switch the profile back and forth leave watch() few chances to see the lane up."""
+        waited = time.time() - (self.pending_since or time.time())
+        if waited >= args.hold_max and self.pending_since and self.served and not self.draining:   # served: every lease gets something done
+            self.draining = True
+            log(f"draining: ComfyUI has waited {waited:.0f} s, {self.active} requests still running")
+        return self.draining
+
+    def due(self):
+        """The reason to stop llama-server now, or None. Call with self.cv held."""
+        now = time.time()
+        idle = now - self.last_active
+        if not self.in_flight and idle >= args.idle:
+            return f"idle {idle:.0f} s"
+        if self.pending_since is None:
+            return None
+        waited = now - self.pending_since
+        if self.overdue():
+            if self.active:
+                return None
+        elif self.in_flight or idle < args.yield_s:
+            return None
+        elif self.continuing and idle < args.yield_active:
+            if not self.holding:
+                self.holding = True
+                log(f"ComfyUI has a pending prompt; holding for the conversation (gap {args.yield_active:.0f} s, "
+                    f"at most {args.hold_max:.0f} s)")
+            return None
+        return f"ComfyUI has a pending prompt (idle {idle:.0f} s, ComfyUI waited {waited:.0f} s)"
+
+    def stop(self, why=None):
+        """Stop llama-server: at once for the reason given, else only if due() says so in the same critical section, so
+        that no request can enter between the decision and the stop."""
         with self.cv:
             if self.state != "up":
+                return
+            why = why or self.due()
+            if not why:
                 return
             self.state, self.switch_for = "stopping", None
             lease = self.lease
         log("stopping llama-server:", why)
-        self.kill()
-        self.release(lease)
+        try:
+            self.kill()
+            self.release(lease)
+        finally:
+            self.down()
+
+    def exit(self):
+        """Stop llama-server, then get every lease out of ComfyUI's queue, whatever the state. Takes about 10 s more at
+        most; what is left then, the node gives up by itself."""
         with self.cv:
-            self.state, self.lease = "down", None
+            self.exiting = True
+            lease = self.lease
             self.cv.notify_all()
+        self.kill()
+        end = time.time() + 10
+        with self.cv:
+            todo = {x: [0, False] for x in self.orphans | ({lease} if lease else set())}    # tries without a find, found
+        while todo and time.time() < end:
+            for x, t in list(todo.items()):
+                wait = max(0.5, min(4, end - time.time()))
+                try:
+                    if comfy("POST", f"/housho_lease/{x}/release", timeout=wait)[0] == 200:
+                        del todo[x]
+                    elif clear_lease(x, wait):      # it may start while it is deleted, so look again
+                        t[1] = True
+                    else:
+                        t[0] += 1                   # its POST may be on the way
+                        if t[1] or t[0] >= 3 and x not in self.unanswered:
+                            del todo[x]
+                except Exception as e:  # noqa: BLE001 - the others still need their turn
+                    log("exit: lease", x, repr(e))
+                    if refused(e):
+                        del todo[x]
+                if time.time() >= end:
+                    break
+            if todo:
+                time.sleep(0.3)
+        log("exit", f"with leases left: {list(todo)}" if todo else "clean")
+
+    def look(self, lease):
+        """Note whether ComfyUI has a pending prompt. A failed poll changes nothing."""
+        try:
+            pending = comfy_queue()[1]
+        except OSError:
+            return
+        with self.cv:
+            if self.lease != lease:
+                return
+            if any(lease_of(i) not in self.orphans for i in pending):
+                self.pending_since = self.pending_since or time.time()
+            else:
+                if self.draining:
+                    log("the pending prompt is gone: no longer draining")
+                self.pending_since, self.holding, self.draining = None, False, False
+                self.cv.notify_all()
 
     def watch(self):
-        last_beat = last_q = 0.0
-        pending, unreachable_since = False, None
+        self.last_beat = self.last_q = 0.0
+        self.silent_since = None
         while True:
             time.sleep(0.5)
-            with self.cv:
-                state, lease, busy, idle = self.state, self.lease, self.in_flight, time.time() - self.last_active
-            if state != "up":
-                pending, unreachable_since = False, None
-                continue
-            now = time.time()
-            if self.proc and self.proc.poll() is not None:
-                self.stop(f"llama-server exited ({self.proc.returncode})")
-                continue
-            if now - last_beat >= 5:
-                last_beat = now
-                try:
-                    st, r = comfy("POST", f"/housho_lease/{lease}/beat", timeout=5)
-                    unreachable_since = None
-                    if st == 404 or (r and r.get("state") != "granted"):
-                        self.stop(f"lease no longer granted ({st} {r and r.get('state')})")
-                        continue
-                except OSError:
-                    unreachable_since = unreachable_since or now
-                    if now - unreachable_since > 30:
-                        self.stop("ComfyUI unreachable for 30 s")
-                        continue
-            if busy:
-                continue
-            if idle >= args.idle:
-                self.stop(f"idle {idle:.0f} s")
-                continue
-            if idle >= args.yield_s:
-                if now - last_q >= 2:
-                    last_q = now
-                    try:
-                        pending = bool(comfy("GET", "/queue", timeout=5)[1].get("queue_pending"))
-                    except (OSError, AttributeError):
-                        pending = False
-                if pending:
-                    self.stop("ComfyUI has a pending prompt")
+            try:
+                self.check()
+            except Exception as e:  # noqa: BLE001 - without this thread the GPU would be held forever
+                log("watch failed:", repr(e))
+
+    def check(self):
+        with self.cv:
+            state, lease, proc = self.state, self.lease, self.proc
+        now = time.time()
+        if state != "up":
+            self.silent_since = None
+        elif proc and proc.poll() is not None:
+            return self.stop(f"llama-server exited ({proc.returncode})")
+        elif now - self.last_beat >= 5:
+            self.last_beat = now
+            try:
+                st, r = comfy("POST", f"/housho_lease/{lease}/beat", timeout=5)
+                self.silent_since = None
+                if st == 404 or (st == 200 and r and r.get("state") != "granted"):
+                    return self.stop(f"lease no longer granted ({st} {r and r.get('state')})")
+            except OSError:
+                self.silent_since = self.silent_since or now
+                if now - self.silent_since > args.comfy_gone:
+                    return self.stop(f"ComfyUI unreachable for {args.comfy_gone:.0f} s")
+        # also while requests run or the profile is switched: --hold-max counts from the first sight
+        if state in ("up", "switching") and now - self.last_q >= 2:
+            self.last_q = now
+            self.look(lease)
+        self.stop()
 
 
 LANE = Lane()
@@ -534,8 +798,9 @@ class Handler(socketserver.BaseRequestHandler):
         p = path.split("?", 1)[0]
         if p == "/lane":
             with LANE.cv:
-                return respond(c, 200, {"state": LANE.state, "profile": LANE.profile, "in_flight": LANE.in_flight,
-                                        "lease": LANE.lease,
+                return respond(c, 200, {"state": LANE.state, "profile": LANE.profile, "in_flight": LANE.in_flight + LANE.peeks,
+                                        "lease": LANE.lease, "continuing": LANE.continuing, "draining": LANE.draining,
+                                        "comfy_wait_s": LANE.pending_since and round(time.time() - LANE.pending_since, 1),
                                         "idle_s": round(time.time() - LANE.last_active, 1), "starts": LANE.ups,
                                         "error": LANE.error})
         if method == "GET" and LANE.state != "up":
@@ -552,20 +817,21 @@ class Handler(socketserver.BaseRequestHandler):
             st, ct, b = LANE.cached[p]
             return respond(c, st, b, ct)
         need = Need(peek=True) if method == "GET" else Need.of(rest)
+        need.turn = p not in HELPERS
         if need.image:
             log(f"picture request, about {need.tokens} tokens: {LANE.target(need)}")
         self.relay(c, method, path, hdrs, rest, need)
 
     def relay(self, c, method, path, hdrs, rest, need, leaving=None):
         """Run one request on llama-server. leaving: the first try, which still counts as running."""
-        if leaving:
-            LANE.leave(leaving)
-            leaving.done = True
         p = path.split("?", 1)[0]
         try:
-            LANE.enter(need)
+            LANE.enter(need, c, leaving)
         except LaneError as e:
-            return respond(c, 503, {"error": {"message": f"GPU lane: {e}", "type": "server_error"}})
+            try:
+                return respond(c, 503, {"error": {"message": f"GPU lane: {e}", "type": "server_error"}})
+            except OSError:
+                return
         try:
             u = socket.create_connection(("127.0.0.1", args.upstream_port), timeout=10)
             u.settimeout(None)
@@ -600,6 +866,7 @@ class Handler(socketserver.BaseRequestHandler):
                         if b"exceed_context_size" in first:   # the estimate was too low: again, with the full context
                             u.close()
                             retry = Need(need.image, args.vision_ctx + 1)
+                            retry.turn = need.turn
                             log(f"estimated {need.tokens} tokens, but over the vision context: again in text")
                             return self.relay(c, method, path, hdrs, rest, retry, need)
                     c.sendall(first)
@@ -624,14 +891,7 @@ def main():
     srv = Server((args.host, args.port), Handler)
 
     def bye(*_):
-        if LANE.state in ("acquiring", "switching") and LANE.prompt_id:   # don't leave a lease for a lane that is gone
-            try:
-                comfy("POST", "/queue", {"delete": [LANE.prompt_id]}, timeout=3)
-                comfy("POST", f"/housho_lease/{LANE.lease}/release", timeout=3)
-            except OSError:
-                pass
-        LANE.kill()
-        LANE.stop("lane exiting")
+        LANE.exit()
         os._exit(0)
 
     signal.signal(signal.SIGTERM, bye)

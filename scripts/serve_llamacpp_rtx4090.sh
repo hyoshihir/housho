@@ -5,7 +5,8 @@
 #     16 GiB RAM prompt cache, disk prompt cache in $DATA_DIR/kvcache/<model> (contexts survive a restart)
 #   housho-gate on $1 (default 20561): session_id / fork_from / cancel / stats
 # Usage: scripts/serve_llamacpp_rtx4090.sh [port]    (switch models with scripts/housho_model.sh)    env: WEB_PORT (also serve there, e.g. 20560), LLAMA_BIN, MODEL, KV_DIR, DRAFT, SLOTS, CTX, NMAX, CACHE_RAM, DATA_DIR,
-#   LANE (1: share the GPU via ComfyUI's queue, default; 0: own it), LANE_IDLE_S (600), LANE_YIELD_S (3), LANE_PREFETCH (4 threads, 0: off), LANE_VISION_CTX (49152: pictures on the GPU with this context, 0: always on the CPU), HOUSHO_COMFY
+#   LANE (1: share the GPU via ComfyUI's queue, default; 0: own it), LANE_IDLE_S (600), LANE_YIELD_S (3),
+#   LANE_YIELD_ACTIVE_S (25: the same gap in a continuing conversation), LANE_HOLD_MAX_S (120: longest wait of a ComfyUI prompt before new requests must wait for it), LANE_PREFETCH (4 threads, 0: off), LANE_VISION_CTX (49152: pictures on the GPU with this context, 0: always on the CPU), HOUSHO_COMFY
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT=${1:-20561}; UPSTREAM_PORT=${UPSTREAM_PORT:-20563}
@@ -42,9 +43,11 @@ llama=("$LLAMA_BIN/llama-server" -m "$MODEL" -ngl 99 -fa on --jinja
 if [ "${LANE:-1}" = 1 ]; then
   # Share the GPU through ComfyUI's queue (scripts/gpu_lane.py + comfy/housho_gpu_lease): llama-server runs on
   # UPSTREAM_PORT+1 only while a HoushoGpuLease job holds the queue, and stops when idle (LANE_IDLE_S) or when
-  # ComfyUI has a pending prompt (after a LANE_YIELD_S gap). LANE=0: llama-server owns the GPU (benchmarks).
+  # ComfyUI has a pending prompt (after a LANE_YIELD_S gap, LANE_YIELD_ACTIVE_S in a conversation, or
+  # once it has waited LANE_HOLD_MAX_S). LANE=0: llama-server owns the GPU (benchmarks).
   python3 -I scripts/gpu_lane.py --port "$UPSTREAM_PORT" --upstream-port "$((UPSTREAM_PORT + 1))" \
-    --idle "${LANE_IDLE_S:-600}" --yield "${LANE_YIELD_S:-3}" --prefetch "${LANE_PREFETCH:-4}" --vision-ctx "${LANE_VISION_CTX:-49152}" --log "$DATA_DIR/llama-server.log" \
+    --idle "${LANE_IDLE_S:-600}" --yield "${LANE_YIELD_S:-3}" --yield-active "${LANE_YIELD_ACTIVE_S:-25}" --hold-max "${LANE_HOLD_MAX_S:-120}" \
+    --prefetch "${LANE_PREFETCH:-4}" --vision-ctx "${LANE_VISION_CTX:-49152}" --log "$DATA_DIR/llama-server.log" \
     --cache-file "$DATA_DIR/lane_cache-$STEM.json" \
     -- "${llama[@]}" --port "$((UPSTREAM_PORT + 1))" >> "$DATA_DIR/gpu_lane.log" 2>&1 &
 else

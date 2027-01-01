@@ -318,6 +318,28 @@ def test_meter_states():
     assert "input 28.0k tok (1.0k cached)" in m.summary() and "generated 53 tok" in m.summary()
 
 
+def test_meter_pictures_on_cpu():
+    s = _fed({"contexts": [{"owner": {"name": "sid1"}, "job": True, "admitted": True, "decoding": False, "pending": 12000,
+                            "evaluated": 48000, "generated": 0, "pictures_on_cpu": True}]}).lines()
+    assert "Reading pictures on the CPU" in s and "48.0k/60.0k tok (80%)" in s
+
+
+def test_system_prompt_keeps_the_date_of_the_conversation():
+    import datetime
+    class A: cwd = "/w"; no_escalate = False; max_tokens = 10; reasoning = "low"
+    meta = {"created": datetime.datetime(2026, 12, 31, 22, 0).timestamp()}
+    A.date = H.conversation_date(meta)
+    body = H.build_body(A, "s", [], {})
+    assert "Date: 2026-12-31." in body["messages"][0]["content"] and body["chat_template_kwargs"] == {"current_date": "2026-12-31"}
+    assert H.date_note(meta, "2026-12-31") == ""
+    assert "2027-01-01" in H.date_note(meta, "2027-01-01")       # the model is told once per day, at the end of the conversation
+    assert H.date_note(meta, "2027-01-01") == "" and "2027-01-02" in H.date_note(meta, "2027-01-02")
+    A.date = None                                                # a sub-agent
+    assert f"Date: {datetime.date.today().isoformat()}." in H.build_body(A, "s", [], {})["messages"][0]["content"]
+    old = {}                                                     # a session without "created" gets one, to keep from now on
+    assert H.conversation_date(old) == datetime.date.today().isoformat() and "created" in old
+
+
 def _fed(live):
     m = H.Meter("x", "sid1", draw=False); m.feed(live); return m
 

@@ -9,12 +9,15 @@ housho-serve's scheduler knows every context; here the picture is put together f
 A request is matched to a slot by order: llama-server numbers tasks in arrival order, so the n-th oldest request in
 flight is on the busy slot with the n-th smallest task id (requests sent to llama-server directly can shift this).
 Requests beyond the busy slots wait for one (shown as waiting cells after the slots).
+A streamed request with pictures whose prompt makes no progress is marked "pictures_on_cpu".
 """
 import http.client, json, os, re, shutil, subprocess, threading, time
 
 N_BUCKETS = 16
 EDGES = [0.01 * 30000 ** (i / (N_BUCKETS - 2)) for i in range(N_BUCKETS - 1)]   # as housho-serve's WaitHist
 TAIL_CHARS = 400
+PICTURE_S = 3               # no prompt progress for this long: a picture on the CPU (~60 s; a prompt batch or one on the GPU ~0.6 s)
+IMAGE_TOKENS = 1000         # about what one picture takes
 
 
 def ui_page():
@@ -41,17 +44,39 @@ def chat_page():
         return "<!doctype html><meta charset=utf-8><title>housho chat</title><p>scripts/housho_gate_chat.html not found</p>"
 
 
+def prompt_size(messages):
+    """-> (estimated tokens, pictures) of a request's messages; the pictures' base64 data is not counted as text."""
+    pics = 0
+
+    def strip(x):
+        nonlocal pics
+        if isinstance(x, dict):
+            if x.get("type") in ("image_url", "input_image", "image"):
+                pics += 1
+                return None
+            return {k: strip(v) for k, v in x.items()}
+        return [strip(v) for v in x] if isinstance(x, list) else x
+    text = json.dumps(strip(messages), ensure_ascii=False)
+    return len(text) // 3 + pics * IMAGE_TOKENS, pics
+
+
 class Job:
     """One request to llama-server that the gateway sent (a chat request, a warm-up, an agent's model call)."""
 
-    def __init__(self, owner, est_prompt):
-        self.owner, self.est = owner, est_prompt
+    def __init__(self, owner, est_prompt, pictures=0):
+        self.owner, self.est, self.pictures = owner, est_prompt, pictures
+        self.t_moved = None                     # when its slot was first seen busy, then its last prompt progress
         self.t0, self.t_first = time.time(), None
         self.total = self.processed = None      # prompt progress (streamed requests)
         self.generated, self.tail = 0, ""
 
     def progress(self, p):
-        self.total, self.processed = p.get("total"), p.get("processed")
+        self.total, self.processed, self.t_moved = p.get("total"), p.get("processed"), time.time()
+
+    def on_cpu(self, now):
+        """Its slot is busy: is llama-server encoding one of its pictures on the CPU?"""
+        self.t_moved = self.t_moved or now
+        return bool(self.pictures and not self.t_first and now - self.t_moved > PICTURE_S)
 
     def text(self, s):
         if s:
@@ -72,8 +97,8 @@ class Live:
     # ---- requests ----
     def begin(self, owner, body=None):
         """owner: {"kind": "chat", "name": <session id>} or {"kind": "agent", "name", "agent", "task"}."""
-        est = len(json.dumps(body.get("messages", []), ensure_ascii=False)) // 3 if isinstance(body, dict) else 0
-        j = Job(owner, est)
+        est, pics = prompt_size(body.get("messages", [])) if isinstance(body, dict) else (0, 0)
+        j = Job(owner, est, pics if pics and body.get("stream") else 0)     # without a stream there is no progress to see
         with self.mu:
             self.jobs.append(j)
         return j
@@ -200,6 +225,7 @@ class Live:
                              "decoding": not prefill, "paused": False, "mem_wait": False, "mem_deferred": False,
                              "prefix_wait": False, "parked": False, "tier": 0,
                              "job_age_s": round(now - j.t0, 2) if j else 0.0, "idle_s": 0.0,
+                             **({"pictures_on_cpu": True} if prefill and j and j.on_cpu(now) else {}),
                              **({"owner": j.owner} if j and j.owner else {}),
                              **({"tail": j.tail[-TAIL_CHARS:]} if j and j.tail else {})})
             elif held:

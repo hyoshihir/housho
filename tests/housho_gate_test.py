@@ -9,6 +9,7 @@ from pathlib import Path
 UP, GW = 20568, 20569
 SEEN = []
 SLOW = threading.Event()
+DECODED = [2]
 COMPLETIONS = []
 SEND_TIMEOUT = 2
 BIG = 24 << 20              # more than the socket buffers take
@@ -25,7 +26,7 @@ class Up(BaseHTTPRequestHandler):
             b = b"llamacpp:prompt_tokens_total 100\nllamacpp:tokens_predicted_total 40\nllamacpp:n_decode_total 7\n"
         elif SLOW.is_set():
             b = json.dumps([{"id": 0, "is_processing": True, "id_task": 3, "n_ctx": 65536, "n_prompt_tokens": 50,
-                             "next_token": [{"n_decoded": 2, "n_remain": 10}]}, {"id": 1, "is_processing": False, "n_ctx": 65536}]).encode()
+                             "next_token": [{"n_decoded": DECODED[0], "n_remain": 10}]}, {"id": 1, "is_processing": False, "n_ctx": 65536}]).encode()
         else:
             b = b'[{"id":0,"is_processing":false,"n_ctx":65536,"n_prompt_tokens":52},{"id":1,"is_processing":false,"n_ctx":65536}]'
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -45,7 +46,15 @@ class Up(BaseHTTPRequestHandler):
             return
         SEEN.append(o)
         n = sum(len(m["content"]) for m in o["messages"])
+        pic = isinstance(o["messages"][-1]["content"], list)
         t = {"prompt_n": 5, "cache_n": max(0, n - 5), "predicted_n": 3, "prompt_ms": 10, "draft_n": 4, "draft_n_accepted": 2}
+        if pic:              # prompt progress, then none while the picture is encoded on the CPU
+            SLOW.set()
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            self.wfile.write(b'data: {"choices":[],"prompt_progress":{"total":5000,"cache":0,"processed":3000}}\n\n'); self.wfile.flush()
+            time.sleep(5); SLOW.clear()
+            self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush(); self.close_connection = True
+            return
         if "slow" in o["messages"][-1]["content"]:
             SLOW.set(); time.sleep(3); SLOW.clear()
         last = o["messages"][-1]["content"]
@@ -189,6 +198,17 @@ try:
     with urllib.request.urlopen(req, timeout=10) as r:
         page = r.read().decode()
     check("/ui serves the live page", r.headers["Content-Type"].startswith("text/html") and "fetch('v1/live'" in page and "llama.cpp" in page)
+    # a picture on the CPU: marked once the prompt makes no progress
+    pic = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 300000}}]}]
+    DECODED[0] = 0
+    th = threading.Thread(target=lambda: call({"messages": pic, "session_id": "pic", "stream": True})); th.start()
+    seen = []
+    for wait in (1, 3):
+        time.sleep(wait)
+        seen += [c for c in json.loads(call(None, "/v1/live", "GET")[1])["contexts"] if (c.get("owner") or {}).get("name") == "pic"]
+    check("live: a picture on the CPU is marked, after a while", len(seen) == 2 and [c.get("pictures_on_cpu") for c in seen] == [None, True]
+          and (seen[1]["evaluated"], seen[1]["pending"]) == (3000, 2000)) or print(seen)
+    th.join(); time.sleep(0.5); DECODED[0] = 2
     # clients that stop reading: the session is free again after --send-timeout
     say = lambda x: [{"role": "user", "content": x}]
     for name, body in (("stream", {"messages": say("flood"), "stream": True}), ("plain reply", {"messages": say("big")})):
